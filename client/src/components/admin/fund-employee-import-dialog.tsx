@@ -152,7 +152,7 @@ export function FundEmployeeImportDialog({
         if (i >= 0) idx[k] = i;
         else if ((REQUIRED as readonly string[]).includes(k)) missing.push(COLUMN_LABEL[k]);
       });
-      if (idx.departmentCode === undefined && idx.departmentName === undefined) missing.push("Department Code or Department Name");
+      if (idx.departmentCode === undefined && idx.departmentName === undefined && idx.fundCode === undefined) missing.push("Department Code, Department Name or Payment Code");
       if (missing.length) {
         toast({ title: "Column missing", description: `Missing column(s): ${missing.join(", ")}`, variant: "destructive" });
         return;
@@ -222,7 +222,7 @@ export function FundEmployeeImportDialog({
         </DialogHeader>
 
         <div className="rounded-lg bg-slate-50 dark:bg-slate-900 p-4 text-sm space-y-1">
-          <p>Required columns: <b>{REQUIRED.map((k) => COLUMN_LABEL[k]).join(", ")}</b>, and <b>Department Code</b> or <b>Department Name</b> (name as registered in the app). Dates as DD-MM-YYYY.</p>
+          <p>Required columns: <b>{REQUIRED.map((k) => COLUMN_LABEL[k]).join(", ")}</b>, and the department: <b>Department Code</b>, or a registered <b>Payment Code</b> (its fund's department is used), or <b>Department Name</b> as registered in the app. Dates as DD-MM-YYYY.</p>
           <p>Optional columns: <b>{OPTIONAL.filter((k) => k !== "departmentCode" && k !== "departmentName").map((k) => COLUMN_LABEL[k]).join(", ")}</b>. EPF, ESI, ESI Covered and MAS take <b>Yes</b> or <b>No</b>.</p>
           <p>Allowed Employment Status: {FUND_STATUSES.join(", ")}.</p>
           <p>

@@ -1,6 +1,6 @@
 // Import of wage / fund staff (letter EPIDs, e.g. R0001) from an Excel sheet by the
 // Accounts, Bill or Students section (or the Super Admin choosing a section).
-// Columns (the browser reads the sheet and sends the rows): EPID, Name, Department code or name,
+// Columns (the browser reads the sheet and sends the rows): EPID, Name, Department code (or a registered Payment Code, or the department name),
 // Designation code, Employment Status, Term Expiry.
 //  • Dealing assistant comes from the section: Accounts → ACC, Bill → BIL, Students → STU.
 //  • An EPID already in the app is skipped (reported), never changed.
@@ -122,11 +122,19 @@ export function registerFundEmployeeImportRoutes(app: Express) {
       if (rows.length > MAX_ROWS) return res.status(400).json({ message: `At most ${MAX_ROWS} rows can be imported at once.` });
       const dryRun = req.body?.dryRun !== false;
 
-      const [desig, depts, existing] = await Promise.all([
+      const [desig, depts, existing, fundRows] = await Promise.all([
         designationLookup(),
         departmentLookup(),
         db.execute(sql`SELECT e.epid, e.name, d.name AS dept FROM employees e LEFT JOIN departments d ON d.id = e.department_id`),
+        db.execute(sql`SELECT UPPER(TRIM(payment_code)) AS code, UPPER(TRIM(dept_code)) AS dept FROM revolving_funds WHERE is_active`),
       ]);
+      // Payment Code → department code(s) of the registered funds (a code used by one department finds it)
+      const deptsOfFund = new Map<string, Set<string>>();
+      for (const f of fundRows.rows as any[]) {
+        if (!f.code || !f.dept) continue;
+        if (!deptsOfFund.has(f.code)) deptsOfFund.set(f.code, new Set());
+        deptsOfFund.get(f.code)!.add(f.dept);
+      }
       const existingByEpid = new Map((existing.rows as any[]).map((r) => [clean(r.epid).toUpperCase(), r]));
       const seen = new Set<string>();
       const today = new Date().toISOString().slice(0, 10);
@@ -148,13 +156,20 @@ export function registerFundEmployeeImportRoutes(app: Express) {
         if (ex) { fail(`Already in the app: ${ex.name}${ex.dept ? `, ${ex.dept}` : ""} (skipped)`); continue; }
         if (!name) { fail("Name is empty"); continue; }
 
+        // Department: its code; else the department of the Payment Code's fund; else its name
         const dCode = clean(r.departmentCode).toUpperCase();
         const dName = clean(r.departmentName);
-        if (!dCode && !dName) { fail("Department code (or Department name) is empty"); continue; }
-        const dept = dCode ? depts.byCode.get(dCode) : depts.byName.get(deptNameKey(dName));
+        const payCode = clean(r.fundCode).replace(/\s+/g, "").toUpperCase();
+        const fundDepts = payCode ? [...(deptsOfFund.get(payCode) ?? [])] : [];
+        const viaFund = !dCode && fundDepts.length === 1 ? depts.byCode.get(fundDepts[0]) : undefined;
+        if (!dCode && !viaFund && !dName) {
+          fail(payCode ? `Payment Code ${payCode} is not a registered fund — give the Department code or name` : "Department code (or Department name, or a registered Payment Code) is empty");
+          continue;
+        }
+        const dept = dCode ? depts.byCode.get(dCode) : viaFund ?? depts.byName.get(deptNameKey(dName));
         if (!dept) {
           fail(dCode ? `Department code ${dCode} is not a registered department in the app`
-                     : `Department "${dName}" is not a registered department in the app — write its name as in the app, or give the Department code`);
+                     : `Department "${dName}" is not a registered department in the app${payCode ? ` and Payment Code ${payCode} is not a registered fund` : ""} — give the Department code`);
           continue;
         }
         out.departmentId = dept.id;
