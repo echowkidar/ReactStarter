@@ -992,7 +992,7 @@ export async function runMigrations() {
           reset_sent_at TIMESTAMPTZ
         )
       `);
-      // "Remember me" devices for the pay slip page (hash of a random token, 30 days)
+      // "Remember me" devices for the pay slip page (hash of a random token, 100 days)
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS wage_slip_devices (
           token_hash TEXT PRIMARY KEY,

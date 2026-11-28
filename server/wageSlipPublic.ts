@@ -7,7 +7,7 @@
 // sign in with Employee ID + PIN only (captcha; 5 wrong PINs lock the employee for 30 minutes,
 // from any network). Forgot PIN: after the details match, a new random PIN is e-mailed to the
 // employee's own e-mail on record and must be changed. "Remember me": a random device token
-// (only its hash is stored) keeps the employee signed in on that device for 30 days; it is
+// (only its hash is stored) keeps the employee signed in on that device for 100 days; it is
 // cancelled on sign out, PIN change, forgot PIN and a section's PIN reset.
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
@@ -112,7 +112,7 @@ const WEAK_PINS = new Set([
   "123456", "654321", "012345", "543210", "234567", "345678", "456789", "567890", "987654", "098765",
   "121212", "123123", "112233", "111222", "123321", "102030", "696969", "007007",
 ]);
-const REMEMBER_DAYS = 30;
+const REMEMBER_DAYS = 100;
 const DEVICE_COOKIE = "ws_device";
 const sha256 = (v: string) => crypto.createHash("sha256").update(v).digest("hex");
 function readCookie(req: Request, name: string): string {

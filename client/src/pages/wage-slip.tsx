@@ -2,7 +2,7 @@
 // The employee proves who they are with the Employee ID plus the date of joining or the bank
 // account number, then sees and prints the pay slips of the months the section has passed.
 // First visit: Employee ID + date of joining / bank account, then the employee sets a 6-digit PIN.
-// Later: Employee ID + PIN ("Remember me" keeps the device signed in for 30 days).
+// Later: Employee ID + PIN ("Remember me" keeps the device signed in for 100 days).
 // Forgot PIN: the details again, then a new PIN is e-mailed to the e-mail on record.
 import { retryImage } from "@/lib/retry-image";
 import { useEffect, useRef, useState } from "react";
@@ -243,7 +243,7 @@ function Remember({ checked, onChange }: { checked: boolean; onChange: (v: boole
   return (
     <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
       <input type="checkbox" className="mt-0.5 h-4 w-4" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      <span>Remember me on this device for 30 days<span className="block text-xs text-slate-500">Do not tick this on a shared or public computer.</span></span>
+      <span>Remember me on this device for 100 days<span className="block text-xs text-slate-500">Do not tick this on a shared or public computer.</span></span>
     </label>
   );
 }
