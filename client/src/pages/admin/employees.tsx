@@ -198,6 +198,8 @@ export default function AdminEmployees() {
   };
 
   const section = useAdminSection();
+  // Reg.No. is not used for fund staff: its filter exists only in the Salary view
+  useEffect(() => { if (section !== "salary") setRegNoFilter([]); }, [section]);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const canImportFund = section !== "salary" && (isSectionLogin() || (() => { const a = getAdminAccess(); return a.isSuperAdmin && !a.isViewOnly && !a.isQasim; })());
   const { data: allEmployees = [], isLoading: isEmployeesLoading } = useQuery<Employee[]>({
@@ -1084,6 +1086,39 @@ export default function AdminEmployees() {
       // Create a workbook
       const wb = XLSX.utils.book_new();
 
+      // Section views (letter-EPID fund staff): every field of the record
+      if (section !== "salary") {
+        const yn = (v: any) => (v === true || v === "true" ? "Yes" : v === false || v === "false" ? "No" : "");
+        const CAT: Record<string, string> = { clerical_skilled: "Clerical/Skilled", semi_skilled: "Semi-skilled", unskilled: "Unskilled" };
+        const rows = filteredEmployees.map((emp: any) => {
+          const d: Record<string, any> = {
+            'EPID': emp.epid || '', 'Name': emp.name || '', "Father's Name": emp.fatherName || '',
+            'Department': emp.departmentName || '', 'Designation': emp.designation || '',
+            'Dealing Assistant': emp.salary_asstt || '', 'Employment Status': emp.employmentStatus || '',
+            'Active': emp.isActive === 'inactive' ? 'Disabled' : 'Active',
+            'Joining Date': emp.joiningDate || '', 'Term Expiry': emp.termExpiry || '',
+            'Wage Category': CAT[emp.wageCategory] || emp.wageCategory || '',
+            'Monthly Fixed Wages': emp.wageMonthlyFixed ? Number(emp.wageMonthlyFixed) : '',
+            'Payment Code': emp.fundCode || '',
+          };
+          if (exportBank) d['Bank Account'] = emp.bankAccount || '';
+          Object.assign(d, { 'Bank Name': emp.bankName || '', 'Bank Branch': emp.bankBranch || '', 'IFSC': emp.ifsc || '',
+            'EPF': yn(emp.epfApplicable), 'UAN': emp.uanNo || '', 'ESI': yn(emp.esiApplicable), 'ESI No.': emp.esiNo || '',
+            'ESI Covered': yn(emp.esiCovered), 'MAS': yn(emp.masApplicable) });
+          if (exportPan) d['PAN Number'] = emp.panNumber || '';
+          if (exportAadhar) d['Aadhaar Number'] = emp.aadharCard || '';
+          Object.assign(d, { 'Mobile No.': emp.mobileNo || '', 'E-mail': emp.personalEmail || '', 'Address': emp.address || '',
+            'Disable Reason': emp.disableReason || '', 'Disabled w.e.f.': emp.disableWefDate || '', 'Remarks': emp.remarks || '' });
+          return d;
+        });
+        const ws = XLSX.utils.json_to_sheet(rows);
+        ws['!cols'] = Object.keys(rows[0] || {}).map((k) => ({ wch: /Name|Department|Designation|Address|Remarks/.test(k) ? 30 : 16 }));
+        XLSX.utils.book_append_sheet(wb, ws, "Employees");
+        XLSX.writeFile(wb, `fund-staff-${section}.xlsx`);
+        toast({ title: "Success", description: `Downloaded ${filteredEmployees.length} employee records` });
+        return;
+      }
+
       // Format employee data for Excel
       const employeeData = filteredEmployees.map(emp => {
         const data: Record<string, any> = {
@@ -1667,7 +1702,7 @@ export default function AdminEmployees() {
                   disabled={false}
                 />
               </div>
-              <div className="w-full md:w-64">
+              {section === "salary" && <div className="w-full md:w-64">
                 <MultiSelect
                   options={filteredRegNos.map(regNo => ({
                     label: regNo,
@@ -1681,7 +1716,7 @@ export default function AdminEmployees() {
                   placeholder="Filter by Reg.No."
                   className="min-w-[180px]"
                 />
-              </div>
+              </div>}
               <div className="w-full md:w-auto flex items-center gap-2">
                 <span className="text-sm font-medium text-muted-foreground whitespace-nowrap hidden md:inline">Status:</span>
                 <ToggleGroup
@@ -1803,7 +1838,7 @@ export default function AdminEmployees() {
                         </span>
                       )}
                     </TableHead>
-                    <TableHead
+                    {section === "salary" && <TableHead
                       className="cursor-pointer hover:bg-muted/50"
                       onClick={() => handleSort("salaryRegisterNo")}
                     >
@@ -1813,7 +1848,7 @@ export default function AdminEmployees() {
                           {sortConfig.direction === "asc" ? "↑" : "↓"}
                         </span>
                       )}
-                    </TableHead>
+                    </TableHead>}
                     <TableHead
                       className="cursor-pointer hover:bg-muted/50"
                       onClick={() => handleSort("employmentStatus")}
@@ -1860,7 +1895,7 @@ export default function AdminEmployees() {
                       <TableCell>{employee.designation}</TableCell>
 
                       <TableCell>{employee.salary_asstt || "-"}</TableCell>
-                      <TableCell>{employee.salaryRegisterNo || "-"}</TableCell>
+                      {section === "salary" && <TableCell>{employee.salaryRegisterNo || "-"}</TableCell>}
                       <TableCell>{employee.employmentStatus}</TableCell>
                       <TableCell>
                         <div className="flex items-center space-x-2">
