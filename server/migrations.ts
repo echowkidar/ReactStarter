@@ -982,6 +982,16 @@ export async function runMigrations() {
           ADD COLUMN IF NOT EXISTS mobile_no TEXT,
           ADD COLUMN IF NOT EXISTS personal_email TEXT;
       `);
+      // Pay-slip PIN of fund staff (4 digits, stored as a salted scrypt hash only)
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS wage_slip_pins (
+          employee_id INTEGER PRIMARY KEY,
+          pin_hash TEXT NOT NULL,
+          must_change BOOLEAN NOT NULL DEFAULT false,  -- true after a PIN was e-mailed (forgot PIN)
+          set_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          reset_sent_at TIMESTAMPTZ
+        )
+      `);
       await db.execute(sql`
         ALTER TABLE wage_roll_lines
           ADD COLUMN IF NOT EXISTS monthly_fixed NUMERIC(12,2),

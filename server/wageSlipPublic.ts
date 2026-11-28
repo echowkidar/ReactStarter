@@ -3,7 +3,12 @@
 // joining OR the full bank account number; then sees only their own slips of PASSED rolls.
 // Same protections as the public claim forms: captcha, per-network rate limit, lockout after
 // 5 wrong tries per EPID + network, one answer whichever detail was wrong, 30-minute idle end.
+// Second step: a 4-digit PIN. The first time the employee sets it; later it is asked after the
+// details match (5 wrong PINs lock the employee for 30 minutes, from any network). Forgot PIN:
+// a new random PIN is e-mailed to the employee's own e-mail on record and must be changed.
+import crypto from "crypto";
 import type { Express, Request, Response } from "express";
+import { sendSimpleEmail } from "./emailService";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { regenerateKeeping, saveSession } from "./auth";
@@ -14,8 +19,11 @@ import { buildWageSlipPdf, type WageSlip } from "./wagePayrollPdf";
 
 declare module "express-session" {
   interface SessionData {
-    slipEmployeeId?: number;   // employees.id of the identified wage employee
+    slipEmployeeId?: number;   // employees.id of the identified wage employee (details + PIN done)
     slipAt?: number;
+    slipPendingId?: number;    // details matched, PIN step still to do
+    slipPendingAt?: number;
+    slipPinVerified?: boolean; // e-mailed PIN entered correctly: a new PIN may be set
   }
 }
 
@@ -84,6 +92,46 @@ async function identified(req: Request): Promise<any | null> {
     SELECT e.id, e.epid, e.name, e.designation, d.name AS department_name
     FROM employees e LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ${id}`);
   return (r.rows[0] as any) || null;
+}
+
+// ── PIN ─────────────────────────────────────────────────────────────────────
+const PENDING_MS = 10 * 60 * 1000;
+const PIN_RE = /^\d{4}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const WEAK_PINS = new Set(["0000", "1111", "2222", "3333", "4444", "5555", "6666", "7777", "8888", "9999", "1234", "4321", "0123", "1212"]);
+const RESET_EVERY_MS = 10 * 60 * 1000;
+
+function hashPin(pin: string): string {
+  const salt = crypto.randomBytes(16);
+  return `scrypt$${salt.toString("hex")}$${crypto.scryptSync(pin, salt, 32).toString("hex")}`;
+}
+function pinMatches(pin: string, stored: string): boolean {
+  const [kind, saltHex, hashHex] = String(stored || "").split("$");
+  if (kind !== "scrypt" || !saltHex || !hashHex) return false;
+  const want = Buffer.from(hashHex, "hex");
+  const got = crypto.scryptSync(pin, Buffer.from(saltHex, "hex"), want.length);
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+async function pinRow(employeeId: number): Promise<any | null> {
+  const r = await db.execute(sql`SELECT pin_hash, must_change, reset_sent_at FROM wage_slip_pins WHERE employee_id = ${employeeId}`);
+  return (r.rows[0] as any) || null;
+}
+/** The employee whose details matched and who is at the PIN step */
+function pendingId(req: Request): number | null {
+  const id = req.session?.slipPendingId;
+  if (!id || !req.session.slipPendingAt || Date.now() - req.session.slipPendingAt > PENDING_MS) return null;
+  return Number(id);
+}
+const pinKey = (employeeId: number) => `wageslip-pin|${employeeId}`;
+const maskEmail = (e: string) => e.replace(/^(.)(.*)(.@.*)$/, (_m, a, mid, b) => a + "*".repeat(Math.min(6, mid.length)) + b);
+async function grant(req: Request, employeeId: number) {
+  await regenerateKeeping(req);
+  delete req.session.slipPendingId;
+  delete req.session.slipPendingAt;
+  delete req.session.slipPinVerified;
+  req.session.slipEmployeeId = employeeId;
+  req.session.slipAt = Date.now();
+  await saveSession(req);
 }
 
 const maskAccount = (a: unknown) => { const d = digits(a); return d ? `${"X".repeat(Math.max(0, d.length - 4))}${d.slice(-4)}` : null; };
@@ -224,10 +272,87 @@ export function registerWageSlipPublicRoutes(app: Express) {
     }
     await clearTries(key);
     await regenerateKeeping(req);
-    req.session.slipEmployeeId = Number(e.id);
-    req.session.slipAt = Date.now();
+    delete req.session.slipEmployeeId;
+    delete req.session.slipAt;
+    delete req.session.slipPinVerified;
+    req.session.slipPendingId = Number(e.id);
+    req.session.slipPendingAt = Date.now();
     await saveSession(req);
+    const pin = await pinRow(Number(e.id));
+    res.json({ ok: true, step: pin ? "enter-pin" : "set-pin" });
+  }));
+
+  // First time (or after an e-mailed PIN): choose a 4-digit PIN
+  app.post(`${base}/set-pin`, wrap(async (req, res) => {
+    const id = pendingId(req);
+    if (!id) return res.status(401).json({ message: "Please enter your details again.", code: "SLIP_REQUIRED" });
+    const existing = await pinRow(id);
+    if (existing && !req.session.slipPinVerified) return res.status(403).json({ message: "Enter your PIN." });
+    const pin = clean(req.body?.pin), confirm = clean(req.body?.confirm);
+    if (!PIN_RE.test(pin)) return res.status(400).json({ message: "The PIN must be exactly 4 digits." });
+    if (WEAK_PINS.has(pin)) return res.status(400).json({ message: "This PIN is too easy to guess. Please choose another." });
+    if (pin !== confirm) return res.status(400).json({ message: "The two PINs do not match." });
+    await db.execute(sql`
+      INSERT INTO wage_slip_pins (employee_id, pin_hash, must_change, set_at) VALUES (${id}, ${hashPin(pin)}, false, NOW())
+      ON CONFLICT (employee_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, must_change = false, set_at = NOW()`);
+    await clearTries(pinKey(id));
+    await grant(req, id);
     res.json({ ok: true });
+  }));
+
+  // Later visits: the PIN after the details
+  app.post(`${base}/verify-pin`, wrap(async (req, res) => {
+    const id = pendingId(req);
+    if (!id) return res.status(401).json({ message: "Please enter your details again.", code: "SLIP_REQUIRED" });
+    const key = pinKey(id);
+    const minutes = await lockedMinutes(key);
+    if (minutes > 0) return res.status(429).json({ message: `Too many wrong PINs. Please try again after ${minutes} minutes, or use Forgot PIN.` });
+    const row = await pinRow(id);
+    if (!row) return res.json({ ok: true, step: "set-pin" });
+    const pin = clean(req.body?.pin);
+    if (!PIN_RE.test(pin) || !pinMatches(pin, row.pin_hash)) {
+      await wrongTry(key);
+      const left = await lockedMinutes(key);
+      return res.status(401).json({ message: left > 0 ? `Too many wrong PINs. Please try again after ${left} minutes, or use Forgot PIN.` : "Wrong PIN. Please try again." });
+    }
+    await clearTries(key);
+    if (row.must_change) {
+      req.session.slipPinVerified = true;
+      req.session.slipPendingAt = Date.now();
+      await saveSession(req);
+      return res.json({ ok: true, step: "set-pin" });
+    }
+    await grant(req, id);
+    res.json({ ok: true });
+  }));
+
+  // Forgot PIN: a new random PIN to the employee's own e-mail on record
+  app.post(`${base}/forgot-pin`, wrap(async (req, res) => {
+    const id = pendingId(req);
+    if (!id) return res.status(401).json({ message: "Please enter your details again.", code: "SLIP_REQUIRED" });
+    const e = (await db.execute(sql`SELECT name, personal_email FROM employees WHERE id = ${id}`)).rows[0] as any;
+    const email = clean(e?.personal_email).toLowerCase();
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ message: "No e-mail address is on record for you. Please ask your Department or Section to add your e-mail, then try again." });
+    }
+    const row = await pinRow(id);
+    if (row?.reset_sent_at && Date.now() - new Date(row.reset_sent_at).getTime() < RESET_EVERY_MS) {
+      return res.status(429).json({ message: `A PIN was e-mailed a few minutes ago to ${maskEmail(email)}. Please check your inbox (and spam folder).` });
+    }
+    let pin = "";
+    do { pin = String(crypto.randomInt(0, 10000)).padStart(4, "0"); } while (WEAK_PINS.has(pin));
+    const name = clean(e?.name).replace(/[<>&"]/g, "");
+    const sent = await sendSimpleEmail(email, "Your pay slip PIN - AMU",
+      `<p>Dear ${name},</p>
+       <p>Your new PIN for viewing your pay slip is: <b style="font-size:20px;letter-spacing:4px">${pin}</b></p>
+       <p>Enter it after your Employee ID and details; you will then be asked to choose your own PIN.</p>
+       <p>If you did not ask for this, please inform your Department or Section.</p>`);
+    if (!sent.success) return res.status(502).json({ message: "The e-mail could not be sent right now. Please try again later." });
+    await db.execute(sql`
+      INSERT INTO wage_slip_pins (employee_id, pin_hash, must_change, set_at, reset_sent_at) VALUES (${id}, ${hashPin(pin)}, true, NOW(), NOW())
+      ON CONFLICT (employee_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, must_change = true, set_at = NOW(), reset_sent_at = NOW()`);
+    await clearTries(pinKey(id));
+    res.json({ ok: true, sentTo: maskEmail(email) });
   }));
 
   // Who is identified + the months with a passed wage slip
@@ -268,6 +393,9 @@ export function registerWageSlipPublicRoutes(app: Express) {
   app.post(`${base}/logout`, wrap(async (req, res) => {
     delete req.session.slipEmployeeId;
     delete req.session.slipAt;
+    delete req.session.slipPendingId;
+    delete req.session.slipPendingAt;
+    delete req.session.slipPinVerified;
     await saveSession(req);
     res.json({ ok: true });
   }));

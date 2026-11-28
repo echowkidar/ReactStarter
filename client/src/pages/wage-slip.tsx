@@ -1,6 +1,7 @@
 // Pay slip — the page for Revolving Funds or Other Similar Funds staff (no login).
 // The employee proves who they are with the Employee ID plus the date of joining or the bank
 // account number, then sees and prints the pay slips of the months the section has passed.
+// After the details: a 4-digit PIN (set on the first visit; Forgot PIN e-mails a new one).
 import { retryImage } from "@/lib/retry-image";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, ChevronRight, Download, Loader2, LogOut, Printer, ReceiptText } from "lucide-react";
+import { ArrowLeft, ChevronRight, Download, KeyRound, Loader2, LogOut, Printer, ReceiptText } from "lucide-react";
 
 const TURNSTILE_SITE_KEY = "0x4AAAAAACZTOpxqkHGef-Qz";
 /** Cloudflare security check, loaded on demand (same as the claim forms and login pages) */
@@ -115,8 +116,9 @@ export default function WageSlipPage() {
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [slips, setSlips] = useState<SlipItem[]>([]);
   const [open, setOpen] = useState<number | null>(null);
+  const [pinStep, setPinStep] = useState<"set-pin" | "enter-pin" | null>(null);
 
-  const reset = () => { setEmployee(null); setSlips([]); setOpen(null); };
+  const reset = () => { setEmployee(null); setSlips([]); setOpen(null); setPinStep(null); };
   const fail = (error: any) => {
     if (error?.code === "SLIP_REQUIRED") {
       reset();
@@ -137,8 +139,12 @@ export default function WageSlipPage() {
   }, []);
 
   if (loading) return <Shell><div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div></Shell>;
+  const enter = async () => { try { setPinStep(null); await loadMe(); } catch (e) { fail(e); } };
+  if (!employee && pinStep) {
+    return <Shell><PinStep step={pinStep} onStep={setPinStep} onDone={enter} onRestart={reset} /></Shell>;
+  }
   if (!employee) {
-    return <Shell><Identify onDone={async () => { try { await loadMe(); } catch (e) { fail(e); } }} /></Shell>;
+    return <Shell><Identify onDone={(step) => (step ? setPinStep(step) : enter())} /></Shell>;
   }
 
   return (
@@ -191,7 +197,7 @@ export default function WageSlipPage() {
 
 // ── Who are you? ─────────────────────────────────────────────────────────────
 
-function Identify({ onDone }: { onDone: () => void }) {
+function Identify({ onDone }: { onDone: (step: "set-pin" | "enter-pin" | null) => void }) {
   const [epid, setEpid] = useState("");
   const [joiningDate, setJoiningDate] = useState("");
   const [useAccount, setUseAccount] = useState(false);
@@ -229,8 +235,8 @@ function Identify({ onDone }: { onDone: () => void }) {
     setError("");
     setBusy(true);
     try {
-      await api("POST", "/identify", { epid, turnstileToken: token, ...(useAccount ? { bankAccount } : { joiningDate }) });
-      onDone();
+      const r = await api("POST", "/identify", { epid, turnstileToken: token, ...(useAccount ? { bankAccount } : { joiningDate }) });
+      onDone(r.step === "set-pin" || r.step === "enter-pin" ? r.step : null);
     } catch (e: any) {
       setError(e.message);
       if (!local && turnstile() && captchaRef.current) { turnstile().reset(captchaRef.current); setToken(null); }
@@ -281,6 +287,98 @@ function Identify({ onDone }: { onDone: () => void }) {
   );
 }
 
+
+// ── PIN (second step) ────────────────────────────────────────────────────────
+
+function PinInput({ id, value, onChange, autoFocus }: { id: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  return (
+    <Input id={id} type="password" inputMode="numeric" autoComplete="off" maxLength={4} autoFocus={autoFocus}
+      className="w-32 text-center text-lg tracking-[0.5em]" value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 4))} />
+  );
+}
+
+function PinStep({ step, onStep, onDone, onRestart }: {
+  step: "set-pin" | "enter-pin"; onStep: (s: "set-pin" | "enter-pin") => void; onDone: () => void; onRestart: () => void;
+}) {
+  const [pin, setPin] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+
+  const run = async (fn: () => Promise<void>) => {
+    setError(""); setBusy(true);
+    try { await fn(); } catch (e: any) {
+      if (e?.code === "SLIP_REQUIRED") { onRestart(); return; }
+      setError(e.message);
+    }
+    setBusy(false);
+  };
+  const submit = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    run(async () => {
+      if (step === "set-pin") {
+        await api("POST", "/set-pin", { pin, confirm });
+        onDone();
+      } else {
+        const r = await api("POST", "/verify-pin", { pin });
+        setPin("");
+        if (r.step === "set-pin") { setInfo("Now choose your own new PIN."); onStep("set-pin"); return; }
+        onDone();
+      }
+    });
+  };
+  const forgot = () => run(async () => {
+    const r = await api("POST", "/forgot-pin");
+    setPin("");
+    setInfo(`A new PIN has been sent to ${r.sentTo}. Enter it below; you will then choose your own PIN.`);
+  });
+
+  const setting = step === "set-pin";
+  const ok = setting ? pin.length === 4 && confirm.length === 4 : pin.length === 4;
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-lg flex items-center gap-2"><KeyRound className="h-5 w-5 text-blue-600" />{setting ? "Set your PIN" : "Enter your PIN"}</CardTitle>
+        <p className="text-sm text-slate-600">
+          {setting
+            ? "Choose a 4-digit PIN. You will need it, after your Employee ID and details, every time you open your pay slip, so that nobody else can see it. Do not share it."
+            : "Enter your 4-digit pay slip PIN."}
+        </p>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit} className="space-y-4 max-w-sm">
+          <div className="space-y-1.5">
+            <Label htmlFor="ws-pin">{setting ? "New PIN" : "PIN"}</Label>
+            <PinInput id="ws-pin" value={pin} onChange={setPin} autoFocus />
+          </div>
+          {setting && (
+            <div className="space-y-1.5">
+              <Label htmlFor="ws-pin2">Enter the PIN again</Label>
+              <PinInput id="ws-pin2" value={confirm} onChange={setConfirm} />
+              <p className="text-xs text-slate-500">Avoid easy PINs such as 1234 or 0000.</p>
+            </div>
+          )}
+          {info && <p role="status" className="text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded px-3 py-2">{info}</p>}
+          {error && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{error}</p>}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" disabled={busy || !ok}>
+              {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} {setting ? "Save PIN" : "Continue"}
+            </Button>
+            {!setting && (
+              <button type="button" className="text-sm text-blue-700 underline disabled:opacity-50" disabled={busy} onClick={forgot}>
+                Forgot PIN?
+              </button>
+            )}
+            <button type="button" className="text-sm text-slate-600 underline" onClick={onRestart}>Start again</button>
+          </div>
+          {!setting && <p className="text-xs text-slate-500">Forgot PIN sends a new PIN to your e-mail address on record.</p>}
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
 
 // ── One slip ─────────────────────────────────────────────────────────────────
 
