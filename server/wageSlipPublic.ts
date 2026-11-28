@@ -3,9 +3,12 @@
 // joining OR the full bank account number; then sees only their own slips of PASSED rolls.
 // Same protections as the public claim forms: captcha, per-network rate limit, lockout after
 // 5 wrong tries per EPID + network, one answer whichever detail was wrong, 30-minute idle end.
-// Second step: a 4-digit PIN. The first time the employee sets it; later it is asked after the
-// details match (5 wrong PINs lock the employee for 30 minutes, from any network). Forgot PIN:
-// a new random PIN is e-mailed to the employee's own e-mail on record and must be changed.
+// PIN: the first time, after the details match, the employee sets a 6-digit PIN. Later visits
+// sign in with Employee ID + PIN only (captcha; 5 wrong PINs lock the employee for 30 minutes,
+// from any network). Forgot PIN: after the details match, a new random PIN is e-mailed to the
+// employee's own e-mail on record and must be changed. "Remember me": a random device token
+// (only its hash is stored) keeps the employee signed in on that device for 30 days; it is
+// cancelled on sign out, PIN change, forgot PIN and a section's PIN reset.
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
 import { sendSimpleEmail } from "./emailService";
@@ -81,12 +84,17 @@ function realJoining(e: any): string | null {
 }
 
 async function identified(req: Request): Promise<any | null> {
-  const id = req.session?.slipEmployeeId;
-  if (!id) return null;
-  if (!req.session.slipAt || Date.now() - req.session.slipAt > IDLE_MS) {
+  let id = req.session?.slipEmployeeId;
+  if (id && (!req.session.slipAt || Date.now() - req.session.slipAt > IDLE_MS)) {
     delete req.session.slipEmployeeId;
     delete req.session.slipAt;
-    return null;
+    id = undefined;
+  }
+  if (!id) {
+    const remembered = await rememberedEmployee(req);
+    if (!remembered) return null;
+    id = remembered;
+    req.session.slipEmployeeId = remembered;
   }
   req.session.slipAt = Date.now();
   const r = await db.execute(sql`
@@ -97,9 +105,45 @@ async function identified(req: Request): Promise<any | null> {
 
 // ── PIN ─────────────────────────────────────────────────────────────────────
 const PENDING_MS = 10 * 60 * 1000;
-const PIN_RE = /^\d{4}$/;
+const PIN_RE = /^\d{6}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const WEAK_PINS = new Set(["0000", "1111", "2222", "3333", "4444", "5555", "6666", "7777", "8888", "9999", "1234", "4321", "0123", "1212"]);
+const WEAK_PINS = new Set([
+  ...Array.from({ length: 10 }, (_, d) => String(d).repeat(6)),
+  "123456", "654321", "012345", "543210", "234567", "345678", "456789", "567890", "987654", "098765",
+  "121212", "123123", "112233", "111222", "123321", "102030", "696969", "007007",
+]);
+const REMEMBER_DAYS = 30;
+const DEVICE_COOKIE = "ws_device";
+const sha256 = (v: string) => crypto.createHash("sha256").update(v).digest("hex");
+function readCookie(req: Request, name: string): string {
+  const m = String(req.headers.cookie || "").split(/;\s*/).find((c) => c.startsWith(name + "="));
+  return m ? decodeURIComponent(m.slice(name.length + 1)) : "";
+}
+/** "Remember me": a random token in an http-only cookie; only its hash is kept */
+async function rememberDevice(req: Request, res: Response, employeeId: number) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  await db.execute(sql`
+    INSERT INTO wage_slip_devices (token_hash, employee_id, expires_at)
+    VALUES (${sha256(token)}, ${employeeId}, NOW() + make_interval(days => ${REMEMBER_DAYS}))`);
+  res.cookie(DEVICE_COOKIE, token, {
+    httpOnly: true, sameSite: "lax", secure: req.secure, path: "/api/public/wage-slip",
+    maxAge: REMEMBER_DAYS * 24 * 60 * 60 * 1000,
+  });
+}
+async function rememberedEmployee(req: Request): Promise<number | null> {
+  const token = readCookie(req, DEVICE_COOKIE);
+  if (!token || token.length > 100) return null;
+  const r = await db.execute(sql`
+    SELECT d.employee_id FROM wage_slip_devices d JOIN wage_slip_pins p ON p.employee_id = d.employee_id
+    WHERE d.token_hash = ${sha256(token)} AND d.expires_at > NOW() AND NOT p.must_change`);
+  return r.rows.length ? Number((r.rows[0] as any).employee_id) : null;
+}
+const forgetDevices = (employeeId: number) => db.execute(sql`DELETE FROM wage_slip_devices WHERE employee_id = ${employeeId}`);
+async function forgetThisDevice(req: Request, res: Response) {
+  const token = readCookie(req, DEVICE_COOKIE);
+  if (token) await db.execute(sql`DELETE FROM wage_slip_devices WHERE token_hash = ${sha256(token)}`);
+  res.clearCookie(DEVICE_COOKIE, { path: "/api/public/wage-slip" });
+}
 const RESET_EVERY_MS = 10 * 60 * 1000;
 
 function hashPin(pin: string): string {
@@ -255,11 +299,13 @@ export function registerWageSlipPublicRoutes(app: Express) {
     }
     const had = await db.execute(sql`DELETE FROM wage_slip_pins WHERE employee_id = ${id} RETURNING employee_id`);
     await clearTries(pinKey(id));
+    await forgetDevices(id);
     console.log(`[WageSlip] PIN reset for ${e.epid} by ${admin?.name || admin?.email || role}`);
     res.json({ ok: true, hadPin: had.rows.length > 0 });
   }));
 
   const base = "/api/public/wage-slip";
+  app.use(`${base}/login`, rateLimit({ windowMs: 15 * 60_000, max: 30, message: "Too many attempts from this network. Please wait 15 minutes." }));
   app.use(`${base}/identify`, rateLimit({ windowMs: 15 * 60_000, max: 20, message: "Too many attempts from this network. Please wait 15 minutes." }));
   app.use(base, rateLimit({ windowMs: 60_000, max: 120 }));
 
@@ -301,7 +347,7 @@ export function registerWageSlipPublicRoutes(app: Express) {
     req.session.slipPendingAt = Date.now();
     await saveSession(req);
     const pin = await pinRow(Number(e.id));
-    res.json({ ok: true, step: pin ? "enter-pin" : "set-pin" });
+    res.json({ ok: true, step: pin ? "has-pin" : "set-pin" });
   }));
 
   // First time (or after an e-mailed PIN): choose a 4-digit PIN
@@ -311,42 +357,58 @@ export function registerWageSlipPublicRoutes(app: Express) {
     const existing = await pinRow(id);
     if (existing && !req.session.slipPinVerified) return res.status(403).json({ message: "Enter your PIN." });
     const pin = clean(req.body?.pin), confirm = clean(req.body?.confirm);
-    if (!PIN_RE.test(pin)) return res.status(400).json({ message: "The PIN must be exactly 4 digits." });
-    if (WEAK_PINS.has(pin)) return res.status(400).json({ message: "This PIN is too easy to guess. Please choose another." });
+    if (!PIN_RE.test(pin)) return res.status(400).json({ message: "The PIN must be exactly 6 digits." });
+    if (WEAK_PINS.has(pin)) return res.status(400).json({ message: "This PIN is too easy to guess (like 123456 or 111111). Please choose another." });
     if (pin !== confirm) return res.status(400).json({ message: "The two PINs do not match." });
     await db.execute(sql`
       INSERT INTO wage_slip_pins (employee_id, pin_hash, must_change, set_at) VALUES (${id}, ${hashPin(pin)}, false, NOW())
       ON CONFLICT (employee_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, must_change = false, set_at = NOW()`);
     await clearTries(pinKey(id));
+    await forgetDevices(id);
     await grant(req, id);
+    if (req.body?.remember === true) await rememberDevice(req, res, id);
     res.json({ ok: true });
   }));
 
-  // Later visits: the PIN after the details
-  app.post(`${base}/verify-pin`, wrap(async (req, res) => {
-    const id = pendingId(req);
-    if (!id) return res.status(401).json({ message: "Please enter your details again.", code: "SLIP_REQUIRED" });
-    const key = pinKey(id);
-    const minutes = await lockedMinutes(key);
-    if (minutes > 0) return res.status(429).json({ message: `Too many wrong PINs. Please try again after ${minutes} minutes, or use Forgot PIN.` });
-    const row = await pinRow(id);
-    if (!row) return res.json({ ok: true, step: "set-pin" });
+  // Later visits: Employee ID + PIN (+ captcha)
+  app.post(`${base}/login`, wrap(async (req, res) => {
+    const epid = clean(req.body?.epid).toUpperCase();
     const pin = clean(req.body?.pin);
-    if (!PIN_RE.test(pin) || !pinMatches(pin, row.pin_hash)) {
+    if (!/^[A-Z]\d{4}$/.test(epid)) return res.status(400).json({ message: "Enter your Employee ID (e.g. R0001)." });
+    if (!PIN_RE.test(pin)) return res.status(400).json({ message: "Enter your 6-digit PIN." });
+    if (!(await captchaOk(req.body?.turnstileToken, clientIp(req)))) {
+      return res.status(400).json({ message: "Security check failed. Please try again." });
+    }
+    const e = (await db.execute(sql`
+      SELECT id FROM employees WHERE UPPER(TRIM(epid)) = ${epid} ORDER BY (is_active = 'active') DESC, id LIMIT 1`)).rows[0] as any;
+    const key = e ? pinKey(Number(e.id)) : tryKey(epid, req);
+    const minutes = await lockedMinutes(key);
+    if (minutes > 0) return res.status(429).json({ message: `Too many wrong attempts. Please try again after ${minutes} minutes, or use Forgot PIN.` });
+    const row = e ? await pinRow(Number(e.id)) : null;
+    if (!e || !row || !pinMatches(pin, row.pin_hash)) {
       await wrongTry(key);
       const left = await lockedMinutes(key);
-      return res.status(401).json({ message: left > 0 ? `Too many wrong PINs. Please try again after ${left} minutes, or use Forgot PIN.` : "Wrong PIN. Please try again." });
+      return res.status(401).json({ message: left > 0
+        ? `Too many wrong attempts. Please try again after ${left} minutes, or use Forgot PIN.`
+        : "Employee ID or PIN is wrong. First time here? Use “First time / Forgot PIN” below." });
     }
     await clearTries(key);
+    const id = Number(e.id);
     if (row.must_change) {
-      req.session.slipPinVerified = true;
+      // signed in with an e-mailed PIN: choose a new one first
+      await regenerateKeeping(req);
+      delete req.session.slipEmployeeId;
+      req.session.slipPendingId = id;
       req.session.slipPendingAt = Date.now();
+      req.session.slipPinVerified = true;
       await saveSession(req);
       return res.json({ ok: true, step: "set-pin" });
     }
     await grant(req, id);
+    if (req.body?.remember === true) await rememberDevice(req, res, id);
     res.json({ ok: true });
   }));
+
 
   // Forgot PIN: a new random PIN to the employee's own e-mail on record
   app.post(`${base}/forgot-pin`, wrap(async (req, res) => {
@@ -362,18 +424,19 @@ export function registerWageSlipPublicRoutes(app: Express) {
       return res.status(429).json({ message: `A PIN was e-mailed a few minutes ago to ${maskEmail(email)}. Please check your inbox (and spam folder).` });
     }
     let pin = "";
-    do { pin = String(crypto.randomInt(0, 10000)).padStart(4, "0"); } while (WEAK_PINS.has(pin));
+    do { pin = String(crypto.randomInt(0, 1000000)).padStart(6, "0"); } while (WEAK_PINS.has(pin));
     const name = clean(e?.name).replace(/[<>&"]/g, "");
     const sent = await sendSimpleEmail(email, "Your pay slip PIN - AMU",
       `<p>Dear ${name},</p>
        <p>Your new PIN for viewing your pay slip is: <b style="font-size:20px;letter-spacing:4px">${pin}</b></p>
-       <p>Enter it after your Employee ID and details; you will then be asked to choose your own PIN.</p>
+       <p>Sign in on the Pay Slip page with your Employee ID and this PIN; you will then be asked to choose your own PIN.</p>
        <p>If you did not ask for this, please inform your Department or Section.</p>`);
     if (!sent.success) return res.status(502).json({ message: "The e-mail could not be sent right now. Please try again later." });
     await db.execute(sql`
       INSERT INTO wage_slip_pins (employee_id, pin_hash, must_change, set_at, reset_sent_at) VALUES (${id}, ${hashPin(pin)}, true, NOW(), NOW())
       ON CONFLICT (employee_id) DO UPDATE SET pin_hash = EXCLUDED.pin_hash, must_change = true, set_at = NOW(), reset_sent_at = NOW()`);
     await clearTries(pinKey(id));
+    await forgetDevices(id);
     res.json({ ok: true, sentTo: maskEmail(email) });
   }));
 
@@ -419,6 +482,7 @@ export function registerWageSlipPublicRoutes(app: Express) {
     delete req.session.slipPendingAt;
     delete req.session.slipPinVerified;
     await saveSession(req);
+    await forgetThisDevice(req, res);
     res.json({ ok: true });
   }));
 }

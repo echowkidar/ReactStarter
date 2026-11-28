@@ -992,6 +992,16 @@ export async function runMigrations() {
           reset_sent_at TIMESTAMPTZ
         )
       `);
+      // "Remember me" devices for the pay slip page (hash of a random token, 30 days)
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS wage_slip_devices (
+          token_hash TEXT PRIMARY KEY,
+          employee_id INTEGER NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_wage_slip_devices_employee ON wage_slip_devices (employee_id)`);
       await db.execute(sql`
         ALTER TABLE wage_roll_lines
           ADD COLUMN IF NOT EXISTS monthly_fixed NUMERIC(12,2),

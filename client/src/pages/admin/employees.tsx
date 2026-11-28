@@ -2099,7 +2099,7 @@ export default function AdminEmployees() {
                               title="Reset pay slip PIN"
                               aria-label={`Reset pay slip PIN of ${employee.name}`}
                               onClick={async () => {
-                                if (!window.confirm(`Reset the pay slip PIN of ${employee.epid} ${employee.name}?\n\nThe employee will set a new PIN on the next visit to the Pay Slip page, after entering the Employee ID and date of joining or bank account number.`)) return;
+                                if (!window.confirm(`Reset the pay slip PIN of ${employee.epid} ${employee.name}?\n\nThe employee then opens the Pay Slip page, chooses \"First time / Forgot PIN\", enters the Employee ID and date of joining or bank account number, and sets a new PIN.`)) return;
                                 try {
                                   const res = await apiRequest("POST", `/api/admin/fund-employees/${employee.id}/reset-slip-pin`);
                                   const r = await res.json();
