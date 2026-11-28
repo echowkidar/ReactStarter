@@ -308,7 +308,7 @@ const employeeSchema = z.object({
   officeMemoNo: z.string().min(1, "Office Memo No. is required"),
   joiningDate: z.string().min(1, "Joining Date is required"),
   joiningShift: z.enum(["FN", "AN"]),
-  salaryRegisterNo: z.string().min(1, "Salary Register No. is required"),
+  salaryRegisterNo: z.string(), // required only for numeric EPIDs (checked below); not used for letter EPIDs
   salary_asstt: z.string().min(1, "Salary Assistant is required"),
   // Wages payroll (letter EPIDs only)
   wageCategory: z.string().optional(),
@@ -346,6 +346,9 @@ const employeeSchema = z.object({
   }
   if (!dealingAssistantAllowed(d.epid, d.salary_asstt)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["salary_asstt"], message: "This Salary Assistant is not allowed for this EPID" });
+  }
+  if (!isLetterEpid(d.epid) && !String(d.salaryRegisterNo ?? "").trim()) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["salaryRegisterNo"], message: "Salary Register No. is required" });
   }
   if (isLetterEpid(d.epid)) {
     const pe = validatePayroll({ ...EMPTY_PAYROLL, ...(d as any), uanNo: d.uanNo ?? "", esiNo: d.esiNo ?? "", wageCategory: d.wageCategory ?? "", wageMonthlyFixed: d.wageMonthlyFixed ?? "", fundCode: d.fundCode ?? "", bankName: d.bankName ?? "", bankBranch: d.bankBranch ?? "", ifsc: d.ifsc ?? "", fatherName: d.fatherName ?? "", address: d.address ?? "", mobileNo: d.mobileNo ?? "", personalEmail: d.personalEmail ?? "" });
@@ -912,7 +915,7 @@ export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps)
                   </FormItem>
                 )}
               />
-              <FormField
+              {!isLetterEpid(watchedEpid) && <FormField
                 control={form.control}
                 name="salaryRegisterNo"
                 render={({ field }) => (
@@ -933,7 +936,7 @@ export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps)
                     <FormMessage />
                   </FormItem>
                 )}
-              />
+              />}
               <FormField
                 control={form.control}
                 name="salary_asstt"

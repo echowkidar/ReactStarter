@@ -1182,7 +1182,7 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                   {errors.isActive && <p className="text-red-500 text-xs mt-1">{errors.isActive.message}</p>}
                 </div>
 
-                <div>
+                {!isLetterEpid(employee.epid) && <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Salary Register No.</label>
                   <SearchableSelect
                     options={registerNoOptions}
@@ -1197,7 +1197,7 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                     className={`bg-white ${!isAdmin ? '!opacity-100 bg-slate-100 text-slate-900 font-medium cursor-not-allowed' : ''}`}
                     disabled={!isAdmin || isSubmitting}
                   />
-                </div>
+                </div>}
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Salary Assistant <span className="text-red-500">*</span></label>

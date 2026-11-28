@@ -1508,6 +1508,10 @@ export default function AdminEmployees() {
                                   </SelectContent>
                                 </Select>
                               </div>
+                              {isLetterEpid(kindEpid) ? (
+                                // Not used for wage / fund staff: hidden, any existing value is kept
+                                <input type="hidden" name="salaryRegisterNo" value={selectedSalaryRegisterNo} />
+                              ) : (
                               <div>
                                 <Label htmlFor="salaryRegisterNo">Salary Register No.</Label>
                                 <SearchableSelect
@@ -1521,6 +1525,7 @@ export default function AdminEmployees() {
                                 />
                                 <input type="hidden" name="salaryRegisterNo" value={selectedSalaryRegisterNo} />
                               </div>
+                              )}
 
                               <div>
                                 <Label htmlFor="salary_asstt">Salary Assistant <span className="text-red-500">*</span></Label>
