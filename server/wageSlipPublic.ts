@@ -11,7 +11,8 @@ import type { Express, Request, Response } from "express";
 import { sendSimpleEmail } from "./emailService";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
-import { regenerateKeeping, saveSession } from "./auth";
+import { regenerateKeeping, saveSession, sessionAdmin } from "./auth";
+import { sectionCodes, sectionOfAdmin } from "../shared/sections";
 import { rateLimit } from "./security";
 import { WAGE_CATEGORY_LABELS, type WageCategory } from "../shared/wagePayroll";
 import { sectionLabel } from "../shared/sections";
@@ -237,6 +238,27 @@ const wrap = (fn: (req: Request, res: Response) => Promise<any>) => (req: Reques
   });
 
 export function registerWageSlipPublicRoutes(app: Express) {
+  // Section (or Super Admin): reset an employee's pay-slip PIN, e.g. for staff without an
+  // e-mail on record. The employee sets a new PIN on the next visit, after the details.
+  app.post("/api/admin/fund-employees/:id/reset-slip-pin", wrap(async (req, res) => {
+    const admin = await sessionAdmin(req);
+    const role = String(admin?.role ?? "");
+    const code = String(admin?.userCode ?? "").toUpperCase();
+    const isSuper = ["super", "super_admin", "superadmin"].includes(role) && code !== "VEW";
+    const section = ["salary", "salary_admin"].includes(role) ? sectionOfAdmin(code) : "salary";
+    if (!isSuper && section === "salary") return res.status(403).json({ message: "Only the Accounts, Bill or Students section can reset a pay slip PIN." });
+    const id = Number(req.params.id);
+    const e = (await db.execute(sql`SELECT id, epid, name, salary_asstt FROM employees WHERE id = ${id}`)).rows[0] as any;
+    if (!e || !/^[A-Z]/i.test(clean(e.epid))) return res.status(404).json({ message: "Employee not found." });
+    if (!isSuper && !sectionCodes(section).includes(clean(e.salary_asstt).toUpperCase())) {
+      return res.status(403).json({ message: "This employee belongs to another section." });
+    }
+    const had = await db.execute(sql`DELETE FROM wage_slip_pins WHERE employee_id = ${id} RETURNING employee_id`);
+    await clearTries(pinKey(id));
+    console.log(`[WageSlip] PIN reset for ${e.epid} by ${admin?.name || admin?.email || role}`);
+    res.json({ ok: true, hadPin: had.rows.length > 0 });
+  }));
+
   const base = "/api/public/wage-slip";
   app.use(`${base}/identify`, rateLimit({ windowMs: 15 * 60_000, max: 20, message: "Too many attempts from this network. Please wait 15 minutes." }));
   app.use(base, rateLimit({ windowMs: 60_000, max: 120 }));

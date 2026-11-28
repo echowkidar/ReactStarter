@@ -13,7 +13,7 @@ import { TableHeader, TableRow, TableHead, TableBody, TableCell, Table } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Pencil, Trash2, LogOut, X, Upload, ArrowLeft, ChevronLeft, ChevronRight, Search, Filter, FileDown, History, AlertCircle, ArrowUp, ArrowDown, ArrowRightLeft } from "lucide-react";
+import { Plus, Pencil, Trash2, LogOut, X, Upload, ArrowLeft, ChevronLeft, ChevronRight, Search, Filter, FileDown, History, AlertCircle, ArrowUp, ArrowDown, ArrowRightLeft, KeyRound } from "lucide-react";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import type { Employee, Department, InsertEmployee } from "@shared/schema";
@@ -2082,6 +2082,34 @@ export default function AdminEmployees() {
                               title="Edit Employee"
                             >
                               <Pencil className="w-4 h-4" />
+                            </Button>
+                          );
+                        })()}
+                        {/* Reset pay-slip PIN (fund staff, section views; same rights as Edit) */}
+                        {section !== "salary" && isLetterEpid(employee.epid) && (() => {
+                          const adminType = localStorage.getItem("adminType");
+                          const userCode = JSON.parse(localStorage.getItem("admin") || "{}").userCode;
+                          if (userCode === 'VEW') return null;
+                          const can = adminType === "super" || (adminType === "salary" && codesForUserCode(userCode).includes(employee.salary_asstt || ""));
+                          if (!can) return null;
+                          return (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              title="Reset pay slip PIN"
+                              aria-label={`Reset pay slip PIN of ${employee.name}`}
+                              onClick={async () => {
+                                if (!window.confirm(`Reset the pay slip PIN of ${employee.epid} ${employee.name}?\n\nThe employee will set a new PIN on the next visit to the Pay Slip page, after entering the Employee ID and date of joining or bank account number.`)) return;
+                                try {
+                                  const res = await apiRequest("POST", `/api/admin/fund-employees/${employee.id}/reset-slip-pin`);
+                                  const r = await res.json();
+                                  toast({ title: "PIN reset", description: r.hadPin ? `${employee.epid} will set a new PIN on the next visit.` : `${employee.epid} had not set a PIN yet; any lock on wrong PINs is cleared.` });
+                                } catch (e: any) {
+                                  toast({ variant: "destructive", title: "Could not reset the PIN", description: String(e?.message || "").replace(/^\d+:\s*/, "") });
+                                }
+                              }}
+                            >
+                              <KeyRound className="w-4 h-4" />
                             </Button>
                           );
                         })()}
