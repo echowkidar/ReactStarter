@@ -141,6 +141,30 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
 
   const isAdmin = window.location.pathname.includes('/admin');
 
+  // Department editing a wage / fund (letter-EPID) employee: filled-in values can be changed only by Accounts / Bill / Students Section
+  const isDeptLetter = !isAdmin && isLetterEpid(employee.epid);
+  const storedEmpty = (a: string, b: string) => {
+    const v = (employee as any)?.[a] ?? (employee as any)?.[b];
+    return v === null || v === undefined || String(v).trim() === "";
+  };
+  const lockedKeys: ReadonlySet<string> | undefined = isDeptLetter
+    ? new Set<string>([
+        "wageMonthlyFixed", "masApplicable",
+        ...(storedEmpty("wageCategory", "wage_category") ? [] : ["wageCategory"]),
+        ...(storedEmpty("fundCode", "fund_code") ? [] : ["fundCode"]),
+        ...(storedEmpty("bankName", "bank_name") ? [] : ["bankName"]),
+        ...(storedEmpty("bankBranch", "bank_branch") ? [] : ["bankBranch"]),
+        ...(storedEmpty("ifsc", "ifsc") ? [] : ["ifsc"]),
+        ...(storedEmpty("fatherName", "father_name") ? [] : ["fatherName"]),
+        ...(storedEmpty("uanNo", "uan_no") ? [] : ["epfApplicable", "uanNo"]),
+        ...(storedEmpty("esiNo", "esi_no") ? [] : ["esiApplicable", "esiNo", "esiCovered"]),
+      ])
+    : undefined;
+  const lockPan = isDeptLetter && !storedEmpty("panNumber", "pan_number");
+  const lockAadhar = isDeptLetter && !storedEmpty("aadharCard", "aadhar_card");
+  const lockBankAccount = isDeptLetter && !storedEmpty("bankAccount", "bank_account");
+  const lockedCls = 'bg-slate-100 text-slate-900 font-medium cursor-not-allowed outline-none select-none';
+
   const { data: reportedEmployees = [] } = useQuery<number[]>({
     queryKey: [`/api/departments/${employee.departmentId}/attendance/reported-employees`, currentMonth, currentYear],
     queryFn: async () => {
@@ -939,7 +963,8 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
         <label className="block text-sm font-medium text-slate-700 mb-1">Bank Account</label>
         <input
           {...register("bankAccount")}
-          className="w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+          readOnly={lockBankAccount}
+          className={`w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all ${lockBankAccount ? lockedCls : ''}`}
         />
         {errors.bankAccount && <p className="text-red-500 text-xs mt-1">{errors.bankAccount.message}</p>}
       </div>
@@ -1079,6 +1104,13 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Employment Status</label>
+                  {isDeptLetter ? (
+                    <input
+                      {...register("employmentStatus")}
+                      readOnly
+                      className={`w-full p-2 border border-slate-300 rounded-md transition-all ${lockedCls}`}
+                    />
+                  ) : (
                   <select
                     {...register("employmentStatus")}
                     className="w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
@@ -1090,10 +1122,11 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                       </option>
                     ))}
                   </select>
+                  )}
                   {errors.employmentStatus && <p className="text-red-500 text-xs mt-1">{errors.employmentStatus.message}</p>}
                 </div>
 
-                <div>
+                {!isLetterEpid(employee.epid) && <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Pay Level</label>
                   <select
                     {...register("payLevel")}
@@ -1106,7 +1139,7 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                     ))}
                   </select>
                   {errors.payLevel && <p className="text-red-500 text-xs mt-1">{errors.payLevel.message}</p>}
-                </div>
+                </div>}
 
 
                 <div>
@@ -1277,6 +1310,8 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                 onChange={(patch) => setPayroll((p) => ({ ...p, ...patch }))}
                 errors={payrollErrors}
                 disabled={isSubmitting}
+                lockedKeys={lockedKeys}
+                note={isDeptLetter ? "Fields already filled in can be changed only by the Accounts, Bill or Students Section." : undefined}
                 designation={watch("designation")}
                 departmentId={employee.departmentId}
                 bankAccountSlot={showBank ? bankAccountFields : undefined}
@@ -1325,7 +1360,8 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                       <label className="block text-sm font-medium text-slate-700 mb-1">PAN Number</label>
                       <input
                         {...register("panNumber")}
-                        className="w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                        readOnly={lockPan}
+                        className={`w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all ${lockPan ? lockedCls : ''}`}
                       />
                       {errors.panNumber && <p className="text-red-500 text-xs mt-1">{errors.panNumber.message}</p>}
                     </div>
@@ -1374,7 +1410,8 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                       <label className="block text-sm font-medium text-slate-700 mb-1">Aadhar Number</label>
                       <input
                         {...register("aadharCard")}
-                        className="w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                        readOnly={lockAadhar}
+                        className={`w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all ${lockAadhar ? lockedCls : ''}`}
                       />
                       {errors.aadharCard && <p className="text-red-500 text-xs mt-1">{errors.aadharCard.message}</p>}
                     </div>
@@ -1435,7 +1472,8 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                   <input
                     type="date"
                     {...register("joiningDate")}
-                    className="w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all"
+                    readOnly={isDeptLetter}
+                    className={`w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all ${isDeptLetter ? lockedCls : ''}`}
                   />
                   {errors.joiningDate && <p className="text-red-500 text-xs mt-1">{errors.joiningDate.message}</p>}
                 </div>

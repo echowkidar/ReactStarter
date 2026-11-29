@@ -117,7 +117,11 @@ export function payrollPayload(v: PayrollValue) {
   };
 }
 
-export function WagePayrollFields({ value, onChange, errors = {}, disabled, designation, departmentId, fundsUrl, bankAccountSlot }: {
+export function WagePayrollFields({ value, onChange, errors = {}, disabled, designation, departmentId, fundsUrl, bankAccountSlot, lockedKeys, note }: {
+  /** Keys of fields shown but not editable (department editing a letter-EPID employee) */
+  lockedKeys?: ReadonlySet<string>;
+  /** Short note shown at the top of the block */
+  note?: string;
   /** The form's own Bank Account input + Bank Account Proof upload, shown with the other bank details */
   bankAccountSlot?: ReactNode;
   value: PayrollValue;
@@ -150,16 +154,18 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
     }
   }, [designation, value.wageCategory]);
 
+  const lk = (k: string) => !!disabled || !!lockedKeys?.has(k);
   const digits = (s: string, n: number) => s.replace(/\D/g, "").slice(0, n);
   const inputCls = "bg-white dark:bg-slate-800";
   const errCls = "text-red-500 dark:text-red-400 text-xs mt-1";
   return (
     <div className="bg-slate-50 dark:bg-slate-900 p-4 rounded-lg" data-testid="wage-payroll-block">
       <h3 className="text-md font-medium mb-4 text-slate-700 dark:text-slate-200 border-b dark:border-slate-700 pb-2">Wages payroll</h3>
+      {note && <p className="text-xs text-slate-500 mb-3" data-testid="wage-payroll-note">{note}</p>}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-200">Wage Category <span className="text-red-500">*</span></label>
-          <Select disabled={disabled} value={value.wageCategory || undefined} onValueChange={(v) => onChange({ wageCategory: v })}>
+          <Select disabled={lk("wageCategory")} value={value.wageCategory || undefined} onValueChange={(v) => onChange({ wageCategory: v })}>
             <SelectTrigger className={inputCls}><SelectValue placeholder="Select category..." /></SelectTrigger>
             <SelectContent>
               {WAGE_CATEGORIES.map((c) => <SelectItem key={c} value={c}>{WAGE_CATEGORY_LABELS[c]}</SelectItem>)}
@@ -169,7 +175,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
         </div>
         <div>
           <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-200">Monthly fixed wages (₹)</label>
-          <Input type="number" min={0} step={1} value={value.wageMonthlyFixed} disabled={disabled} className={inputCls}
+          <Input type="number" min={0} step={1} value={value.wageMonthlyFixed} disabled={lk("wageMonthlyFixed")} className={inputCls}
             placeholder="Leave empty for daily rate" data-testid="input-wage-monthly-fixed"
             onChange={(e) => onChange({ wageMonthlyFixed: e.target.value })} />
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Only for staff on a fixed monthly amount. Full month = full amount; fewer days are paid pro rata.</p>
@@ -179,7 +185,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-200">Fund (Payment Code)</label>
           {fundList.length > 0 ? (
             <>
-              <Select disabled={disabled} value={value.fundCode || undefined} onValueChange={(v) => onChange({ fundCode: v })}>
+              <Select disabled={lk("fundCode")} value={value.fundCode || undefined} onValueChange={(v) => onChange({ fundCode: v })}>
                 <SelectTrigger className={inputCls}><SelectValue placeholder="Select fund..." /></SelectTrigger>
                 <SelectContent>
                   {fundList.map((f) => <SelectItem key={f.paymentCode} value={f.paymentCode}>{f.fundName} — {f.paymentCode}</SelectItem>)}
@@ -192,7 +198,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
             </>
           ) : (
             <>
-              <Input value={value.fundCode} maxLength={20} disabled={disabled} className={inputCls} placeholder="e.g. 4DE09665"
+              <Input value={value.fundCode} maxLength={20} disabled={lk("fundCode")} className={inputCls} placeholder="e.g. 4DE09665"
                 onChange={(e) => onChange({ fundCode: e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase() })} />
               {(deptId > 0 && fundsLoaded) && (
                 <p className="text-xs text-muted-foreground mt-1">No fund imported for this department yet (Payroll → Settings → Funds).</p>
@@ -202,18 +208,18 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           {errors.fundCode && <p className={errCls}>{errors.fundCode}</p>}
         </div>
         <div className="flex items-center gap-3 sm:pt-6">
-          <Switch id="payroll-mas" checked={value.masApplicable} disabled={disabled} onCheckedChange={(v) => onChange({ masApplicable: v })} />
+          <Switch id="payroll-mas" checked={value.masApplicable} disabled={lk("masApplicable")} onCheckedChange={(v) => onChange({ masApplicable: v })} />
           <label htmlFor="payroll-mas" className="text-sm text-slate-700 dark:text-slate-200">MAS member — ₹125 per month</label>
         </div>
         <div className="space-y-2">
           <div className="flex items-center gap-3">
-            <Switch id="payroll-epf" checked={value.epfApplicable} disabled={disabled} onCheckedChange={(v) => onChange({ epfApplicable: v })} />
+            <Switch id="payroll-epf" checked={value.epfApplicable} disabled={lk("epfApplicable")} onCheckedChange={(v) => onChange({ epfApplicable: v })} />
             <label htmlFor="payroll-epf" className="text-sm font-medium text-slate-700 dark:text-slate-200">EPF applies</label>
           </div>
           {value.epfApplicable && (
             <div>
               <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">UAN (12 digits)</label>
-              <Input value={value.uanNo} inputMode="numeric" maxLength={12} disabled={disabled} className={inputCls}
+              <Input value={value.uanNo} inputMode="numeric" maxLength={12} disabled={lk("uanNo")} className={inputCls}
                 onChange={(e) => onChange({ uanNo: digits(e.target.value, 12) })} />
               <p className="text-xs text-muted-foreground mt-1">Needed for the EPF return.</p>
               {errors.uanNo && <p className={errCls}>{errors.uanNo}</p>}
@@ -222,19 +228,19 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
         </div>
         <div className="space-y-2">
           <div className="flex items-center gap-3">
-            <Switch id="payroll-esi" checked={value.esiApplicable} disabled={disabled} onCheckedChange={(v) => onChange({ esiApplicable: v })} />
+            <Switch id="payroll-esi" checked={value.esiApplicable} disabled={lk("esiApplicable")} onCheckedChange={(v) => onChange({ esiApplicable: v })} />
             <label htmlFor="payroll-esi" className="text-sm font-medium text-slate-700 dark:text-slate-200">ESI applies</label>
           </div>
           {value.esiApplicable && (
             <div className="space-y-2">
               <div>
                 <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">ESI number (10 digits)</label>
-                <Input value={value.esiNo} inputMode="numeric" maxLength={10} disabled={disabled} className={inputCls}
+                <Input value={value.esiNo} inputMode="numeric" maxLength={10} disabled={lk("esiNo")} className={inputCls}
                   onChange={(e) => onChange({ esiNo: digits(e.target.value, 10) })} />
                 {errors.esiNo && <p className={errCls}>{errors.esiNo}</p>}
               </div>
               <div className="flex items-center gap-2">
-                <Checkbox id="payroll-esi-covered" checked={value.esiCovered} disabled={disabled}
+                <Checkbox id="payroll-esi-covered" checked={value.esiCovered} disabled={lk("esiCovered")}
                   onCheckedChange={(v) => onChange({ esiCovered: v === true })} />
                 <label htmlFor="payroll-esi-covered" className="text-sm text-slate-700 dark:text-slate-200">Already covered in current ESI period</label>
               </div>
@@ -246,17 +252,17 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           {bankAccountSlot && <div className="sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-4">{bankAccountSlot}</div>}
           <div>
             <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Bank Name</label>
-            <Input value={value.bankName} maxLength={100} disabled={disabled} className={inputCls}
+            <Input value={value.bankName} maxLength={100} disabled={lk("bankName")} className={inputCls}
               onChange={(e) => onChange({ bankName: e.target.value })} />
           </div>
           <div>
             <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Bank Branch</label>
-            <Input value={value.bankBranch} maxLength={100} disabled={disabled} className={inputCls}
+            <Input value={value.bankBranch} maxLength={100} disabled={lk("bankBranch")} className={inputCls}
               onChange={(e) => onChange({ bankBranch: e.target.value })} />
           </div>
           <div>
             <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">IFSC</label>
-            <Input value={value.ifsc} maxLength={11} disabled={disabled} className={`${inputCls} uppercase`}
+            <Input value={value.ifsc} maxLength={11} disabled={lk("ifsc")} className={`${inputCls} uppercase`}
               onChange={(e) => onChange({ ifsc: e.target.value.toUpperCase() })} />
             {errors.ifsc && <p className={errCls}>{errors.ifsc}</p>}
           </div>
@@ -265,7 +271,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           <p className="sm:col-span-2 -mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">Personal details</p>
           <div>
             <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Father's Name</label>
-            <Input value={value.fatherName} maxLength={100} disabled={disabled} className={`${inputCls} uppercase`}
+            <Input value={value.fatherName} maxLength={100} disabled={lk("fatherName")} className={`${inputCls} uppercase`}
               onChange={(e) => onChange({ fatherName: e.target.value.toUpperCase() })} />
           </div>
           <div>

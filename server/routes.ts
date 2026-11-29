@@ -48,6 +48,7 @@ import { getFieldVisibility, maskEmployee, stripHiddenUpdates, ALL_HIDDEN } from
 import { normaliseReportKind, findMainReport } from "../shared/reportKind";
 import { employeeKindError, isLetterEpid } from "../shared/employeeKind";
 import { normalizePayrollFields } from "../shared/wagePayroll";
+import { applyDepartmentEditRules } from "./departmentEditRules";
 import { codesForUserCode } from "../shared/sections";
 import { isFundReportOpen, fundStaffCount, fundSupplementaryAllowed as fundSupplementaryAllowedFor, useUpFundSupplementary } from "./fundReports";
 
@@ -1645,11 +1646,16 @@ export async function registerRoutes(app: Express) {
         if (typeof updates.epid === "string") updates.epid = epidAfter;
         const payErr = normalizePayrollFields(updates, isLetterEpid(epidAfter));
         if (payErr) return res.status(400).json({ message: payErr, details: payErr });
+        // What a department may change (see server/departmentEditRules.ts)
+        const ruled = applyDepartmentEditRules(cur, updates);
+        if (ruled.dropped.length) console.log(`[DeptEdit] ${cur.epid}: not allowed for a department, kept as stored: ${ruled.dropped.join(", ")}`);
+        updates = ruled.updates;
         const norm = (v: any) => String(v ?? "").trim().toUpperCase();
         const kindError = employeeKindError({ ...cur, ...updates }, (f) =>
           f in updates && norm((updates as any)[f]) !== norm(cur[f]));
         if (kindError) return res.status(400).json({ message: kindError, details: kindError });
       }
+      if (Object.keys(updates).length === 0) return res.json(employee);
 
       // Handle disable with reason and WEF date
       if (updates.isActive === 'disabled' && employee.isActive !== 'disabled') {
