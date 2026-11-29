@@ -1318,6 +1318,8 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
               />
             )}
 
+            {isLetterEpid(employee.epid) && <EmployeeFilledPanel employeeId={employee.id} />}
+
             {/* Document upload fields */}
             <div className="bg-slate-50 p-4 rounded-lg">
               <h3 className="text-md font-medium mb-4 text-slate-700 border-b pb-2">Documents</h3>
@@ -1550,5 +1552,47 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
         hodName={department?.hodName || ""}
       />
     </>
+  );
+}
+
+/** Read-only: the photo and education the employee filled in on the Pay Slip page */
+function EmployeeFilledPanel({ employeeId }: { employeeId: number }) {
+  const [data, setData] = useState<{ hasPhoto: boolean; education: { id: number; qualification: string; subject: string; boardUniversity: string; passingYear: number | null; marks: string }[] } | null>(null);
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/employee-profile/${employeeId}`, {
+      credentials: "include",
+      headers: { "x-session-token": localStorage.getItem("adminSessionToken") || "" },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (live) setData(d); })
+      .catch(() => { })
+      .finally(() => { if (live) setDone(true); });
+    return () => { live = false; };
+  }, [employeeId]);
+
+  const empty = done && (!data || (!data.hasPhoto && data.education.length === 0));
+  return (
+    <div className="bg-slate-50 p-4 rounded-lg">
+      <h3 className="text-md font-medium mb-3 text-slate-700 border-b pb-2">Filled in by the employee</h3>
+      {!done && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+      {empty && <p className="text-sm text-slate-500">Nothing added yet by the employee.</p>}
+      {done && data && !empty && (
+        <div className="flex flex-wrap gap-4">
+          {data.hasPhoto && <img src={`/api/employee-profile/${employeeId}/photo`} alt="Employee photo" className="h-20 w-20 rounded-full object-cover border" />}
+          {data.education.length > 0 && (
+            <ul className="text-sm text-slate-700 space-y-1 min-w-0 flex-1">
+              {data.education.map((e) => (
+                <li key={e.id}>
+                  <span className="font-medium">{e.qualification}</span>
+                  {[e.subject, e.boardUniversity, e.passingYear ? String(e.passingYear) : "", e.marks].filter(Boolean).map((t) => ` · ${t}`).join("")}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

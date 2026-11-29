@@ -83,7 +83,7 @@ function realJoining(e: any): string | null {
   return y >= 1950 && y <= new Date().getFullYear() ? v : null;
 }
 
-async function identified(req: Request): Promise<any | null> {
+export async function identified(req: Request): Promise<any | null> {
   let id = req.session?.slipEmployeeId;
   if (id && (!req.session.slipAt || Date.now() - req.session.slipAt > IDLE_MS)) {
     delete req.session.slipEmployeeId;

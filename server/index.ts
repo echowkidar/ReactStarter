@@ -111,6 +111,8 @@ export async function initApp() {
     // Public wage slips (no login; EPID + date of joining / bank account)
     const { registerWageSlipPublicRoutes } = await import("./wageSlipPublic");
     registerWageSlipPublicRoutes(app);
+    const { registerEmployeeProfileRoutes } = await import("./employeeProfile");
+    registerEmployeeProfileRoutes(app);
 
     // Setup Cron Jobs
     setupCronJobs();

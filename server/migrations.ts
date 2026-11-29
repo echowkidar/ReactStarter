@@ -1002,6 +1002,22 @@ export async function runMigrations() {
         )
       `);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_wage_slip_devices_employee ON wage_slip_devices (employee_id)`);
+      // Profile kept by the employee on the Pay Slip page: photo + education
+      await db.execute(sql`ALTER TABLE employees ADD COLUMN IF NOT EXISTS photo_url TEXT`);
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS employee_education (
+          id SERIAL PRIMARY KEY,
+          employee_id INTEGER NOT NULL,
+          qualification TEXT NOT NULL,
+          subject TEXT,
+          board_university TEXT,
+          passing_year INTEGER,
+          marks TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_employee_education_employee ON employee_education (employee_id)`);
       await db.execute(sql`
         ALTER TABLE wage_roll_lines
           ADD COLUMN IF NOT EXISTS monthly_fixed NUMERIC(12,2),

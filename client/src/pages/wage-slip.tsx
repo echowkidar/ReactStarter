@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, ChevronRight, Download, KeyRound, Loader2, LogOut, Printer, ReceiptText } from "lucide-react";
+import { ArrowLeft, ChevronRight, Download, KeyRound, Loader2, LogOut, Pencil, Printer, ReceiptText, Trash2 } from "lucide-react";
 
 const TURNSTILE_SITE_KEY = "0x4AAAAAACZTOpxqkHGef-Qz";
 /** Cloudflare security check, loaded on demand (same as the claim forms and login pages) */
@@ -71,11 +71,12 @@ export function amountInWords(amount: number): string {
 
 /** Calls the pay slip API; throws an Error carrying the server's message (and its code) */
 async function api(method: string, path: string, body?: unknown): Promise<any> {
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
   const res = await fetch(`${API}${path}`, {
     method,
     credentials: "include",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body && !isForm ? { "Content-Type": "application/json" } : undefined,
+    body: body ? (isForm ? (body as FormData) : JSON.stringify(body)) : undefined,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.message || "Something went wrong. Please try again."), { code: data.code, status: res.status });
@@ -120,8 +121,11 @@ export default function WageSlipPage() {
   const [open, setOpen] = useState<number | null>(null);
   const [screen, setScreen] = useState<"login" | "details" | "set-pin">("login");
   const [notice, setNotice] = useState("");
+  const [tab, setTab] = useState<"slips" | "profile">("slips");
+  const [hasPhoto, setHasPhoto] = useState(false);
+  const [photoV, setPhotoV] = useState(0);
 
-  const reset = () => { setEmployee(null); setSlips([]); setOpen(null); setScreen("login"); };
+  const reset = () => { setEmployee(null); setSlips([]); setOpen(null); setScreen("login"); setTab("slips"); setHasPhoto(false); };
   const fail = (error: any) => {
     if (error?.code === "SLIP_REQUIRED") {
       reset();
@@ -135,6 +139,7 @@ export default function WageSlipPage() {
     const me = await api("GET", "/me");
     setEmployee(me.employee);
     setSlips(me.slips || []);
+    api("GET", "/profile").then((p) => setHasPhoto(!!p.hasPhoto)).catch(() => { });
   };
 
   useEffect(() => {
@@ -158,7 +163,8 @@ export default function WageSlipPage() {
     <Shell>
       <Card className="print:hidden">
         <CardContent className="py-4 flex flex-wrap items-center gap-x-6 gap-y-2">
-          <div className="flex-1 min-w-[220px]">
+          <Avatar name={employee.name} src={hasPhoto ? `${API}/photo?v=${photoV}` : null} className="h-12 w-12 text-base" />
+          <div className="flex-1 min-w-[180px]">
             <p className="font-semibold">{employee.name}</p>
             <p className="text-sm text-slate-600">{employee.designation} · {employee.departmentName}</p>
             <p className="text-xs text-slate-500">Employee ID {employee.epid}</p>
@@ -169,7 +175,18 @@ export default function WageSlipPage() {
         </CardContent>
       </Card>
 
-      {open === null ? (
+      <div className="flex gap-2 print:hidden" role="tablist">
+        {([["slips", "Pay slips"], ["profile", "My profile"]] as const).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={`rounded-md border px-4 py-1.5 text-sm font-medium ${tab === k ? "bg-blue-600 border-blue-600 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "profile" ? (
+        <ProfileTab hasPhoto={hasPhoto} onPhoto={(v) => { setHasPhoto(v); setPhotoV((n) => n + 1); }} onError={fail} />
+      ) : open === null ? (
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-base">Your pay slips</CardTitle></CardHeader>
           <CardContent>
@@ -199,6 +216,188 @@ export default function WageSlipPage() {
         <SlipView key={open} lineId={open} onBack={() => setOpen(null)} onError={fail} />
       )}
     </Shell>
+  );
+}
+
+// ── My profile ───────────────────────────────────────────────────────────────
+
+function Avatar({ name, src, className = "" }: { name: string; src: string | null; className?: string }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [src]);
+  const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  return src && !broken
+    ? <img src={src} alt="" onError={() => setBroken(true)} className={`shrink-0 rounded-full object-cover border bg-slate-100 ${className}`} />
+    : <div className={`shrink-0 rounded-full bg-blue-100 text-blue-700 font-semibold flex items-center justify-center ${className}`}>{initials || "?"}</div>;
+}
+
+type Edu = { id: number; qualification: string; subject: string; boardUniversity: string; passingYear: number | null; marks: string };
+type Profile = {
+  epid: string; name: string; fatherName: string | null; designation: string | null; departmentName: string | null; employmentStatus: string | null;
+  joiningDate: string | null; termExpiry: string | null; wageCategory: string | null; paymentCode: string | null; bankAccountMasked: string | null;
+  bankName: string | null; bankBranch: string | null; ifsc: string | null; uanNo: string | null; esiNo: string | null; mobileNo: string | null;
+  email: string | null; address: string | null; hasPhoto: boolean; education: Edu[];
+};
+const EMPTY_EDU = { qualification: "", subject: "", boardUniversity: "", passingYear: "", marks: "" };
+
+function ProfileTab({ hasPhoto, onPhoto, onError }: { hasPhoto: boolean; onPhoto: (has: boolean) => void; onError: (e: any) => void }) {
+  const [p, setP] = useState<Profile | null>(null);
+  const [edu, setEdu] = useState<Edu[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoMsg, setPhotoMsg] = useState("");
+  const [photoKey, setPhotoKey] = useState(0);
+  const [form, setForm] = useState(EMPTY_EDU);
+  const [editing, setEditing] = useState<number | "new" | null>(null);
+  const [eduBusy, setEduBusy] = useState(false);
+  const [eduMsg, setEduMsg] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    api("GET", "/profile").then((d) => { setP(d); setEdu(d.education || []); }).catch(onError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!p) return <Card className="print:hidden"><CardContent className="py-10 text-center"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></CardContent></Card>;
+
+  const rows: [string, string | null][] = [
+    ["Name", p.name], ["Father's Name", p.fatherName], ["Employee ID", p.epid], ["Department", p.departmentName],
+    ["Designation", p.designation], ["Employment Status", p.employmentStatus], ["Date of Joining", dmy(p.joiningDate)],
+    ["Term Expiry", dmy(p.termExpiry)], ["Wage Category", p.wageCategory], ["Payment Code", p.paymentCode],
+    ["Bank Account", p.bankAccountMasked], ["Bank Name", p.bankName], ["Branch", p.bankBranch], ["IFSC", p.ifsc],
+    ["UAN", p.uanNo], ["ESI No.", p.esiNo], ["Mobile No.", p.mobileNo], ["E-mail", p.email], ["Address", p.address],
+  ];
+
+  const pickPhoto = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = "";
+    if (!file) return;
+    setPhotoMsg("");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) { setPhotoMsg("Use a JPG, PNG or WebP photo."); return; }
+    if (file.size > 2 * 1024 * 1024) { setPhotoMsg("The photo must be 2 MB or smaller."); return; }
+    setPhotoBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("photo", file);
+      await api("POST", "/photo", fd);
+      onPhoto(true); setPhotoKey((n) => n + 1);
+    } catch (e: any) {
+      if (e?.code === "SLIP_REQUIRED") { onError(e); return; }
+      setPhotoMsg(e.message);
+    }
+    setPhotoBusy(false);
+  };
+  const removePhoto = async () => {
+    if (!window.confirm("Remove your photo?")) return;
+    setPhotoMsg(""); setPhotoBusy(true);
+    try { await api("DELETE", "/photo"); onPhoto(false); }
+    catch (e: any) { if (e?.code === "SLIP_REQUIRED") { onError(e); return; } setPhotoMsg(e.message); }
+    setPhotoBusy(false);
+  };
+
+  const startAdd = () => { setForm(EMPTY_EDU); setEduMsg(""); setEditing("new"); };
+  const startEdit = (e: Edu) => {
+    setForm({ qualification: e.qualification, subject: e.subject, boardUniversity: e.boardUniversity, passingYear: e.passingYear ? String(e.passingYear) : "", marks: e.marks });
+    setEduMsg(""); setEditing(e.id);
+  };
+  const saveEdu = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setEduMsg("");
+    if (!form.qualification.trim()) { setEduMsg("Enter the qualification (e.g. High School, B.A., ITI)."); return; }
+    if (form.passingYear && !/^\d{4}$/.test(form.passingYear)) { setEduMsg("Enter the year of passing as 4 digits."); return; }
+    setEduBusy(true);
+    try {
+      const r = editing === "new" ? await api("POST", "/education", form) : await api("PUT", `/education/${editing}`, form);
+      setEdu(r.education || []); setEditing(null); setForm(EMPTY_EDU);
+    } catch (e: any) {
+      if (e?.code === "SLIP_REQUIRED") { onError(e); return; }
+      setEduMsg(e.message);
+    }
+    setEduBusy(false);
+  };
+  const delEdu = async (e: Edu) => {
+    if (!window.confirm(`Delete "${e.qualification}"?`)) return;
+    setEduMsg("");
+    try { const r = await api("DELETE", `/education/${e.id}`); setEdu(r.education || []); }
+    catch (err: any) { if (err?.code === "SLIP_REQUIRED") { onError(err); return; } setEduMsg(err.message); }
+  };
+  const set = (k: keyof typeof EMPTY_EDU) => (ev: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((f) => ({ ...f, [k]: k === "passingYear" ? ev.target.value.replace(/\D/g, "").slice(0, 4) : ev.target.value }));
+
+  return (
+    <div className="space-y-4 print:hidden">
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">My details</CardTitle></CardHeader>
+        <CardContent>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+            {rows.map(([label, v]) => <Field key={label} label={label} value={dash(v)} />)}
+          </dl>
+          <p className="mt-4 text-xs text-slate-500">To correct any of these details, please contact your Department or Section.</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">Photo</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-4">
+            <Avatar name={p.name} src={hasPhoto ? `${API}/photo?v=${photoKey}` : null} className="h-24 w-24 text-2xl" />
+            <div className="flex flex-wrap gap-2">
+              <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={pickPhoto} />
+              <Button size="sm" disabled={photoBusy} onClick={() => fileRef.current?.click()}>
+                {photoBusy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}{hasPhoto ? "Change photo" : "Upload photo"}
+              </Button>
+              {hasPhoto && <Button size="sm" variant="outline" disabled={photoBusy} onClick={removePhoto}>Remove photo</Button>}
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">JPG, PNG or WebP, up to 2 MB.</p>
+          {photoMsg && <Alert kind="error">{photoMsg}</Alert>}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2 flex-row items-center justify-between space-y-0">
+          <CardTitle className="text-base">Education</CardTitle>
+          {editing === null && <Button size="sm" variant="outline" onClick={startAdd}>Add education</Button>}
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {edu.length === 0 && editing === null && <p className="text-sm text-slate-600">No education added yet.</p>}
+          {edu.length > 0 && (
+            <div className="divide-y">
+              {edu.map((e) => (
+                <div key={e.id} className="py-2.5 flex items-start gap-3">
+                  <div className="flex-1 min-w-0 text-sm">
+                    <p className="font-medium text-slate-900 break-words">{e.qualification}{e.passingYear ? ` (${e.passingYear})` : ""}</p>
+                    <p className="text-slate-600 break-words">{[e.subject, e.boardUniversity, e.marks && `Marks / Grade: ${e.marks}`].filter(Boolean).join(" · ") || "—"}</p>
+                  </div>
+                  <Button size="icon" variant="ghost" aria-label="Edit" onClick={() => startEdit(e)}><Pencil className="h-4 w-4" /></Button>
+                  <Button size="icon" variant="ghost" aria-label="Delete" onClick={() => delEdu(e)}><Trash2 className="h-4 w-4 text-red-600" /></Button>
+                </div>
+              ))}
+            </div>
+          )}
+          {editing !== null && (
+            <form onSubmit={saveEdu} className="space-y-3 rounded-lg border bg-slate-50 p-3">
+              <p className="text-sm font-medium">{editing === "new" ? "Add education" : "Edit education"}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5"><Label htmlFor="ed-q">Qualification *</Label>
+                  <Input id="ed-q" maxLength={100} value={form.qualification} onChange={set("qualification")} placeholder="e.g. High School, Intermediate, B.A., ITI" /></div>
+                <div className="space-y-1.5"><Label htmlFor="ed-s">Subject / Stream</Label>
+                  <Input id="ed-s" maxLength={100} value={form.subject} onChange={set("subject")} /></div>
+                <div className="space-y-1.5"><Label htmlFor="ed-b">Board / University</Label>
+                  <Input id="ed-b" maxLength={150} value={form.boardUniversity} onChange={set("boardUniversity")} /></div>
+                <div className="space-y-1.5"><Label htmlFor="ed-y">Year of passing</Label>
+                  <Input id="ed-y" inputMode="numeric" maxLength={4} value={form.passingYear} onChange={set("passingYear")} placeholder="e.g. 2010" /></div>
+                <div className="space-y-1.5"><Label htmlFor="ed-m">Marks / Grade</Label>
+                  <Input id="ed-m" maxLength={20} value={form.marks} onChange={set("marks")} /></div>
+              </div>
+              <div className="flex gap-2">
+                <Button type="submit" size="sm" disabled={eduBusy}>{eduBusy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}Save</Button>
+                <Button type="button" size="sm" variant="outline" onClick={() => { setEditing(null); setEduMsg(""); }}>Cancel</Button>
+              </div>
+            </form>
+          )}
+          {eduMsg && <Alert kind="error">{eduMsg}</Alert>}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
