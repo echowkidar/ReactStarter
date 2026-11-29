@@ -24,6 +24,7 @@ interface TransferRequest {
   employeeName: string;
   employeeEpid: string;
   fromDepartmentName: string;
+  toDepartmentName: string;
   orderNumber: string;
   orderDate: string;
   relievingDate: string;
