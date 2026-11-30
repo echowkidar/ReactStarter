@@ -227,7 +227,7 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
   const r = await db.execute(sql`
     SELECT l.*, w.month, w.year, w.head_name, w.payment_code, w.page_no, w.passed_on::text AS passed_on, w.status,
            w.section, w.department_id AS roll_department_id, d.name AS department_name,
-           e.salary_asstt, e.pan_number, e.salary_register_no, e.pay_level,
+           e.salary_asstt, e.pan_number, e.salary_register_no, e.pay_level, e.bank_branch AS employee_bank_branch,
            c.cheque_no, c.cheque_date::text AS cheque_date
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
@@ -248,6 +248,8 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
     totalDeductions: Number(l.epf) + Number(l.esi) + Number(l.mas), net: Number(l.net),
     erEpf: Number(l.er_epf_total), erEsi: Number(l.er_esi),
     uanNo: l.uan_no, esiNo: l.esi_no, bankName: l.bank_name, bankAccountMasked: maskAccount(l.bank_account), ifsc: l.ifsc,
+    // branch as on the roll; older lines without it fall back to the employee record
+    bankBranch: clean(l.bank_branch) || clean(l.employee_bank_branch) || null,
     headName: l.head_name, paymentCode: l.payment_code, pageNo: l.page_no, passedOn: l.passed_on,
     generatedAt: new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }),
     // payroll-style slip header / right column

@@ -24,7 +24,7 @@ type SlipItem = { lineId: number; month: number; year: number; label: string; ne
 type Slip = {
   epid: string; name: string; designation: string; departmentName: string; month: number; year: number; category: string;
   basic: number; vda: number; days: number; gross: number; epf: number; esi: number; mas: number; totalDeductions: number; net: number;
-  erEpf: number; erEsi: number; uanNo: string | null; esiNo: string | null; bankName: string | null; bankAccountMasked: string | null; ifsc: string | null;
+  erEpf: number; erEsi: number; uanNo: string | null; esiNo: string | null; bankName: string | null; bankBranch?: string | null; bankAccountMasked: string | null; ifsc: string | null;
   headName: string | null; paymentCode: string | null; pageNo: string | null; passedOn: string | null; generatedAt: string;
   dealingCode?: string | null; sectionLabel?: string | null; panNumber?: string | null; salaryRegisterNo?: string | null; payLevel?: string | null;
   bankAccount?: string | null;
@@ -807,6 +807,7 @@ function SlipDocument({ slip }: { slip: Slip }) {
           </div>
           <dl className="grid grid-cols-2 gap-x-6 gap-y-4 p-4 sm:grid-cols-4 sm:p-5">
             <Field label="Bank" value={dash(slip.bankName)} />
+            <Field label="Branch" value={dash(slip.bankBranch)} />
             <Field label="Account No." value={dash(account)} mono />
             <Field label="IFSC" value={dash(slip.ifsc)} mono />
             <Field label="Payment Head" value={dash(head)} />

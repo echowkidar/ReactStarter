@@ -17,7 +17,7 @@ export type MusterLine = {
 export type WageSlip = {
   epid: string; name: string; designation: string | null; departmentName: string; month: number; year: number; category: string;
   basic: number; vda: number; days: number; gross: number; epf: number; esi: number; mas: number; totalDeductions: number; net: number;
-  erEpf: number; erEsi: number; uanNo?: string | null; esiNo?: string | null; bankName?: string | null; bankAccountMasked?: string | null;
+  erEpf: number; erEsi: number; uanNo?: string | null; esiNo?: string | null; bankName?: string | null; bankBranch?: string | null; bankAccountMasked?: string | null;
   ifsc?: string | null; headName?: string | null; paymentCode?: string | null; pageNo?: string | null; passedOn?: string | null; generatedAt: string;
   dealingCode?: string | null; sectionLabel?: string | null; panNumber?: string | null; salaryRegisterNo?: string | null; payLevel?: string | null;
   bankAccount?: string | null;
@@ -454,16 +454,18 @@ export async function buildWageSlipPdf(s: WageSlip): Promise<Uint8Array> {
 
   // 6. payment details panel (2 columns of label: value)
   const head = [s.headName, s.paymentCode ? `(${s.paymentCode})` : ""].filter(Boolean).join(" ") || "-";
+  // left column: bank details; right column: payment
   const pay: [string, string][] = [
-    ["Bank", s.bankName || "-"], ["Cheque Date", s.chequeDate ? ddmmyyyy(s.chequeDate) : "-"],
-    ["Account No.", s.bankAccount ?? s.bankAccountMasked ?? "-"], ["Payment Head", head],
+    ["Bank", s.bankName || "-"], ["Payment Head", head],
+    ["Branch", s.bankBranch || "-"], ["Cheque No.", s.chequeNo || "-"],
+    ["Account No.", s.bankAccount ?? s.bankAccountMasked ?? "-"], ["Cheque Date", s.chequeDate ? ddmmyyyy(s.chequeDate) : "-"],
     ["IFSC", s.ifsc || "-"], ["Passed On", s.passedOn ? ddmmyyyy(s.passedOn) : "-"],
-    ["Cheque No.", s.chequeNo || "-"], ["Page No.", s.pageNo || "-"],
+    ["", ""], ["Page No.", s.pageNo || "-"],
   ];
   const pc = (CW - 2 * PAD - 16) / 2, LBL = 74, vW = pc - LBL;
   const prow: { cols: [string, string[]][]; h: number }[] = [];
   for (let i = 0; i < pay.length; i += 2) {
-    const cols: [string, string[]][] = [pay[i], pay[i + 1]].map(([l, v]) => [l, wrap(v || "-", bold, 9, vW)] as [string, string[]]);
+    const cols: [string, string[]][] = [pay[i], pay[i + 1]].map(([l, v]) => [l, l ? wrap(v || "-", bold, 9, vW) : []] as [string, string[]]);
     prow.push({ cols, h: Math.max(cols[0][1].length, cols[1][1].length) * 11.5 + 6 });
   }
   const payH = 30 + prow.reduce((t, r) => t + r.h, 0) + 4;
