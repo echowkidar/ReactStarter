@@ -2,6 +2,7 @@
 // individual pay slip (A4 portrait, monospace text-style layout). Standard fonts only, so every text goes through safe()
 // and the rupee sign is written "Rs.".
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from "@cantoo/pdf-lib";
+import { passedAmountText } from "../shared/amountInWords";
 
 export type MusterRoll = {
   departmentName: string; sectionLabel: string; month: number; year: number; headName: string; paymentCode: string;
@@ -284,11 +285,12 @@ export async function buildMusterRollPdf(roll: MusterRoll, lines: MusterLine[]):
 
       drawText(page, `Employer's share (University's liability, met from the fund): EPF Rs. ${formatINR(t.er_epf_total)}, ESI Rs. ${formatINR(t.er_esi)}`, MARGIN, y(top + 14), regular, 7.5, GREY);
       const sy = top + 52;
-      const passed = roll.status === "passed" && roll.passedOn ? `Passed for payment on ${ddmmyyyy(roll.passedOn)}` : "Passed for payment: ______________________";
-      drawText(page, passed, MARGIN, y(sy), regular, 9);
-      drawText(page, roll.pageNo ? `Entered at Page No. ${roll.pageNo}` : "Entered at Page No. ____________", MARGIN, y(sy + 16), regular, 9);
       const sigW = 170;
       const sx = LS.w - MARGIN - sigW;
+      const passed = `Passed for payment: ${passedAmountText(t.net)}${roll.status === "passed" && roll.passedOn ? ` on ${ddmmyyyy(roll.passedOn)}` : ""}`;
+      const passedLines = wrap(passed, regular, 9, sx - MARGIN - 20);
+      passedLines.forEach((ln, k) => drawText(page, ln, MARGIN, y(sy + k * 12), regular, 9));
+      drawText(page, roll.pageNo ? `Entered at Page No. ${roll.pageNo}` : "Entered at Page No. ____________", MARGIN, y(sy + 4 + passedLines.length * 12), regular, 9);
       page.drawLine({ start: { x: sx, y: y(sy) }, end: { x: sx + sigW, y: y(sy) }, thickness: LINE, color: BLACK });
       centredAt(page, "Signature of HOD / Stamp", sx + sigW / 2, y(sy + 11), regular, 9);
     }
