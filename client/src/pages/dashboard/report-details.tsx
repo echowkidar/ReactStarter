@@ -509,8 +509,8 @@ export function ReportDetailsView({ reportId, onClose, extraActions }: {
           [b.sectionLabel || ''],
           ['Transaction ID:', report.transactionId || '-', 'Status:', report.status, 'Despatch No:', report.despatchNo || '-', 'Despatch Date:', report.despatchDate ? formatDispatchDate(report.despatchDate) : '-'],
           [''],
-          ['S. No.', 'Emp ID', 'Name of the Employee', 'Designation', 'Basic Rate per Day (Rs.)', 'VDA per day (Rs.)', 'Total Days Worked', 'Gross Wages (Rs.)', 'Employee Deduction', '', '', 'Net Payable Amount (Rs.)', ...(er.any ? ['Employer Contribution (from the fund)', ...(er.count === 2 ? [''] : [])] : [])],
-          ['', '', '', '', '', '', '', '', 'EPF deduction (if applicable) Rs.', 'ESI deduction (if applicable) Rs.', 'MAS deduction (if applicable) Rs.', '', ...erHead],
+          ['S. No.', 'Emp ID', 'Name of the Employee', 'Designation', 'Basic Rate per Day (Rs.)', 'VDA per day (Rs.)', 'Total Days Worked', 'Gross Wages (Rs.)', 'Employee Deduction (if applicable)', '', '', 'Net Payable Amount (Rs.)', ...(er.any ? ['Employer Contribution', ...(er.count === 2 ? [''] : [])] : [])],
+          ['', '', '', '', '', '', '', '', 'EPF Rs.', 'ESI Rs.', 'MAS Rs.', '', ...erHead],
         ];
         const headerRow = rows.length - 2;
         b.lines.forEach(l => rows.push([
@@ -1162,20 +1162,15 @@ const MUSTER_PRINT_CSS = `
   .print-content .muster-section { font-size: 12pt !important; font-weight: 700 !important; }
   .print-content table.muster-table { table-layout: fixed; width: 100%; border-collapse: collapse; }
   .print-content table.muster-table th, .print-content table.muster-table td {
-    padding: 3px 3px !important; border: 1px solid #000; font-size: 8pt;
+    padding: 2px 3px !important; border: 1px solid #000; font-size: 8pt;
     white-space: normal !important; overflow: visible; text-overflow: clip;
   }
   .print-content table.muster-table th { text-align: center; background-color: #f3f4f6 !important; }
   .print-content table.muster-table td.mnum { text-align: right; }
-  .print-content table.muster-table .mc-sno { width: 3% !important; }
-  .print-content table.muster-table .mc-id { width: 6% !important; }
-  .print-content table.muster-table .mc-name { width: 13% !important; }
-  .print-content table.muster-table .mc-des { width: 11% !important; }
-  .print-content table.muster-table .mc-rate { width: 6% !important; }
-  .print-content table.muster-table .mc-days { width: 5% !important; }
-  .print-content table.muster-table .mc-amt { width: 8% !important; }
-  .print-content table.muster-table .mc-ded { width: 6.5% !important; }
-  .print-content table.muster-table .mc-net { width: 8% !important; }
+  /* Column widths come from the table's <colgroup>; cancel the attendance print's nth-child widths */
+  .print-content table.muster-table th, .print-content table.muster-table td { width: auto !important; line-height: 1.15; }
+  .print-content table.muster-table th { padding: 2px 2px !important; }
+  .print-content table.muster-table td { padding: 2px 3px !important; }
 `;
 
 function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
@@ -1216,6 +1211,9 @@ function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
           </div>
           <div className="overflow-x-auto">
             <table className="muster-table w-full border-collapse text-xs">
+              <colgroup>
+                {[3, 6, 15, 14, 5.5, 5.5, 4.5, 7, 5.5, 5.5, 5.5, 7, ...(er.epf ? [6] : []), ...(er.esi ? [6] : [])].map((w, i) => <col key={i} style={{ width: `${w}%` }} />)}
+              </colgroup>
               <thead>
                 <tr>
                   <th rowSpan={2} className={`${th} mc-sno`}>S. No.</th>
@@ -1226,14 +1224,14 @@ function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
                   <th rowSpan={2} className={`${th} mc-rate`}>VDA per day (Rs.)</th>
                   <th rowSpan={2} className={`${th} mc-days`}>Total Days Worked</th>
                   <th rowSpan={2} className={`${th} mc-amt`}>Gross Wages (Rs.)</th>
-                  <th colSpan={3} className={th}>Employee Deduction</th>
+                  <th colSpan={3} className={th}>Employee Deduction (if applicable)</th>
                   <th rowSpan={2} className={`${th} mc-net`}>Net Payable Amount (Rs.)</th>
-                  {er.any && <th colSpan={er.count} className={th}>Employer Contribution (from the fund)</th>}
+                  {er.any && <th colSpan={er.count} className={th}>Employer<br />Contribution</th>}
                 </tr>
                 <tr>
-                  <th className={`${th} mc-ded`}>EPF deduction (if applicable) Rs.</th>
-                  <th className={`${th} mc-ded`}>ESI deduction (if applicable) Rs.</th>
-                  <th className={`${th} mc-ded`}>MAS deduction (if applicable) Rs.</th>
+                  <th className={`${th} mc-ded`}>EPF Rs.</th>
+                  <th className={`${th} mc-ded`}>ESI Rs.</th>
+                  <th className={`${th} mc-ded`}>MAS Rs.</th>
                   {er.epf && <th className={`${th} mc-ded`}>EPF Rs.</th>}
                   {er.esi && <th className={`${th} mc-ded`}>ESI Rs.</th>}
                 </tr>
