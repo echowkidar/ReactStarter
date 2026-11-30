@@ -243,6 +243,10 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
         <Stat label="Employer EPF + ESI" value={inr(summary.employer)} />
       </div>
 
+      {/* Month-end work first, so it is reached without scrolling past every department */}
+      <MonthlyFiles section={section} ym={ym} />
+      <ChequesAndRelease section={section} ym={ym} />
+
       <Card>
         <CardContent className="p-0 overflow-x-auto">
           <Table>
@@ -299,9 +303,6 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
           </Table>
         </CardContent>
       </Card>
-
-      <MonthlyFiles section={section} ym={ym} />
-      <ChequesAndRelease section={section} ym={ym} />
     </>
   );
 }
