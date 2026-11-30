@@ -506,8 +506,8 @@ export function ReportDetailsView({ reportId, onClose, extraActions }: {
           [b.sectionLabel || ''],
           ['Transaction ID:', report.transactionId || '-', 'Status:', report.status, 'Despatch No:', report.despatchNo || '-', 'Despatch Date:', report.despatchDate ? formatDispatchDate(report.despatchDate) : '-'],
           [''],
-          ['S. No.', 'Emp ID', 'Name of the Employee', 'Designation', 'Basic Rate per Day (Rs.)', 'VDA per day (Rs.)', 'Total Days Worked', 'Gross Wages (Rs.)', 'Employee Deduction', '', '', 'Net Payable Amount (Rs.)'],
-          ['', '', '', '', '', '', '', '', 'EPF deduction (if applicable) Rs.', 'ESI deduction (if applicable) Rs.', 'MAS deduction (if applicable) Rs.', ''],
+          ['S. No.', 'Emp ID', 'Name of the Employee', 'Designation', 'Basic Rate per Day (Rs.)', 'VDA per day (Rs.)', 'Total Days Worked', 'Gross Wages (Rs.)', 'Employee Deduction', '', '', 'Net Payable Amount (Rs.)', 'Employer Contribution (from the fund)', ''],
+          ['', '', '', '', '', '', '', '', 'EPF deduction (if applicable) Rs.', 'ESI deduction (if applicable) Rs.', 'MAS deduction (if applicable) Rs.', '', 'EPF Rs.', 'ESI Rs.'],
         ];
         const headerRow = rows.length - 2;
         b.lines.forEach(l => rows.push([
@@ -515,10 +515,12 @@ export function ReportDetailsView({ reportId, onClose, extraActions }: {
           l.missingCategory ? '' : Number(l.monthlyFixed) > 0 ? `${musterRate(Number(l.monthlyFixed))} p.m.` : musterRate(l.basic),
           l.missingCategory ? '' : Number(l.monthlyFixed) > 0 ? '-' : musterRate(l.vda),
           l.days, Math.round(l.gross || 0), Math.round(l.epf || 0), Math.round(l.esi || 0), Math.round(l.mas || 0), Math.round(l.net || 0),
+          Math.round(l.er_epf_total || 0), Math.round(l.er_esi || 0),
         ]));
-        rows.push(['', '', 'Total', '', '', '', b.totals.days, Math.round(b.totals.gross || 0), Math.round(b.totals.epf || 0), Math.round(b.totals.esi || 0), Math.round(b.totals.mas || 0), Math.round(b.totals.net || 0)]);
+        rows.push(['', '', 'Total', '', '', '', b.totals.days, Math.round(b.totals.gross || 0), Math.round(b.totals.epf || 0), Math.round(b.totals.esi || 0), Math.round(b.totals.mas || 0), Math.round(b.totals.net || 0), Math.round(b.totals.er_epf_total || 0), Math.round(b.totals.er_esi || 0)]);
         rows.push(['']);
         rows.push([`Passed for payment: ${passedAmountText(b.totals.gross)}`, '', '', '', 'Entered at Page No. ______']);
+        rows.push([`Pass for Employer Contribution: ${passedAmountText(employerTotal(b.totals))} (EPF Rs. ${musterAmt(b.totals.er_epf_total)} + ESI Rs. ${musterAmt(b.totals.er_esi)})`]);
         rows.push(['']);
         rows.push(['Note: Any handwritten / manual addition, correction, remark or comment on this report shall not be considered.']);
         rows.push(['Certified that the above attendance report is correct.']);
@@ -530,9 +532,10 @@ export function ReportDetailsView({ reportId, onClose, extraActions }: {
         const ws = XLSX.utils.aoa_to_sheet(rows);
         ws['!merges'] = [
           { s: { r: headerRow, c: 8 }, e: { r: headerRow, c: 10 } },
+          { s: { r: headerRow, c: 12 }, e: { r: headerRow, c: 13 } },
           ...[0, 1, 2, 3, 4, 5, 6, 7, 11].map(c => ({ s: { r: headerRow, c }, e: { r: headerRow + 1, c } })),
         ];
-        ws['!cols'] = [{ wch: 6 }, { wch: 9 }, { wch: 26 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 13 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 15 }];
+        ws['!cols'] = [{ wch: 6 }, { wch: 9 }, { wch: 26 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 13 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 15 }, { wch: 13 }, { wch: 13 }];
         const name = (b.sectionLabel || `Block ${bi + 1}`).replace(/[\\/?*\[\]:]/g, ' ').slice(0, 28).trim() || `Block ${bi + 1}`;
         let n = name, k = 2;
         while (used.has(n.toLowerCase())) n = `${name.slice(0, 26)} ${k++}`;
@@ -1127,13 +1130,14 @@ function LoadingSkeleton() {
 interface MusterLine {
   sno: number; epid: string; name: string; designation?: string; category?: string;
   basic: number; vda: number; days: number; gross: number; epf: number; esi: number; mas: number; net: number;
+  er_epf_total?: number; er_esi?: number; // employer's share, paid from the fund over and above the wages
   missingCategory?: boolean;
   monthlyFixed?: number | null; // fixed wages per month
 }
 interface MusterBlock {
   section: string; sectionLabel: string; headName: string; paymentCode: string;
   lines: MusterLine[];
-  totals: { employees: number; days: number; gross: number; epf: number; esi: number; mas: number; net: number };
+  totals: { employees: number; days: number; gross: number; epf: number; esi: number; mas: number; net: number; er_epf_total?: number; er_esi?: number };
 }
 interface MusterData {
   reportId: string | number; departmentId: string | number; departmentName: string;
@@ -1144,6 +1148,8 @@ const musterMonthLabel = (m: { month: number; year: number }) =>
   new Date(m.year, m.month - 1).toLocaleDateString("en-US", { year: "numeric", month: "long" });
 const musterRate = (n: number | null | undefined) => Number(n || 0).toFixed(2);
 const musterAmt = (n: number | null | undefined) => Math.round(Number(n || 0)).toLocaleString("en-IN");
+/** Employer's share of a block: EPF (all parts) + ESI, paid from the fund over and above the wages */
+const employerTotal = (t: { er_epf_total?: number; er_esi?: number }) => Math.round(Number(t.er_epf_total || 0)) + Math.round(Number(t.er_esi || 0));
 
 const MUSTER_PRINT_CSS = `
   .muster-block + .muster-block { page-break-before: always; break-before: page; }
@@ -1155,15 +1161,15 @@ const MUSTER_PRINT_CSS = `
   }
   .print-content table.muster-table th { text-align: center; background-color: #f3f4f6 !important; }
   .print-content table.muster-table td.mnum { text-align: right; }
-  .print-content table.muster-table .mc-sno { width: 4% !important; }
-  .print-content table.muster-table .mc-id { width: 7% !important; }
-  .print-content table.muster-table .mc-name { width: 17% !important; }
-  .print-content table.muster-table .mc-des { width: 14% !important; }
-  .print-content table.muster-table .mc-rate { width: 8% !important; }
-  .print-content table.muster-table .mc-days { width: 7% !important; }
-  .print-content table.muster-table .mc-amt { width: 9% !important; }
-  .print-content table.muster-table .mc-ded { width: 8% !important; }
-  .print-content table.muster-table .mc-net { width: 9% !important; }
+  .print-content table.muster-table .mc-sno { width: 3% !important; }
+  .print-content table.muster-table .mc-id { width: 6% !important; }
+  .print-content table.muster-table .mc-name { width: 13% !important; }
+  .print-content table.muster-table .mc-des { width: 11% !important; }
+  .print-content table.muster-table .mc-rate { width: 6% !important; }
+  .print-content table.muster-table .mc-days { width: 5% !important; }
+  .print-content table.muster-table .mc-amt { width: 8% !important; }
+  .print-content table.muster-table .mc-ded { width: 6.5% !important; }
+  .print-content table.muster-table .mc-net { width: 8% !important; }
 `;
 
 function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
@@ -1216,11 +1222,14 @@ function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
                   <th rowSpan={2} className={`${th} mc-amt`}>Gross Wages (Rs.)</th>
                   <th colSpan={3} className={th}>Employee Deduction</th>
                   <th rowSpan={2} className={`${th} mc-net`}>Net Payable Amount (Rs.)</th>
+                  <th colSpan={2} className={th}>Employer Contribution (from the fund)</th>
                 </tr>
                 <tr>
                   <th className={`${th} mc-ded`}>EPF deduction (if applicable) Rs.</th>
                   <th className={`${th} mc-ded`}>ESI deduction (if applicable) Rs.</th>
                   <th className={`${th} mc-ded`}>MAS deduction (if applicable) Rs.</th>
+                  <th className={`${th} mc-ded`}>EPF Rs.</th>
+                  <th className={`${th} mc-ded`}>ESI Rs.</th>
                 </tr>
               </thead>
               <tbody>
@@ -1243,6 +1252,8 @@ function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
                     <td className={`${td} mnum text-right`}>{musterAmt(l.esi)}</td>
                     <td className={`${td} mnum text-right`}>{musterAmt(l.mas)}</td>
                     <td className={`${td} mnum text-right`}>{musterAmt(l.net)}</td>
+                    <td className={`${td} mnum text-right`}>{musterAmt(l.er_epf_total)}</td>
+                    <td className={`${td} mnum text-right`}>{musterAmt(l.er_esi)}</td>
                   </tr>
                 ))}
                 <tr className="font-bold" style={{ pageBreakInside: "avoid" }}>
@@ -1253,14 +1264,22 @@ function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
                   <td className={`${td} mnum text-right`}>{musterAmt(b.totals.esi)}</td>
                   <td className={`${td} mnum text-right`}>{musterAmt(b.totals.mas)}</td>
                   <td className={`${td} mnum text-right`}>{musterAmt(b.totals.net)}</td>
+                  <td className={`${td} mnum text-right`}>{musterAmt(b.totals.er_epf_total)}</td>
+                  <td className={`${td} mnum text-right`}>{musterAmt(b.totals.er_esi)}</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          <div className="mt-4 flex justify-between text-sm" style={{ pageBreakInside: "avoid" }}>
-            <p>Passed for payment: <strong>{passedAmountText(b.totals.gross)}</strong></p>
-            <p>Entered at Page No. ____________</p>
+          <div className="mt-4 flex justify-between gap-4 text-sm" style={{ pageBreakInside: "avoid" }}>
+            <div className="space-y-1">
+              <p>Passed for payment: <strong>{passedAmountText(b.totals.gross)}</strong></p>
+              <p>
+                Pass for Employer Contribution: <strong>{passedAmountText(employerTotal(b.totals))}</strong>
+                <span className="text-xs"> (EPF Rs. {musterAmt(b.totals.er_epf_total)} + ESI Rs. {musterAmt(b.totals.er_esi)})</span>
+              </p>
+            </div>
+            <p className="whitespace-nowrap">Entered at Page No. ____________</p>
           </div>
 
           <div className="mt-8 space-y-4 text-right certification-section" style={{ pageBreakInside: "avoid" }}>

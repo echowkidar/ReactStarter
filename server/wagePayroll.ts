@@ -355,6 +355,8 @@ export async function musterOfReport(reportId: number) {
       category: line.category, basic: Number(line.basic), vda: Number(line.vda), days: line.days,
       monthlyFixed: line.monthly_fixed ?? null,
       gross: line.gross, epf: line.epf, esi: line.esi, mas: line.mas, net: line.net,
+      // employer's share (paid from the fund, over and above the wages)
+      er_epf_total: line.er_epf_total, er_esi: line.er_esi,
       missingCategory: !line.category && !line.monthly_fixed,
     });
     blocks.set(key, b);
