@@ -526,7 +526,7 @@ export function ReportDetailsView({ reportId, onClose, extraActions }: {
         if (er.epf) rows.push([`Pass for Employer Contribution (EPF): ${passedAmountText(b.totals.er_epf_total || 0)}`]);
         rows.push(['']);
         rows.push(['Note: Any handwritten / manual addition, correction, remark or comment on this report shall not be considered.']);
-        rows.push(['Certified that the above attendance report is correct.']);
+        rows.push(['Certified that the above information is correct.']);
         rows.push(['']);
         rows.push([report.department?.hodName || '']);
         rows.push([report.department?.hodTitle || '']);
@@ -1285,7 +1285,7 @@ function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
 
           <div className="mt-8 space-y-4 text-right certification-section" style={{ pageBreakInside: "avoid" }}>
             <p className="text-[11px] italic -mb-3 text-left">Note: Any handwritten / manual addition, correction, remark or comment on this report shall not be considered.</p>
-            <p>Certified that the above attendance report is correct.</p>
+            <p>Certified that the above information is correct.</p>
             {feedbackRemark && (
               <div className="mb-2 w-full flex justify-end">
                 <span className="italic font-bold text-[11px] text-black tracking-tight mt-1 pr-1 text-right" style={{ textWrap: "balance", maxWidth: "80%" } as any}>
