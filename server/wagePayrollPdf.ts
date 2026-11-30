@@ -287,7 +287,7 @@ export async function buildMusterRollPdf(roll: MusterRoll, lines: MusterLine[]):
       const sy = top + 52;
       const sigW = 170;
       const sx = LS.w - MARGIN - sigW;
-      const passed = `Passed for payment: ${passedAmountText(t.net)}${roll.status === "passed" && roll.passedOn ? ` on ${ddmmyyyy(roll.passedOn)}` : ""}`;
+      const passed = `Passed for payment: ${passedAmountText(t.gross)}${roll.status === "passed" && roll.passedOn ? ` on ${ddmmyyyy(roll.passedOn)}` : ""}`;
       const passedLines = wrap(passed, regular, 9, sx - MARGIN - 20);
       passedLines.forEach((ln, k) => drawText(page, ln, MARGIN, y(sy + k * 12), regular, 9));
       drawText(page, roll.pageNo ? `Entered at Page No. ${roll.pageNo}` : "Entered at Page No. ____________", MARGIN, y(sy + 4 + passedLines.length * 12), regular, 9);

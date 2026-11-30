@@ -22,7 +22,7 @@ function wholeInWords(n: number): string {
 export function rupeesInWords(amount: number): string {
   return `Rupees ${wholeInWords(Math.round(Math.abs(Number(amount) || 0)))} Only`;
 }
-/** "Rs. 1,75,195/- (Rupees One Lakh … Only)" — the "Passed for payment" amount of a muster roll */
+/** "Rs. 1,75,195/- (Rupees One Lakh … Only)" — the "Passed for payment" amount (gross wages) of a muster roll */
 export function passedAmountText(amount: number): string {
   const n = Math.round(Number(amount) || 0);
   return `Rs. ${n.toLocaleString("en-IN")}/- (${rupeesInWords(n)})`;

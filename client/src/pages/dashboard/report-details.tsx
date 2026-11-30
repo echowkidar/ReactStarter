@@ -518,7 +518,7 @@ export function ReportDetailsView({ reportId, onClose, extraActions }: {
         ]));
         rows.push(['', '', 'Total', '', '', '', b.totals.days, Math.round(b.totals.gross || 0), Math.round(b.totals.epf || 0), Math.round(b.totals.esi || 0), Math.round(b.totals.mas || 0), Math.round(b.totals.net || 0)]);
         rows.push(['']);
-        rows.push([`Passed for payment: ${passedAmountText(b.totals.net)}`, '', '', '', 'Entered at Page No. ______']);
+        rows.push([`Passed for payment: ${passedAmountText(b.totals.gross)}`, '', '', '', 'Entered at Page No. ______']);
         rows.push(['']);
         rows.push(['Note: Any handwritten / manual addition, correction, remark or comment on this report shall not be considered.']);
         rows.push(['Certified that the above attendance report is correct.']);
@@ -1259,7 +1259,7 @@ function MusterRoll({ report, muster, isLoading, error, feedbackRemark }: {
           </div>
 
           <div className="mt-4 flex justify-between text-sm" style={{ pageBreakInside: "avoid" }}>
-            <p>Passed for payment: <strong>{passedAmountText(b.totals.net)}</strong></p>
+            <p>Passed for payment: <strong>{passedAmountText(b.totals.gross)}</strong></p>
             <p>Entered at Page No. ____________</p>
           </div>
 
