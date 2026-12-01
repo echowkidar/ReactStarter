@@ -25,7 +25,7 @@ import {
 import { createRequire } from "module";
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { buildMusterRollPdf, buildWageSlipPdf, buildBankAdvicePdf } from "./wagePayrollPdf";
-import { slipOfLine, sendPdf, branchKeyOf, branchKeySql } from "./wageSlipPublic";
+import { slipOfLine, sendPdf, branchKeyOf, chequeJoinSql } from "./wageSlipPublic";
 
 const XLSX: any = createRequire(import.meta.url)("xlsx");
 
@@ -841,7 +841,7 @@ export function registerWagePayrollRoutes(app: Express) {
     missingBank: boolean; chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
   };
   /**
-   * Passed lines grouped per fund (Payment Code) + bank branch (IFSC, or bank + branch name when no IFSC): one cheque each.
+   * Passed lines grouped per fund (Payment Code) + bank name and branch name (IFSC only when no branch name): one cheque each.
    * Employees without account / branch form a "bank details missing" group per fund (no cheque).
    */
   const byBranch = async (section: FundSection, month: number, year: number, lines: any[]): Promise<ChequeGroup[]> => {
@@ -863,12 +863,14 @@ export function registerWagePayrollRoutes(app: Express) {
       };
       if (ok && !g.branch && l.bank_branch) g.branch = String(l.bank_branch).trim();
       if (ok && !g.bankName && l.bank_name) g.bankName = String(l.bank_name).trim();
+      if (ok && !g.ifsc && ifsc) g.ifsc = ifsc;
       g.lines.push(l);
       g.total += Number(l.net);
       groups.set(key, g);
     }
     for (const [key, g] of groups) {
-      const c = chequeOf.get(key);
+      // a cheque saved before grouping by branch name was keyed by the IFSC
+      const c = chequeOf.get(key) ?? (g.ifsc ? chequeOf.get(`${g.paymentCode}|${g.ifsc}`) : undefined);
       if (c && !g.missingBank) { g.chequeNo = c.cheque_no; g.chequeDate = c.cheque_date; g.chequeBy = c.updated_by; g.chequeAt = c.updated_at; }
     }
     return [...groups.values()].sort((x, y) =>
@@ -1223,8 +1225,7 @@ export function registerWagePayrollRoutes(app: Express) {
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id
-    LEFT JOIN wage_cheques c ON c.section = w.section AND c.month = w.month AND c.year = w.year
-      AND c.payment_code = UPPER(TRIM(COALESCE(w.payment_code, ''))) AND c.ifsc = ${branchKeySql("l")}
+    ${chequeJoinSql()}
     WHERE ${where}
     ORDER BY w.year DESC, w.month DESC, d.name, w.payment_code NULLS LAST, l.sno, l.id
     LIMIT ${limit} OFFSET ${offset}`;

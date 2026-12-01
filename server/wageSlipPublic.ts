@@ -224,23 +224,29 @@ async function slipPeriods(employeeId: number, departmentId: number, month: numb
 
 /**
  * Key of the bank branch a line is paid through (one cheque per fund + branch):
- * the IFSC, or — IFSC not given — "BR:" + bank name + branch name. "" = no branch known.
+ * "BR:" + bank name + branch name; the IFSC only when no branch name is given. "" = no branch known.
  * branchKeyOf (JS) and branchKeySql (SQL) must give the same text.
+ * (Cheques saved before this rule are keyed by the IFSC: chequeJoinSql also finds those.)
  */
 const normBank = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
 export function branchKeyOf(l: { ifsc?: string | null; bank_name?: string | null; bank_branch?: string | null }): string {
-  const ifsc = String(l.ifsc ?? "").trim().toUpperCase();
-  if (ifsc) return ifsc;
   const branch = normBank(l.bank_branch);
-  return branch ? `BR:${normBank(l.bank_name)}|${branch}` : "";
+  if (branch) return `BR:${normBank(l.bank_name)}|${branch}`;
+  return String(l.ifsc ?? "").trim().toUpperCase();
 }
 const normBankSql = (col: any) => sql`UPPER(BTRIM(REGEXP_REPLACE(COALESCE(${col}, ''), '[[:space:]]+', ' ', 'g')))`;
 export const branchKeySql = (alias: string) => {
   const c = (n: string) => sql.raw(`${alias}.${n}`);
-  return sql`(CASE WHEN TRIM(COALESCE(${c("ifsc")}, '')) <> '' THEN UPPER(TRIM(${c("ifsc")}))
-    WHEN ${normBankSql(c("bank_branch"))} <> '' THEN 'BR:' || ${normBankSql(c("bank_name"))} || '|' || ${normBankSql(c("bank_branch"))}
-    ELSE '' END)`;
+  return sql`(CASE WHEN ${normBankSql(c("bank_branch"))} <> '' THEN 'BR:' || ${normBankSql(c("bank_name"))} || '|' || ${normBankSql(c("bank_branch"))}
+    ELSE UPPER(TRIM(COALESCE(${c("ifsc")}, ''))) END)`;
 };
+/** LEFT JOIN of the cheque (alias c) paying line l of roll w: by branch key, else an older cheque saved by IFSC */
+export const chequeJoinSql = () => sql`LEFT JOIN LATERAL (
+    SELECT cq.cheque_no, cq.cheque_date FROM wage_cheques cq
+    WHERE cq.section = w.section AND cq.month = w.month AND cq.year = w.year
+      AND cq.payment_code = UPPER(TRIM(COALESCE(w.payment_code, '')))
+      AND cq.ifsc IN (${branchKeySql("l")}, UPPER(TRIM(COALESCE(l.ifsc, ''))))
+    ORDER BY (cq.ifsc = ${branchKeySql("l")}) DESC LIMIT 1) c ON true`;
 
 /** Slip data of one line of a PASSED roll (also used by the admin side) */
 export async function slipOfLine(lineId: number, employeeId?: number): Promise<WageSlip | null> {
@@ -253,8 +259,7 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id
     LEFT JOIN employees e ON e.id = l.employee_id
-    LEFT JOIN wage_cheques c ON c.section = w.section AND c.month = w.month AND c.year = w.year
-      AND c.payment_code = UPPER(TRIM(COALESCE(w.payment_code, ''))) AND c.ifsc = ${branchKeySql("l")}
+    ${chequeJoinSql()}
     WHERE l.id = ${lineId} ${employeeId ? sql`AND l.employee_id = ${employeeId} AND w.status = 'passed' AND ${RELEASED}` : sql``}`);
   const l = r.rows[0] as any;
   if (!l) return null;
