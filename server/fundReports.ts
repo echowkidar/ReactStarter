@@ -25,9 +25,12 @@ export async function isFundReportOpen(): Promise<boolean> {
 export async function fundReportMonth(): Promise<{ month: number; year: number }> {
   const r = await db.execute(sql`SELECT value FROM app_settings WHERE key = ${MONTH_KEY}`);
   const m = /^(\d{4})-(\d{2})$/.exec(String((r.rows[0] as any)?.value ?? ""));
-  if (m) return { year: Number(m[1]), month: Number(m[2]) };
+  // A chosen month counts while it is recent (this month or the two before it)
+  if (m && isAllowedFundMonth(Number(m[2]), Number(m[1]))) return { year: Number(m[1]), month: Number(m[2]) };
+  // None chosen: up to the 15th last month's attendance is still being collected, after that this month's
   const now = new Date();
-  return { month: now.getMonth() + 1, year: now.getFullYear() };
+  const d = now.getDate() <= 15 ? new Date(now.getFullYear(), now.getMonth() - 1, 1) : now;
+  return { month: d.getMonth() + 1, year: d.getFullYear() };
 }
 
 /** Allowed choices: the current month or one of the two months before it */
