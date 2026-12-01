@@ -412,6 +412,12 @@ export default function AttendanceReports() {
   const [skipExported, setSkipExported] = useTabState<boolean>("skipExported", true); // default: checked — skip already-exported rows on export
   const [isSalaryAdmin, setIsSalaryAdmin] = useState(false);
   const section = useAdminSection();
+  // Salary registers belong to the Salary Section only: fund staff (Accounts / Bill / Students) have none
+  const showRegister = section === "salary";
+  // A register filter left from earlier would hide rows without a visible filter
+  useEffect(() => {
+    if (!showRegister && salaryRegisterFilter.length > 0) setSalaryRegisterFilter([]);
+  }, [showRegister, salaryRegisterFilter.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Permission checks for Export button and date editing
   const adminData = useMemo(() => JSON.parse(localStorage.getItem("admin") || "{}"), []);
@@ -2184,6 +2190,7 @@ export default function AttendanceReports() {
                   disabled={isSalaryAdmin}
                 />
               </div>
+              {showRegister && (
               <div className="w-full md:w-80 flex items-start gap-1">
                 <Button
                   type="button"
@@ -2243,6 +2250,7 @@ export default function AttendanceReports() {
                   onSave={(order) => saveRegisterOrder.mutate(order)}
                 />
               </div>
+              )}
               <div className="w-full md:w-64">
                 <MultiSelect
                   options={filteredDesignations.map(d => ({
@@ -2424,7 +2432,7 @@ export default function AttendanceReports() {
                         <TableHead>Employee Name</TableHead>
                         <TableHead>Designation</TableHead>
                         <TableHead>Salary Assistant</TableHead>
-                        <TableHead>Salary Register No</TableHead>
+                        {showRegister && <TableHead>Salary Register No</TableHead>}
                         <TableHead>Period</TableHead>
                         <TableHead>Days</TableHead>
                         <TableHead
@@ -2532,7 +2540,7 @@ export default function AttendanceReports() {
                     <TableBody>
                       {paginatedEntries.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={isMultiMonth ? 13 : 12} className="text-center py-8">
+                          <TableCell colSpan={(isMultiMonth ? 13 : 12) - (showRegister ? 0 : 1)} className="text-center py-8">
                             {monthFilter.length === 0
                               ? "Choose a month in “Filter by month” to see the attendance entries."
                               : searchTerm || departmentFilter.length > 0 || salaryRegisterFilter.length > 0
@@ -2582,7 +2590,7 @@ export default function AttendanceReports() {
                             </TableCell>
                             <TableCell>{entry.designation}</TableCell>
                             <TableCell>{entry.salaryAsstt}</TableCell>
-                            <TableCell>{entry.salaryRegisterNo}</TableCell>
+                            {showRegister && <TableCell>{entry.salaryRegisterNo}</TableCell>}
                             <TableCell>{entry.period}</TableCell>
                             <TableCell>{entry.days}</TableCell>
                             <TableCell>{entry.remarks || "-"}</TableCell>
