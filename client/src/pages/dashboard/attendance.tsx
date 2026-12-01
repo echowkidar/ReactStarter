@@ -1791,7 +1791,7 @@ export default function Attendance() {
 
 
   // Check attendance status for deadline alert (MOVED FROM BELOW)
-  const { data: attendanceStatus, isLoading: loadingStatus } = useQuery<{ permitted: boolean; allowSupplementaryReport: boolean; daysRemaining: number; isPastDeadline: boolean; allowReportingEmployees?: boolean; hasFundStaff?: boolean; hasRegularStaff?: boolean; fundReportOpen?: boolean; allowFundSupplementary?: boolean }>({
+  const { data: attendanceStatus, isLoading: loadingStatus } = useQuery<{ permitted: boolean; allowSupplementaryReport: boolean; daysRemaining: number; isPastDeadline: boolean; allowReportingEmployees?: boolean; hasFundStaff?: boolean; hasRegularStaff?: boolean; fundReportOpen?: boolean; fundMonth?: number; fundYear?: number; allowFundSupplementary?: boolean }>({
     queryKey: [`/api/departments/${department?.id}/attendance-status`],
     enabled: !!department?.id,
   });
@@ -2383,10 +2383,17 @@ export default function Attendance() {
   // Reporting Employees report (separate report type; only for enabled departments)
   const existingReportingReport = findMainReport(reports, currentMonthIdx, currentMonthYear, 'reporting');
   // Revolving Funds report (letter-EPID employees; separate report type)
-  const existingFundReport = findMainReport(reports, currentMonthIdx, currentMonthYear, 'fund');
+  // The Wages / Fund Staff report is for the month the section opened it for (e.g. November in early December)
+  const fundMonthIdx = attendanceStatus?.fundMonth ?? currentMonthIdx;
+  const fundMonthYear = attendanceStatus?.fundYear ?? currentMonthYear;
+  const fundMonthLabel = new Date(fundMonthYear, fundMonthIdx - 1, 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
+  const existingFundReport = findMainReport(reports, fundMonthIdx, fundMonthYear, 'fund');
+  // Report of the month being collected: today's month, or for a fund report the month it was opened for
+  const isCurrentPeriod = (r: any) => (r.year === currentMonthYear && r.month === currentMonthIdx)
+    || (r.reportType === 'fund' && r.year === fundMonthYear && r.month === fundMonthIdx);
   // An open draft (Main or Supplementary) must be finalised/deleted before another report is created
   const existingDraftReport = reports?.find(r => r.year === currentMonthYear && r.month === currentMonthIdx && r.status === 'draft' && (r as any).reportType !== 'reporting' && (r as any).reportType !== 'fund');
-  const existingDraftFundReport = reports?.find(r => r.year === currentMonthYear && r.month === currentMonthIdx && r.status === 'draft' && (r as any).reportType === 'fund');
+  const existingDraftFundReport = reports?.find(r => r.year === fundMonthYear && r.month === fundMonthIdx && r.status === 'draft' && (r as any).reportType === 'fund');
   const existingDraftReportingReport = reports?.find(r => r.year === currentMonthYear && r.month === currentMonthIdx && r.status === 'draft' && (r as any).reportType === 'reporting');
   // Main report exists for the report type currently being created → only Supplementary possible
   const mainExistsForActiveType = kindContext
@@ -2455,9 +2462,11 @@ export default function Attendance() {
             <div className="mb-4 p-3 rounded-lg flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-900">
               <span className="text-xl">📅</span>
               <span className="font-medium">
-                {FUND_REPORT_LABEL} attendance of {new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' })} is due by the last day of the month
-                ({new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate()} {new Date().toLocaleString('en-IN', { month: 'long' })}).
-                {attendanceStatus?.fundReportOpen ? " The report is open." : " The report opens when the Accounts / Bill / Students Section opens it."}
+                {attendanceStatus?.fundReportOpen
+                  ? `${FUND_REPORT_LABEL} attendance of ${fundMonthLabel} is open.`
+                  : <>{FUND_REPORT_LABEL} attendance of {new Date().toLocaleString('en-IN', { month: 'long', year: 'numeric' })} is due by the last day of the month
+                    ({new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate()} {new Date().toLocaleString('en-IN', { month: 'long' })}).
+                    {" The report opens when the Accounts / Bill / Students Section opens it."}</>}
               </span>
             </div>
           )}
@@ -2615,7 +2624,7 @@ export default function Attendance() {
                     }}
                   >
                     <Plus className="h-4 w-4 mr-2" />
-                    Create {FUND_REPORT_LABEL} Report
+                    Create {FUND_REPORT_LABEL} Report{attendanceStatus?.fundReportOpen ? ` (${fundMonthLabel})` : ""}
                   </Button>
                   {!canCreateFundReport && !existingFundReport && !existingDraftFundReport && attendanceStatus?.fundReportOpen !== true && (
                     <span className="text-[11px] text-muted-foreground mt-1">
@@ -2690,6 +2699,8 @@ export default function Attendance() {
                     initialData={editingReportData}
                     isSupplementary={effectiveReportKind === 'supplementary'}
                     reportType={activeReportType}
+                    defaultMonth={activeReportType === 'fund' ? fundMonthIdx : undefined}
+                    defaultYear={activeReportType === 'fund' ? fundMonthYear : undefined}
                   />
                 </div>
               </DialogContent>
@@ -2900,7 +2911,7 @@ export default function Attendance() {
                           </>
                         )}
                         {/* Request to Cancel button for sent reports - only for CURRENT MONTH and when attendance is enabled by Super Admin */}
-                        {report.status === "sent" && canRequestCancellationFinal && report.year === currentMonthYear && report.month === currentMonthIdx && (
+                        {report.status === "sent" && canRequestCancellationFinal && isCurrentPeriod(report) && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -2914,7 +2925,7 @@ export default function Attendance() {
                           </Button>
                         )}
                         {/* Show when cancellation not allowed (attendance disabled by Super Admin) - ONLY for current month */}
-                        {report.status === "sent" && !canRequestCancellationFinal && report.year === currentMonthYear && report.month === currentMonthIdx && (
+                        {report.status === "sent" && !canRequestCancellationFinal && isCurrentPeriod(report) && (
                           <span
                             className="text-xs text-gray-500"
                             title={supplementaryBlocksCancel ? "Supplementary report permission is active. Please create the supplementary report; the already sent report cannot be cancelled now." : undefined}

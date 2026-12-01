@@ -192,6 +192,9 @@ interface AttendanceFormProps {
   reportType?: 'regular' | 'reporting' | 'fund';
   // Term Check popup (department side). Admin editing a report passes false.
   termCheck?: boolean;
+  // Month / year for a NEW report (the Wages / Fund Staff report uses the month the section opened)
+  defaultMonth?: number;
+  defaultYear?: number;
 }
 
 // Add the formatTermExpiry function
@@ -212,7 +215,7 @@ const formatTermExpiry = (dateStr: string | null | undefined, employmentStatus?:
   }
 };
 
-export default function AttendanceForm({ onSubmit, isLoading, reportId, initialData, isSupplementary, departmentId: propDepartmentId, reportType = 'regular', termCheck = true }: AttendanceFormProps) {
+export default function AttendanceForm({ onSubmit, isLoading, reportId, initialData, isSupplementary, departmentId: propDepartmentId, reportType = 'regular', termCheck = true, defaultMonth, defaultYear }: AttendanceFormProps) {
   const isReportingMode = reportType === 'reporting';
   const isFundMode = reportType === 'fund';
   const currentDept = getCurrentDepartment();
@@ -333,8 +336,8 @@ export default function AttendanceForm({ onSubmit, isLoading, reportId, initialD
   }, []);
 
   // Watch month/year to update reported employees list
-  const selectedMonth = parseInt(initialData?.month || String(new Date().getMonth() + 1));
-  const selectedYear = parseInt(initialData?.year || String(currentYear));
+  const selectedMonth = parseInt(initialData?.month || String(defaultMonth ?? new Date().getMonth() + 1));
+  const selectedYear = parseInt(initialData?.year || String(defaultYear ?? currentYear));
 
   // Calculate first and last day of selected month
   const defaultStartDate = new Date(selectedYear, selectedMonth - 1, 1);

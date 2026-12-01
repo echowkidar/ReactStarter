@@ -13,11 +13,29 @@ import { sessionAdmin } from "./auth";
 import { isSectionLoginCode, sectionOfAdmin, sectionLabel } from "../shared/sections";
 
 const OPEN_KEY = "fund_report_open";
+const MONTH_KEY = "fund_report_month"; // "YYYY-MM": the wage month departments submit while the report is open
 const LETTER_EPID_SQL = sql`e.epid ~ '^[A-Za-z]'`;
 
 export async function isFundReportOpen(): Promise<boolean> {
   const r = await db.execute(sql`SELECT value FROM app_settings WHERE key = ${OPEN_KEY}`);
   return String((r.rows[0] as any)?.value ?? "false") === "true";
+}
+
+/** Month the open Wages / Fund Staff report is for (chosen when it is opened); current month if none */
+export async function fundReportMonth(): Promise<{ month: number; year: number }> {
+  const r = await db.execute(sql`SELECT value FROM app_settings WHERE key = ${MONTH_KEY}`);
+  const m = /^(\d{4})-(\d{2})$/.exec(String((r.rows[0] as any)?.value ?? ""));
+  if (m) return { year: Number(m[1]), month: Number(m[2]) };
+  const now = new Date();
+  return { month: now.getMonth() + 1, year: now.getFullYear() };
+}
+
+/** Allowed choices: the current month or one of the two months before it */
+function isAllowedFundMonth(month: number, year: number): boolean {
+  if (!Number.isInteger(month) || !Number.isInteger(year) || month < 1 || month > 12) return false;
+  const now = new Date();
+  const diff = (now.getFullYear() * 12 + now.getMonth()) - (year * 12 + month - 1);
+  return diff >= 0 && diff <= 2;
 }
 
 export async function fundStaffCount(departmentId: number): Promise<number> {
@@ -73,8 +91,10 @@ export function registerFundReportRoutes(app: Express) {
       JOIN employees e ON e.department_id = d.id AND e.is_active = 'active' AND ${LETTER_EPID_SQL}
       GROUP BY d.id, d.name, d.allow_fund_supplementary
       ORDER BY d.name`);
+    const fm = await fundReportMonth();
     res.json({
       open: await isFundReportOpen(),
+      month: fm.month, year: fm.year,
       departments: (rows.rows as any[]).map((r) => ({
         id: Number(r.id), name: r.name, fundStaffCount: Number(r.n), allowFundSupplementary: r.allow === true,
       })),
@@ -89,11 +109,22 @@ export function registerFundReportRoutes(app: Express) {
       return res.status(403).json({ message: "Only the Super Admin or the Accounts / Bill / Students Section can open or close this report." });
     }
     const open = req.body?.open === true;
+    // Opening (or changing the month while open) may name the wage month
+    if (req.body?.month !== undefined || req.body?.year !== undefined) {
+      const month = Number(req.body?.month), year = Number(req.body?.year);
+      if (!isAllowedFundMonth(month, year)) {
+        return res.status(400).json({ message: "Choose the current month or one of the two months before it." });
+      }
+      await db.execute(sql`
+        INSERT INTO app_settings (key, value) VALUES (${MONTH_KEY}, ${`${year}-${String(month).padStart(2, "0")}`})
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    }
     await db.execute(sql`
       INSERT INTO app_settings (key, value) VALUES (${OPEN_KEY}, ${String(open)})
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
-    console.log(`[FundReports] ${open ? "opened" : "closed"} by ${admin?.name || admin?.email || "admin"} (${admin?.userCode || admin?.role})`);
-    res.json({ open });
+    const fm = await fundReportMonth();
+    console.log(`[FundReports] ${open ? "opened" : "closed"} (${fm.month}/${fm.year}) by ${admin?.name || admin?.email || "admin"} (${admin?.userCode || admin?.role})`);
+    res.json({ open, month: fm.month, year: fm.year });
   }));
 
   // One-time supplementary permit for a department — Super Admin or a section login

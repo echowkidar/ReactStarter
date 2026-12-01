@@ -50,7 +50,7 @@ import { employeeKindError, isLetterEpid } from "../shared/employeeKind";
 import { normalizePayrollFields } from "../shared/wagePayroll";
 import { applyDepartmentEditRules } from "./departmentEditRules";
 import { codesForUserCode } from "../shared/sections";
-import { isFundReportOpen, fundStaffCount, fundSupplementaryAllowed as fundSupplementaryAllowedFor, useUpFundSupplementary } from "./fundReports";
+import { isFundReportOpen, fundReportMonth, fundStaffCount, fundSupplementaryAllowed as fundSupplementaryAllowedFor, useUpFundSupplementary } from "./fundReports";
 
 // Helper: Check if employee's current-month attendance BLOCKS transfer.
 // Logic:
@@ -2844,6 +2844,13 @@ export async function registerRoutes(app: Express) {
         reportKind,
         departmentId
       });
+      // A Wages / Fund Staff report is always for the month the section opened it for
+      // (e.g. November, opened in early December), never just "today's month".
+      if (reportType === 'fund') {
+        const fm = await fundReportMonth();
+        reportData.month = fm.month;
+        reportData.year = fm.year;
+      }
 
       // Existing (non-cancelled) reports of this month/year and of the same report type
       const existingReports = await storage.getAttendanceReportsByDepartment(departmentId);
@@ -5109,6 +5116,7 @@ export async function registerRoutes(app: Express) {
           SELECT COUNT(*)::int AS n FROM employees
           WHERE department_id = ${deptId} AND is_active = 'active' AND epid !~ '^[A-Za-z]'`)).rows[0] as any)?.n ?? 0) > 0,
         fundReportOpen: await isFundReportOpen(),
+        ...(await fundReportMonth().then((fm) => ({ fundMonth: fm.month, fundYear: fm.year }))),
         allowFundSupplementary: await fundSupplementaryAllowedFor(deptId),
         deadlineDay,
         daysRemaining: isPastDeadline ? 0 : daysRemaining,

@@ -225,6 +225,7 @@ export default function AdminDashboard() {
   // Revolving Funds or Other Similar Funds attendance: open flag + departments with letter-EPID staff
   interface FundStatus {
     open: boolean;
+    month?: number; year?: number; // wage month the report is (or will be) open for
     departments: { id: number; name: string; fundStaffCount: number; allowFundSupplementary: boolean }[];
   }
   const { data: fundStatus } = useQuery<FundStatus>({
@@ -237,13 +238,33 @@ export default function AdminDashboard() {
     (fundStatus?.departments || []).forEach((d) => m.set(d.id, !!d.allowFundSupplementary));
     return m;
   }, [fundStatus]);
+  // Month choices for the fund report: this month and the two before it (e.g. November, opened in early December)
+  const fundMonthOptions = useMemo(() => {
+    const now = new Date();
+    return [0, 1, 2].map((i) => {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      return { value: `${d.getFullYear()}-${d.getMonth() + 1}`, label: d.toLocaleString("en-IN", { month: "long", year: "numeric" }) };
+    });
+  }, []);
+  // While closed: up to the 15th suggest last month (its attendance is still being collected), after that this month
+  const [fundMonthPick, setFundMonthPick] = useState<string>(() => {
+    const now = new Date();
+    const d = now.getDate() <= 15 ? new Date(now.getFullYear(), now.getMonth() - 1, 1) : now;
+    return `${d.getFullYear()}-${d.getMonth() + 1}`;
+  });
+  useEffect(() => {
+    if (fundStatus?.open && fundStatus.month && fundStatus.year) setFundMonthPick(`${fundStatus.year}-${fundStatus.month}`);
+  }, [fundStatus?.open, fundStatus?.month, fundStatus?.year]);
+  const fundMonthLabelOf = (v: string) => fundMonthOptions.find((o) => o.value === v)?.label
+    ?? (() => { const [y, m] = v.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleString("en-IN", { month: "long", year: "numeric" }); })();
   const fundOpenMutation = useMutation({
-    mutationFn: async (open: boolean) => {
-      await apiRequest("PATCH", "/api/admin/fund-report-open", { open });
+    mutationFn: async ({ open, pick }: { open: boolean; pick?: string }) => {
+      const [year, month] = (pick || "").split("-").map(Number);
+      await apiRequest("PATCH", "/api/admin/fund-report-open", pick ? { open, month, year } : { open });
     },
-    onSuccess: (_, open) => {
+    onSuccess: (_, { open, pick }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/fund-report-status"] });
-      toast({ title: open ? `${FUND_REPORT_LABEL} attendance opened` : `${FUND_REPORT_LABEL} attendance closed` });
+      toast({ title: open ? `${FUND_REPORT_LABEL} attendance opened${pick ? ` for ${fundMonthLabelOf(pick)}` : ""}` : `${FUND_REPORT_LABEL} attendance closed` });
     },
     onError: (error: any) => {
       toast({ variant: "destructive", title: "Error", description: error.message || "Failed to update" });
@@ -1865,11 +1886,35 @@ export default function AdminDashboard() {
               <p className="text-sm font-semibold">{FUND_REPORT_LABEL} attendance</p>
               <p className="text-xs text-muted-foreground">
                 {fundStatus?.open
-                  ? "Open: departments can submit attendance of their Revolving Funds or Other Similar Funds staff."
+                  ? `Open for ${fundStatus.month && fundStatus.year ? fundMonthLabelOf(`${fundStatus.year}-${fundStatus.month}`) : "this month"}: departments can submit attendance of their Revolving Funds or Other Similar Funds staff.`
                   : "Closed: departments cannot submit attendance of their Revolving Funds or Other Similar Funds staff."}
               </p>
             </div>
             <div className="flex items-center gap-2">
+              {((isSuperAdmin && adminInfo.userCode !== 'VEW') || sectionLogin) && (
+                <select
+                  className="h-8 rounded-md border bg-background px-2 text-sm"
+                  value={fundMonthPick}
+                  disabled={!fundStatus || fundOpenMutation.isPending}
+                  title="Wage month the departments submit attendance for"
+                  aria-label="Wage month"
+                  onChange={(e) => {
+                    const pick = e.target.value;
+                    if (fundStatus?.open) {
+                      // Already open: switch the month for all departments
+                      if (window.confirm(`Change the ${FUND_REPORT_LABEL} attendance to ${fundMonthLabelOf(pick)} for ALL departments?`)) {
+                        setFundMonthPick(pick);
+                        fundOpenMutation.mutate({ open: true, pick });
+                      }
+                    } else {
+                      setFundMonthPick(pick);
+                    }
+                  }}
+                >
+                  {!fundMonthOptions.some((o) => o.value === fundMonthPick) && <option value={fundMonthPick}>{fundMonthLabelOf(fundMonthPick)}</option>}
+                  {fundMonthOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              )}
               <span className={`text-sm font-medium ${fundStatus?.open ? "text-green-600" : "text-red-600"}`}>
                 {fundStatus ? (fundStatus.open ? "Open" : "Closed") : "..."}
               </span>
@@ -1879,8 +1924,8 @@ export default function AdminDashboard() {
                   disabled={!fundStatus || fundOpenMutation.isPending}
                   onCheckedChange={(open) => {
                     // One switch for all departments and all three sections
-                    if (window.confirm(`${open ? "Open" : "Close"} the ${FUND_REPORT_LABEL} attendance for ALL departments?\n\nThis applies to the Accounts, Bill and Students Sections together.`)) {
-                      fundOpenMutation.mutate(open);
+                    if (window.confirm(`${open ? `Open the ${FUND_REPORT_LABEL} attendance of ${fundMonthLabelOf(fundMonthPick)}` : `Close the ${FUND_REPORT_LABEL} attendance`} for ALL departments?\n\nThis applies to the Accounts, Bill and Students Sections together.`)) {
+                      fundOpenMutation.mutate(open ? { open, pick: fundMonthPick } : { open });
                     }
                   }}
                   aria-label="Open or close Revolving Funds or Other Similar Funds attendance"
