@@ -349,7 +349,7 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
   const lists = [
     { key: "uan", title: "Missing UAN", rows: data?.missingUan || [] },
     { key: "esi", title: "Missing ESI number", rows: data?.missingEsiNo || [] },
-    { key: "bank", title: "Missing bank account / IFSC", rows: data?.missingBank || [] },
+    { key: "bank", title: "Missing bank account / branch", rows: data?.missingBank || [] },
   ];
 
   return (
@@ -424,7 +424,7 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
 
 // ── Cheques (one per fund + bank branch) and pay-slip release ────────────────
 type ChequeGroupRow = {
-  paymentCode: string; headName: string; bankName: string; branch: string; ifsc: string; accounts: number; amount: number;
+  paymentCode: string; headName: string; bankName: string; branch: string; ifsc: string; branchKey?: string; accounts: number; amount: number;
   missingBank: boolean; employees?: { epid: string; name: string }[];
   chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
 };
@@ -443,9 +443,9 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
   const [busy, setBusy] = useState("");
   const put = (state: ChequeState) => queryClient.setQueryData(key, state);
   const save = async (g: ChequeGroupRow, chequeNo: string, chequeDate: string) => {
-    setBusy(`${g.paymentCode}|${g.ifsc}`);
+    setBusy(`${g.paymentCode}|${g.branchKey ?? g.ifsc}`);
     try {
-      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, paymentCode: g.paymentCode, ifsc: g.ifsc, chequeNo, chequeDate });
+      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, paymentCode: g.paymentCode, ifsc: g.ifsc, branchKey: g.branchKey ?? g.ifsc, chequeNo, chequeDate });
       put(await r.json());
       toast({ title: "Cheque saved", description: `${chequeNo} — ${g.bankName} ${g.branch}` });
     } catch (e: any) { toast({ title: "Not saved", description: e.message, variant: "destructive" }); }
@@ -505,7 +505,7 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
             </TableHeader>
             <TableBody>
               {data.groups.map((g) => (
-                <ChequeRow key={`${g.paymentCode}|${g.ifsc}|${g.missingBank}`} g={g} busy={busy === `${g.paymentCode}|${g.ifsc}`} onSave={save} />
+                <ChequeRow key={`${g.paymentCode}|${g.branchKey ?? g.ifsc}|${g.missingBank}`} g={g} busy={busy === `${g.paymentCode}|${g.branchKey ?? g.ifsc}`} onSave={save} />
               ))}
             </TableBody>
           </Table>
@@ -535,7 +535,7 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
         ) : (
           <>
             <div className="text-sm">{[g.bankName, g.branch].filter(Boolean).join(", ")}</div>
-            <div className="font-mono text-xs text-slate-500">{g.ifsc}</div>
+            <div className="font-mono text-xs text-slate-500">{g.ifsc || "IFSC not given"}</div>
           </>
         )}
       </TableCell>

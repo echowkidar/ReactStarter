@@ -586,7 +586,7 @@ export async function buildBankAdvicePdf(
       drawText(page, "To,", BM, y(126), regular, 10);
       drawText(page, "The Branch Manager,", BM, y(140), regular, 10);
       drawText(page, heading, BM, y(154), bold, 10);
-      drawText(page, missing ? "IFSC: -" : `IFSC: ${b.ifsc}`, BM, y(168), regular, 10);
+      drawText(page, `IFSC: ${b.ifsc.trim() || "-"}`, BM, y(168), regular, 10);
       rightAt(page, `Cheque Date: ${b.chequeDate ? safe(b.chequeDate) : "____________"}`, PT.w - BM, y(126), b.chequeDate ? bold : regular, 10);
       rightAt(page, `Cheque No.: ${b.chequeNo ? safe(b.chequeNo) : "____________"}`, PT.w - BM, y(146), b.chequeNo ? bold : regular, 10);
       if (b.paymentCode) {

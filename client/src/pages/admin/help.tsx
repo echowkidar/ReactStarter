@@ -426,7 +426,7 @@ function sectionTopics(): HelpTopic[] {
           t("To change details, press the pencil button on the row.", "बदलाव के लिए पंक्ति का पेंसिल बटन दबाएँ।"),
         ] },
         { kind: "warn", text: t("A person who has attendance or payroll records cannot be deleted. Disable him instead (switch **Active** off).", "जिसका हाज़िरी या पेरोल रिकॉर्ड है, उसे delete नहीं कर सकते। उसे disable करें (**Active** बंद करें)।") },
-        { kind: "tip", text: t("Missing bank account or IFSC? The person is listed in **Monthly files** and is not paid until it is fixed.", "बैंक खाता या IFSC नहीं है? वह **Monthly files** में दिखता है और ठीक होने तक उसका भुगतान नहीं होता।") },
+        { kind: "tip", text: t("Missing bank account, or neither IFSC nor branch? The person is listed in **Monthly files** and is not paid until it is fixed.", "बैंक खाता नहीं है, या न IFSC है न शाखा? वह **Monthly files** में दिखता है और ठीक होने तक उसका भुगतान नहीं होता।") },
       ],
     },
     {
@@ -533,8 +533,8 @@ function sectionTopics(): HelpTopic[] {
         ] },
         { kind: "warn", text: t("Only rolls that are **Passed** go into the bank, EPF, ESI and liability files. If nothing is passed, there is nothing to download.", "सिर्फ़ **Passed** roll ही बैंक, EPF, ESI और liability फ़ाइलों में जाते हैं। कुछ पास न हो, तो डाउनलोड के लिए कुछ नहीं होता।") },
         { kind: "list", items: [
-          t("The card also lists **Missing UAN**, **Missing ESI number** and **Missing bank account / IFSC**. Fix them in **Employees**.", "कार्ड में **Missing UAN**, **Missing ESI number** और **Missing bank account / IFSC** की सूची भी है। इन्हें **Employees** में ठीक करें।"),
-          t("Lines with no bank account or IFSC are not paid until fixed.", "जिन पंक्तियों में बैंक खाता या IFSC नहीं है, उनका भुगतान ठीक होने तक नहीं होता।"),
+          t("The card also lists **Missing UAN**, **Missing ESI number** and **Missing bank account / branch**. Fix them in **Employees**.", "कार्ड में **Missing UAN**, **Missing ESI number** और **Missing bank account / branch** की सूची भी है। इन्हें **Employees** में ठीक करें।"),
+          t("Lines with no bank account, or neither IFSC nor branch, are not paid until fixed. IFSC is optional when the bank branch is given.", "जिन पंक्तियों में बैंक खाता नहीं है, या न IFSC है न शाखा, उनका भुगतान ठीक होने तक नहीं होता।"),
         ] },
       ],
     },
@@ -605,7 +605,7 @@ function sectionTopics(): HelpTopic[] {
           { q: t("An employee cannot see the pay slip.", "कर्मचारी को पे स्लिप नहीं दिख रही।"),
             a: t("Check that the roll is passed, that every cheque is entered, and that you pressed **Release pay slips**. Tell the employee to use the **Pay Slip** page on the login screen with the Employee ID and the date of joining or bank account number.", "देखें कि roll पास है, हर चेक भरा है और आपने **Release pay slips** दबाया है। कर्मचारी को बताएँ कि लॉगिन स्क्रीन के **Pay Slip** पेज पर Employee ID और जॉइनिंग की तारीख या बैंक खाता नंबर भरे।") },
           { q: t("Bank account is missing for an employee.", "किसी कर्मचारी का बैंक खाता नहीं है।"),
-            a: t("He is listed under **Missing bank account / IFSC** in **Monthly files**, and is not paid. Add the account and IFSC in **Employees**.", "वह **Monthly files** में **Missing bank account / IFSC** में दिखता है और उसका भुगतान नहीं होता। **Employees** में खाता और IFSC भरें।") },
+            a: t("He is listed under **Missing bank account / branch** in **Monthly files**, and is not paid. Add the account and the bank branch (or IFSC) in **Employees**.", "वह **Monthly files** में **Missing bank account / branch** में दिखता है और उसका भुगतान नहीं होता। **Employees** में खाता और बैंक शाखा (या IFSC) भरें।") },
           { q: t("Release pay slips is greyed out.", "Release pay slips दबता नहीं (धुंधला है)।"),
             a: t("One or more cheques are not entered. The card shows how many are left. A row with missing bank details must be fixed first.", "एक या ज़्यादा चेक नहीं भरे हैं। कार्ड बताता है कितने बाकी हैं। जिस पंक्ति में बैंक की जानकारी नहीं है उसे पहले ठीक करें।") },
           { q: t("The EPF or ESI file is empty.", "EPF या ESI फ़ाइल खाली है।"),

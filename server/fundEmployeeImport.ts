@@ -274,7 +274,7 @@ export function registerFundEmployeeImportRoutes(app: Express) {
         if (!category) warnings.push("wage category not known — set it later");
         if (out.epf && !out.uanNo) warnings.push("EPF Yes but no UAN");
         if (out.esi && !out.esiNo) warnings.push("ESI Yes but no ESI number");
-        if (!out.bankAccount || !out.ifsc) warnings.push("bank account / IFSC missing");
+        if (!out.bankAccount || (!out.ifsc && !out.bankBranch)) warnings.push("bank account / branch missing");
         if (!out.fundCode && funds.length > 1) warnings.push("department has several funds — choose the Payment Code later");
         if (!out.joiningDate) warnings.push("joining date not given — import date used");
         out.warnings = warnings;

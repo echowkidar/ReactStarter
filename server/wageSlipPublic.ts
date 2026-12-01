@@ -222,6 +222,26 @@ async function slipPeriods(employeeId: number, departmentId: number, month: numb
   return [{ from: ddmmyyyy([1, month, year]), to: ddmmyyyy([last, month, year]), days }];
 }
 
+/**
+ * Key of the bank branch a line is paid through (one cheque per fund + branch):
+ * the IFSC, or — IFSC not given — "BR:" + bank name + branch name. "" = no branch known.
+ * branchKeyOf (JS) and branchKeySql (SQL) must give the same text.
+ */
+const normBank = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+export function branchKeyOf(l: { ifsc?: string | null; bank_name?: string | null; bank_branch?: string | null }): string {
+  const ifsc = String(l.ifsc ?? "").trim().toUpperCase();
+  if (ifsc) return ifsc;
+  const branch = normBank(l.bank_branch);
+  return branch ? `BR:${normBank(l.bank_name)}|${branch}` : "";
+}
+const normBankSql = (col: any) => sql`UPPER(BTRIM(REGEXP_REPLACE(COALESCE(${col}, ''), '[[:space:]]+', ' ', 'g')))`;
+export const branchKeySql = (alias: string) => {
+  const c = (n: string) => sql.raw(`${alias}.${n}`);
+  return sql`(CASE WHEN TRIM(COALESCE(${c("ifsc")}, '')) <> '' THEN UPPER(TRIM(${c("ifsc")}))
+    WHEN ${normBankSql(c("bank_branch"))} <> '' THEN 'BR:' || ${normBankSql(c("bank_name"))} || '|' || ${normBankSql(c("bank_branch"))}
+    ELSE '' END)`;
+};
+
 /** Slip data of one line of a PASSED roll (also used by the admin side) */
 export async function slipOfLine(lineId: number, employeeId?: number): Promise<WageSlip | null> {
   const r = await db.execute(sql`
@@ -234,7 +254,7 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
     LEFT JOIN departments d ON d.id = w.department_id
     LEFT JOIN employees e ON e.id = l.employee_id
     LEFT JOIN wage_cheques c ON c.section = w.section AND c.month = w.month AND c.year = w.year
-      AND c.payment_code = UPPER(TRIM(COALESCE(w.payment_code, ''))) AND c.ifsc = UPPER(TRIM(COALESCE(l.ifsc, '')))
+      AND c.payment_code = UPPER(TRIM(COALESCE(w.payment_code, ''))) AND c.ifsc = ${branchKeySql("l")}
     WHERE l.id = ${lineId} ${employeeId ? sql`AND l.employee_id = ${employeeId} AND w.status = 'passed' AND ${RELEASED}` : sql``}`);
   const l = r.rows[0] as any;
   if (!l) return null;
