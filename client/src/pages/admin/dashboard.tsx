@@ -190,12 +190,16 @@ export default function AdminDashboard() {
 
   const section = useAdminSection();
   const sectionLogin = isSectionLogin();
-  // Super Admin switched the section: show that section's own default month
+  // Super Admin switched the section: that section's own default month, and the other filters reset
   const lastSection = useRef(section);
   useEffect(() => {
     if (lastSection.current === section) return;
     lastSection.current = section;
     setMonthFilter([monthKeyOf(section)]);
+    setDepartmentFilter([]);
+    setSortConfig({ key: "receiptNo", direction: "desc" });
+    setSearchTerm("");
+    setStatusFilter("all");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section]);
   const { data: allReports = [], isLoading } = useQuery<ReportWithDepartment[]>({

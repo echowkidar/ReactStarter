@@ -1,6 +1,6 @@
 import { isTermedStatus, isLetterEpid } from "@shared/employeeKind";
 import { useAdminSection } from "@/lib/admin-access";
-import { sectionCodes, codesForUserCode, SECTIONS } from "@shared/sections";
+import { sectionCodes, codesForUserCode, SECTIONS, defaultMonthOfSection } from "@shared/sections";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import {
@@ -14,7 +14,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import Loading from "@/components/layout/loading";
 import AdminHeader from "@/components/layout/admin-header";
 import { ArrowLeft, Search, Download, UserX, ChevronLeft, ChevronRight } from "lucide-react";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { MultiSelect } from "@/components/ui/multi-select";
@@ -54,9 +54,9 @@ export default function MissingEmployees() {
     const [, setLocation] = useLocation();
     const { toast } = useToast();
 
-    const now = new Date();
-    const currentMonth = now.getMonth() + 1;
-    const currentYear = now.getFullYear();
+    // The month whose attendance is checked: Salary = this month; Accounts / Bill / Students = the wage month being paid
+    const section = useAdminSection();
+    const { month: currentMonth, year: currentYear } = defaultMonthOfSection(section);
 
     const [searchTerm, setSearchTerm] = useState("");
     const [departmentFilter, setDepartmentFilter] = useState<string[]>([]);
@@ -67,7 +67,19 @@ export default function MissingEmployees() {
     const pageSize = 50;
 
     const [isSalaryAdmin, setIsSalaryAdmin] = useState(false);
-    const section = useAdminSection();
+
+    // Super Admin switched the section: fresh filters, and the confirmed list of that section's month
+    const lastSection = useRef(section);
+    useEffect(() => {
+        if (lastSection.current === section) return;
+        lastSection.current = section;
+        setSearchTerm("");
+        setDepartmentFilter([]);
+        setShowConfirmed(false);
+        setCurrentPage(1);
+        setConfirmedIds(getConfirmedIds(currentMonth, currentYear));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [section]);
 
     useEffect(() => {
         // Check if user is salary admin

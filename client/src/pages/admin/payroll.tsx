@@ -108,12 +108,15 @@ export default function AdminPayroll() {
     if (id) url.searchParams.set("roll", String(id)); else url.searchParams.delete("roll");
     window.history.replaceState(null, "", url.toString());
   };
-  // Super Admin switched to another section: an open roll belongs to the old one → back to the month list
+  // Super Admin switched to another section: an open roll belongs to the old one → back to the month list,
+  // with the section's default month; the month list and history start with fresh filters (keyed by section)
   const lastSection = useRef(section);
   useEffect(() => {
     if (lastSection.current === section) return;
     lastSection.current = section;
     if (rollId) openRoll(null);
+    setYm(defaultMonth());
+    setSettingsOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section]);
 
@@ -148,9 +151,9 @@ export default function AdminPayroll() {
         ) : rollId ? (
           <RollEditor key={`${section}-${rollId}`} id={rollId} section={section} onBack={() => openRoll(null)} />
         ) : view === "history" ? (
-          <PayrollHistory section={section} onOpenRoll={(id) => openRoll(id)} />
+          <PayrollHistory key={section} section={section} onOpenRoll={(id) => openRoll(id)} />
         ) : (
-          <MonthView section={section} ym={ym} setYm={setYm} onOpen={openRoll} onFunds={() => openSettings("funds")} />
+          <MonthView key={section} section={section} ym={ym} setYm={setYm} onOpen={openRoll} onFunds={() => openSettings("funds")} />
         )}
       </main>
       {section !== "salary" && (

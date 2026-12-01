@@ -2,7 +2,7 @@ import { serverLogout } from "@/lib/auth";
 import { useAdminSection, isSectionLogin, getAdminAccess } from "@/lib/admin-access";
 import { FundEmployeeImportDialog } from "@/components/admin/fund-employee-import-dialog";
 import { sectionCodes, codesForUserCode } from "@shared/sections";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -200,6 +200,19 @@ export default function AdminEmployees() {
   const section = useAdminSection();
   // Reg.No. is not used for fund staff: its filter exists only in the Salary view
   useEffect(() => { if (section !== "salary") setRegNoFilter([]); }, [section]);
+  // Super Admin switched the section: that section's list starts with the default filters
+  const lastSection = useRef(section);
+  useEffect(() => {
+    if (lastSection.current === section) return;
+    lastSection.current = section;
+    setSearchTerm("");
+    setDepartmentFilter([]);
+    setDealingAssistantFilter([]);
+    setRegNoFilter([]);
+    setStatusFilter(["active"]);
+    setSortConfig({ key: "", direction: "asc" });
+    setCurrentPage(1);
+  }, [section]);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const canImportFund = section !== "salary" && (isSectionLogin() || (() => { const a = getAdminAccess(); return a.isSuperAdmin && !a.isViewOnly && !a.isQasim; })());
   const { data: allEmployees = [], isLoading: isEmployeesLoading } = useQuery<Employee[]>({
