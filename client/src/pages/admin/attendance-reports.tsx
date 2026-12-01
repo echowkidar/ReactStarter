@@ -1,8 +1,8 @@
 import { serverLogout } from "@/lib/auth";
 import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { getReportPrefix } from "@shared/reportKind";
-import { useAdminSection } from "@/lib/admin-access";
-import { reportForSection, sectionCodes, codesForUserCode, SECTIONS } from "@shared/sections";
+import { useAdminSection, getAdminSection } from "@/lib/admin-access";
+import { reportForSection, sectionCodes, codesForUserCode, SECTIONS, defaultMonthOfSection } from "@shared/sections";
 import { isLetterEpid } from "@shared/employeeKind";
 import { useLocation } from "wouter";
 
@@ -73,6 +73,12 @@ function useTabState<T>(name: string, initial: T | (() => T)) {
     try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* not remembered */ }
   }, [key, value]);
   return [value, setValue] as const;
+}
+
+/** "November 2026": the default month of a section's Detailed View */
+function sectionMonthLabel(section: Parameters<typeof defaultMonthOfSection>[0]): string {
+  const { month, year } = defaultMonthOfSection(section);
+  return new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
 /** Cache key prefix of the Detailed View's per-month report lists ([...DETAIL_KEY, "April 2026"]). */
@@ -360,15 +366,8 @@ export default function AttendanceReports() {
     });
   }, [dbMonths]);
 
-  // Initialize with current month
-  const [monthFilter, setMonthFilter] = useTabState<string[]>("month", () => {
-    const now = new Date();
-    // Default to current month even if not in database yet (it will just show empty)
-    // Or we could default to the latest available month from dbMonths if we waited for it
-    // But for better UX (instant render), let's default to actual current month
-    const current = now.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-    return [current];
-  });
+  // Start with the section's own default month (Salary: this month; Accounts / Bill / Students: the wage month being paid)
+  const [monthFilter, setMonthFilter] = useTabState<string[]>("month", () => [sectionMonthLabel(getAdminSection())]);
   // Opened with no month chosen (e.g. cleared earlier in this tab): nothing would load at all,
   // so pick the latest month that has reports — once, on opening the page.
   const autoMonthPicked = useRef(false);
@@ -781,6 +780,27 @@ export default function AttendanceReports() {
 
   // Sorting state for Employee ID
   const [sortConfig, setSortConfig] = useTabState<{ key: string; direction: 'asc' | 'desc' } | null>("sort", null);
+
+  // Super Admin switched the section (here or on another page): start that section's view
+  // afresh — every filter, search, sort and page back to its default, with the section's own month.
+  const [filtersSection, setFiltersSection] = useTabState<string>("section", section);
+  useEffect(() => {
+    if (filtersSection === section) return;
+    setFiltersSection(section);
+    setSearchTerm("");
+    setDepartmentFilter([]);
+    setMonthFilter([sectionMonthLabel(section)]);
+    setSalaryRegisterFilter([]);
+    setDesignationFilter([]);
+    setAnalysisFilter([]);
+    setVerifiedFilter("all");
+    setExportFilter("all");
+    setSkipExported(true);
+    setCurrentPage(1);
+    setSortConfig(null);
+    // (the salary-assistant filter is set to the section's codes by the effect above)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section]);
 
   const handleSort = (key: string) => {
     let direction: 'asc' | 'desc' = 'asc';
