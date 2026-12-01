@@ -24,7 +24,7 @@ import {
 import Loading from "@/components/layout/loading";
 import AdminHeader from "@/components/layout/admin-header";
 import { getAdminAccess, useAdminSection, isSectionLogin, getAdminSection } from "@/lib/admin-access";
-import { reportInSection, isFundReport, isSectionLoginCode, FUND_REPORT_LABEL, sectionLabel, sectionCodes, defaultMonthOfSection, type SectionKey } from "@shared/sections";
+import { reportForSection, isFundReport, isSectionLoginCode, FUND_REPORT_LABEL, sectionLabel, sectionCodes, defaultMonthOfSection, type SectionKey } from "@shared/sections";
 import { Switch } from "@/components/ui/switch";
 import { getReportPrefix } from "@shared/reportKind";
 import { FileCheck, LogOut, Eye, Download, Search, Users, Loader2, CheckCircle, XCircle, Trash2, RotateCcw, FileImage, Ticket, Megaphone, ArrowRightLeft, Settings, Phone, AlertCircle, ScrollText, Mail, Inbox, Send, Lock, Unlock, ShieldAlert, ShieldCheck, BookOpen } from "lucide-react";
@@ -218,7 +218,7 @@ export default function AdminDashboard() {
 
   // Only the reports that belong to the section being viewed (salary view = regular + reporting)
   const reports = useMemo(
-    () => (allReports as ReportWithDepartment[]).filter((r) => reportInSection((r as any).reportType, section)),
+    () => (allReports as ReportWithDepartment[]).filter((r) => reportForSection(r as any, section)),
     [allReports, section],
   );
 

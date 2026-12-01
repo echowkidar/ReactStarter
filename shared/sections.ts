@@ -59,6 +59,23 @@ export function reportInSection(reportType: string | null | undefined, section: 
 }
 
 /**
+ * Does this report belong to this section's view, given its employees per dealing-assistant code?
+ * A fund section sees a fund report only when the report has staff of that section; a report
+ * whose staff belong to no fund section (or without staff yet) is shown to every fund section.
+ */
+export function reportForSection(
+  report: { reportType?: string | null; staffByCode?: Record<string, number> | null },
+  section: SectionKey,
+): boolean {
+  if (!reportInSection(report.reportType, section)) return false;
+  if (section === "salary") return true;
+  const codes = Object.keys(report.staffByCode || {}).filter((c) => (report.staffByCode as any)[c] > 0);
+  const allFund = SECTIONS.flatMap((s) => sectionCodes(s.key));
+  if (!codes.some((c) => allFund.includes(c))) return true;
+  return codes.some((c) => sectionCodes(section).includes(c));
+}
+
+/**
  * The month a fund section (Accounts / Bill / Students) is working on. Wages of month M are due
  * with the attendance by the last day of M and paid by the 7th of M+1, so the sections work on
  * the PREVIOUS month after the month changes; the new month is shown from its last

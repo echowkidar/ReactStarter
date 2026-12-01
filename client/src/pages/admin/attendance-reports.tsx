@@ -2,7 +2,7 @@ import { serverLogout } from "@/lib/auth";
 import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { getReportPrefix } from "@shared/reportKind";
 import { useAdminSection } from "@/lib/admin-access";
-import { reportInSection, sectionCodes, codesForUserCode, SECTIONS } from "@shared/sections";
+import { reportForSection, sectionCodes, codesForUserCode, SECTIONS } from "@shared/sections";
 import { isLetterEpid } from "@shared/employeeKind";
 import { useLocation } from "wouter";
 
@@ -729,7 +729,7 @@ export default function AttendanceReports() {
   const reports = useMemo<AttendanceReport[]>(
     () => monthQueries.flatMap(q => (q.data || []).filter(report =>
       (report.status === "sent" || report.status === "cancel_requested") &&
-      reportInSection((report as any).reportType, section))),
+      reportForSection(report as any, section))),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [monthFilter.join("|") + "#" + monthQueries.map(q => q.dataUpdatedAt).join(",") + "#" + section]
   );

@@ -3825,19 +3825,26 @@ export async function registerRoutes(app: Express) {
       // Count distinct employees per report for all filtered reports
       const reportIds = filteredReports.map(r => r.id);
       const countsByReport = new Map<number, number>();
+      // Employees per dealing-assistant code (ACC / BIL / STU …): a fund section sees only the reports of its own staff
+      const staffByCodeByReport = new Map<number, Record<string, number>>();
 
       if (reportIds.length > 0) {
         const { db } = await import("./db");
         const { sql } = await import("drizzle-orm");
         try {
           const countResult = await db.execute(sql`
-            SELECT report_id, COUNT(DISTINCT employee_id) as emp_count
-            FROM attendance_entries
-            WHERE report_id IN (${sql.join(reportIds, sql`, `)})
-            GROUP BY report_id
+            SELECT ae.report_id, UPPER(TRIM(COALESCE(e.salary_asstt, ''))) AS code, COUNT(DISTINCT ae.employee_id) AS emp_count
+            FROM attendance_entries ae
+            LEFT JOIN employees e ON e.id = ae.employee_id
+            WHERE ae.report_id IN (${sql.join(reportIds, sql`, `)})
+            GROUP BY ae.report_id, UPPER(TRIM(COALESCE(e.salary_asstt, '')))
           `);
           for (const row of countResult.rows as any[]) {
-            countsByReport.set(row.report_id, Number(row.emp_count));
+            const id = Number(row.report_id), n = Number(row.emp_count);
+            countsByReport.set(id, (countsByReport.get(id) || 0) + n);
+            const byCode = staffByCodeByReport.get(id) || {};
+            byCode[row.code || ""] = n;
+            staffByCodeByReport.set(id, byCode);
           }
         } catch (e) {
           console.error("Error fetching employee counts for reports:", e);
@@ -3894,6 +3901,7 @@ export async function registerRoutes(app: Express) {
           department,
           entries: entriesWithDetails,
           employeeCount: countsByReport.get(report.id) || 0,
+          staffByCode: staffByCodeByReport.get(report.id) || {},
           receiptNo: report.receiptNo,
           receiptDate: report.receiptDate,
         };
