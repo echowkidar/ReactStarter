@@ -52,6 +52,8 @@ const NOT_ELIGIBLE = "You cannot fill this form online. Please contact your Depa
 const ADMIN_VISIBLE: ClaimStatus[] = ["sent", "returned_department", "accepted", "processed", "rejected"];
 /** Shown to super admins only, so that they can delete them */
 const SUPER_ONLY_VISIBLE: ClaimStatus[] = ["draft", "cancelled"];
+/** A super admin may delete these for good (with their files): never one in progress or processed */
+const DELETABLE: ClaimStatus[] = ["draft", "cancelled", "rejected"];
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -1274,7 +1276,7 @@ export function registerClaimFormRoutes(app: Express) {
     res.json({
       ...(await withDetail(found.claim)), currentDealingAssistant: found.dealingAssistant,
       mayDecide: mayDecide(found.admin, found.dealingAssistant),
-      mayDelete: isSuper(found.admin) && SUPER_ONLY_VISIBLE.includes(found.claim.status),
+      mayDelete: isSuper(found.admin) && DELETABLE.includes(found.claim.status),
     });
   }));
 
@@ -1326,18 +1328,19 @@ export function registerClaimFormRoutes(app: Express) {
     res.json(await withDetail(moved));
   }));
 
-  // Delete a draft or cancelled form for good (test forms, forms filled by mistake).
-  // Super admin only; a form that reached the Salary Section is never deleted.
+  // Delete a draft, cancelled or rejected form for good (test forms, forms filled by
+  // mistake), with its history and files: it is gone for the department and the employee too.
+  // Super admin only; a form in progress or processed is never deleted.
   app.delete("/api/admin/claim-forms/:id", wrap(async (req, res) => {
     const admin = await sessionAdmin(req);
     if (!isSuper(admin)) return res.status(403).json({ message: "Only a super admin can delete a form." });
     const id = Number(req.params.id);
     const files = (await db.execute(sql`SELECT file_url FROM claim_form_files WHERE claim_id = ${id}`)).rows as any[];
     const gone = await db.execute(sql`
-      DELETE FROM claim_forms WHERE id = ${id} AND status IN (${sql.join(SUPER_ONLY_VISIBLE.map((s) => sql`${s}`), sql`, `)})
+      DELETE FROM claim_forms WHERE id = ${id} AND status IN (${sql.join(DELETABLE.map((s) => sql`${s}`), sql`, `)})
       RETURNING ref_no, epid, status`);
     const row = gone.rows[0] as any;
-    if (!row) return res.status(409).json({ message: "Only a draft or cancelled form can be deleted." });
+    if (!row) return res.status(409).json({ message: "Only a draft, cancelled or rejected form can be deleted." });
     await db.execute(sql`DELETE FROM claim_form_events WHERE claim_id = ${id}`);
     await db.execute(sql`DELETE FROM claim_form_files WHERE claim_id = ${id}`);
     for (const f of files) {
