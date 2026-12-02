@@ -226,7 +226,7 @@ async function slipPeriods(employeeId: number, departmentId: number, month: numb
  * Key of the bank branch a line is paid through (one cheque per fund + branch):
  * "BR:" + bank name + branch name; the IFSC only when no branch name is given. "" = no branch known.
  * branchKeyOf (JS) and branchKeySql (SQL) must give the same text.
- * (Cheques saved before this rule are keyed by the IFSC: chequeJoinSql also finds those.)
+ * (One cheque per bank branch, saved with payment_code ''. Cheques saved earlier per fund, or keyed by the IFSC, are still found.)
  */
 const normBank = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
 export function branchKeyOf(l: { ifsc?: string | null; bank_name?: string | null; bank_branch?: string | null }): string {
@@ -244,9 +244,9 @@ export const branchKeySql = (alias: string) => {
 export const chequeJoinSql = () => sql`LEFT JOIN LATERAL (
     SELECT cq.cheque_no, cq.cheque_date FROM wage_cheques cq
     WHERE cq.section = w.section AND cq.month = w.month AND cq.year = w.year
-      AND cq.payment_code = UPPER(TRIM(COALESCE(w.payment_code, '')))
+      AND cq.payment_code IN ('', UPPER(TRIM(COALESCE(w.payment_code, ''))))
       AND cq.ifsc IN (${branchKeySql("l")}, UPPER(TRIM(COALESCE(l.ifsc, ''))))
-    ORDER BY (cq.ifsc = ${branchKeySql("l")}) DESC LIMIT 1) c ON true`;
+    ORDER BY (cq.payment_code = '') DESC, (cq.ifsc = ${branchKeySql("l")}) DESC LIMIT 1) c ON true`;
 
 /** Slip data of one line of a PASSED roll (also used by the admin side) */
 export async function slipOfLine(lineId: number, employeeId?: number): Promise<WageSlip | null> {

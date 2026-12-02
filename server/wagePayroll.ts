@@ -30,10 +30,11 @@ import { slipOfLine, sendPdf, branchKeyOf, chequeJoinSql } from "./wageSlipPubli
 const XLSX: any = createRequire(import.meta.url)("xlsx");
 
 /** Workbook from [sheet name, rows] pairs, sent as a download */
-function sendXlsx(res: Response, sheets: [string, Record<string, unknown>[]][], filename: string) {
+/** A sheet is a list of rows (json), or a ready worksheet (letter-style sheets with heading lines) */
+function sendXlsx(res: Response, sheets: [string, Record<string, unknown>[] | { ws: any }][], filename: string) {
   const wb = XLSX.utils.book_new();
   for (const [name, rows] of sheets) {
-    const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ "": "No data for this month" }]);
+    const ws = !Array.isArray(rows) ? rows.ws : XLSX.utils.json_to_sheet(rows.length ? rows : [{ "": "No data for this month" }]);
     XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
   }
   const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
@@ -45,6 +46,7 @@ function sendXlsx(res: Response, sheets: [string, Record<string, unknown>[]][], 
 
 /** ECR member name: capitals, letters / spaces / dots only, max 85 */
 const ecrName = (n: unknown) => String(n ?? "").toUpperCase().replace(/[^A-Z .]/g, " ").replace(/\s+/g, " ").trim().slice(0, 85);
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const fmtDmy = (iso: string) => String(iso).slice(0, 10).split("-").reverse().join("-");
 const isoDate = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d ?? "").slice(0, 10));
 const nowIst = () => new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -827,7 +829,7 @@ export function registerWagePayrollRoutes(app: Express) {
 
   // ── Monthly section files (passed rolls of the month) ────────────────────
   const monthLines = async (section: FundSection, month: number, year: number) => (await db.execute(sql`
-    SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch,
+    SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name,
            w.head_name, w.payment_code, w.status, w.page_no, d.name AS department_name
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
@@ -836,29 +838,30 @@ export function registerWagePayrollRoutes(app: Express) {
     WHERE w.section = ${section} AND w.month = ${month} AND w.year = ${year} AND w.status = 'passed'
     ORDER BY d.name, l.sno, l.id`)).rows as any[];
 
+  type FundPart = { paymentCode: string; headName: string; accounts: number; amount: number };
   type ChequeGroup = {
-    paymentCode: string; headName: string; bankName: string; branch: string; ifsc: string; key: string; lines: any[]; total: number;
+    bankName: string; branch: string; ifsc: string; key: string; lines: any[]; total: number; funds: FundPart[];
     missingBank: boolean; chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
   };
   /**
-   * Passed lines grouped per fund (Payment Code) + bank name and branch name (IFSC only when no branch name): one cheque each.
-   * Employees without account / branch form a "bank details missing" group per fund (no cheque).
+   * Passed lines grouped per bank + branch name (IFSC only when no branch name): ONE cheque each, paid from the
+   * AMU Deposit account — the fund (Payment Code) is only a cash-book entry (see `funds`).
+   * Employees without account / branch form one "bank details missing" group (no cheque).
    */
   const byBranch = async (section: FundSection, month: number, year: number, lines: any[]): Promise<ChequeGroup[]> => {
     const cheques = (await db.execute(sql`
       SELECT payment_code, ifsc, cheque_no, cheque_date::text AS cheque_date, updated_by, updated_at::text AS updated_at
       FROM wage_cheques WHERE section = ${section} AND month = ${month} AND year = ${year}`)).rows as any[];
-    const chequeOf = new Map(cheques.map((c) => [`${c.payment_code}|${c.ifsc}`, c]));
     const groups = new Map<string, ChequeGroup>();
     for (const l of lines) {
       const pc = String(l.payment_code || "").trim().toUpperCase();
       const ifsc = String(l.ifsc || "").trim().toUpperCase();
       const bk = branchKeyOf(l);
       const ok = !!bk && !!String(l.bank_account || "").trim();
-      const key = `${pc}|${ok ? bk : "~missing"}`;
+      const key = ok ? bk : "~missing";
       const g = groups.get(key) || {
-        paymentCode: pc, headName: String(l.head_name || "").trim(), bankName: ok ? String(l.bank_name || "").trim() : "",
-        branch: ok ? String(l.bank_branch || "").trim() : "", ifsc: ok ? ifsc : "", key: ok ? bk : "", lines: [], total: 0, missingBank: !ok,
+        bankName: ok ? String(l.bank_name || "").trim() : "", branch: ok ? String(l.bank_branch || "").trim() : "",
+        ifsc: ok ? ifsc : "", key: ok ? bk : "", lines: [], total: 0, funds: [], missingBank: !ok,
         chequeNo: null, chequeDate: null, chequeBy: null, chequeAt: null,
       };
       if (ok && !g.branch && l.bank_branch) g.branch = String(l.bank_branch).trim();
@@ -866,18 +869,38 @@ export function registerWagePayrollRoutes(app: Express) {
       if (ok && !g.ifsc && ifsc) g.ifsc = ifsc;
       g.lines.push(l);
       g.total += Number(l.net);
+      let f = g.funds.find((x) => x.paymentCode === pc);
+      if (!f) { f = { paymentCode: pc, headName: String(l.head_name || "").trim(), accounts: 0, amount: 0 }; g.funds.push(f); }
+      f.accounts += 1; f.amount += Number(l.net);
       groups.set(key, g);
     }
-    for (const [key, g] of groups) {
-      // a cheque saved before grouping by branch name was keyed by the IFSC
-      const c = chequeOf.get(key) ?? (g.ifsc ? chequeOf.get(`${g.paymentCode}|${g.ifsc}`) : undefined);
-      if (c && !g.missingBank) { g.chequeNo = c.cheque_no; g.chequeDate = c.cheque_date; g.chequeBy = c.updated_by; g.chequeAt = c.updated_at; }
+    for (const g of groups.values()) {
+      g.funds.sort((x, y) => x.paymentCode.localeCompare(y.paymentCode));
+      if (g.missingBank) continue;
+      const keys = new Set([g.key, g.ifsc].filter(Boolean));
+      // the branch cheque; else (saved before one cheque per branch) the per-fund cheques when they are one and the same
+      let c = cheques.find((x) => x.payment_code === "" && x.ifsc === g.key) ?? cheques.find((x) => x.payment_code === "" && keys.has(x.ifsc));
+      if (!c) {
+        const old = g.funds.map((f) => cheques.find((x) => x.payment_code === f.paymentCode && x.ifsc === g.key)
+          ?? cheques.find((x) => x.payment_code === f.paymentCode && keys.has(x.ifsc)));
+        if (old.every(Boolean) && new Set(old.map((x) => `${x.cheque_no}|${x.cheque_date}`)).size === 1) c = old[0];
+      }
+      if (c) { g.chequeNo = c.cheque_no; g.chequeDate = c.cheque_date; g.chequeBy = c.updated_by; g.chequeAt = c.updated_at; }
     }
     return [...groups.values()].sort((x, y) =>
-      x.paymentCode.localeCompare(y.paymentCode) || Number(x.missingBank) - Number(y.missingBank) || `${x.bankName} ${x.branch}`.localeCompare(`${y.bankName} ${y.branch}`));
+      Number(x.missingBank) - Number(y.missingBank) || `${x.bankName} ${x.branch}`.localeCompare(`${y.bankName} ${y.branch}`));
   };
   const branchLabel = (g: { bankName: string; branch: string; ifsc: string; missingBank: boolean }) =>
     g.missingBank ? "Bank details missing" : [g.bankName, g.branch].filter(Boolean).join(", ") + (g.ifsc ? ` (${g.ifsc})` : "");
+  const byName = (lines: any[]) => [...lines].sort((x, y) => String(x.name).localeCompare(String(y.name)) || String(x.epid).localeCompare(String(y.epid)));
+  /** Excel sheet name: none of \ / ? * [ ] :, at most 31 */
+  const sheetSafe = (t: string) => t.replace(/[\/?*[\]:]/g, " ").replace(/\s+/g, " ").trim().slice(0, 31) || "Sheet";
+  /** The bank-branch group (cheque) of every line */
+  const chequeOfLine = (groups: ChequeGroup[]) => {
+    const m = new Map<any, ChequeGroup>();
+    for (const g of groups) for (const l of g.lines) m.set(l, g);
+    return (l: any) => m.get(l);
+  };
 
   /** Release state of a section's month (pay slips visible to employees) */
   const releaseOf = async (section: FundSection, month: number, year: number) => {
@@ -982,16 +1005,17 @@ export function registerWagePayrollRoutes(app: Express) {
       "Net Payable (Rs.)": Number(l.net),
     });
     const withTotal = (rows: any[], total: number) => [...rows, { "Name": "TOTAL", "Net Payable (Rs.)": total }];
-    // 1. one line per fund + branch = one cheque; 2. one sheet per cheque; 3. everything
+    // 1. one line per bank branch = one cheque; 2. one sheet per cheque; 3. everything
     const summary = groups.map((g, i) => ({
-      "S.No.": i + 1, "Payment Code": g.paymentCode, "Payment Head": g.headName, "Bank / Branch": branchLabel(g), "IFSC": g.ifsc,
+      "S.No.": i + 1, "Bank / Branch": branchLabel(g), "IFSC": g.ifsc,
+      "Funds (Payment Codes)": g.funds.map((f) => f.paymentCode || "-").join(", "),
       "Accounts": g.lines.length, "Cheque amount (Rs.)": g.total,
       "Cheque No.": g.missingBank ? "— (bank details missing)" : g.chequeNo || "", "Cheque Date": g.chequeDate ? fmtDmy(g.chequeDate) : "",
     }));
     summary.push({ "Bank / Branch": "TOTAL", "Accounts": lines.length, "Cheque amount (Rs.)": lines.reduce((s, l) => s + Number(l.net), 0) } as any);
     const used = new Set<string>(["Branch summary", "All employees"]);
     const sheetName = (g: any) => {
-      let n = (!g.missingBank ? `${g.paymentCode.slice(-5)} ${g.branch || g.bankName || g.ifsc}`.replace(/[\\/?*[\]:]/g, " ").slice(0, 24) + ` ${g.ifsc.slice(-4)}` : `${g.paymentCode.slice(-5)} bank missing`).trim();
+      let n = sheetSafe(g.missingBank ? "Bank details missing" : `${g.bankName} ${g.branch || g.ifsc}`).slice(0, 28);
       let k = 2; const base0 = n;
       while (used.has(n)) n = `${base0.slice(0, 27)} ${k++}`;
       used.add(n);
@@ -1012,20 +1036,84 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const bytes = await buildBankAdvicePdf(
       { sectionLabel: sectionLabel(a.who.section), month: a.month, year: a.year, printedAt: nowIst() },
-      (await byBranch(a.who.section, a.month, a.year, lines)).map((g) => ({
+      (await byBranch(a.who.section, a.month, a.year, lines)).filter((g) => !g.missingBank).map((g) => ({
         bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, total: g.total,
-        paymentCode: g.paymentCode, headName: g.headName,
         chequeNo: g.chequeNo, chequeDate: g.chequeDate ? fmtDmy(g.chequeDate) : null,
-        lines: g.lines.map((l, i) => ({
-          sno: i + 1, epid: l.epid, name: l.name, departmentName: l.department_name || "", paymentCode: l.payment_code || "",
-          accountNo: String(l.bank_account || ""), net: Number(l.net),
+        lines: byName(g.lines).map((l, i) => ({
+          sno: i + 1, epid: l.epid, name: l.name, accountNo: String(l.bank_account || ""), net: Number(l.net),
         })),
       })),
     );
     sendPdf(res, bytes, `bank-advice-${a.tag}.pdf`, true);
   }));
 
-  // ── Cheques (one per fund + bank branch) and pay-slip release ────────────
+  // Cash-Book Wise (Accounts Section format): one row per fund (Payment Code) with the cheque(s) paying its staff
+  app.get(`${base}/exports/cashbook.xlsx`, wrap(async (req, res) => {
+    const a = await monthArgs(req, res);
+    if (!a) return;
+    const lines = await monthLines(a.who.section, a.month, a.year);
+    if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
+    const groups = await byBranch(a.who.section, a.month, a.year, lines);
+    const funds = new Map<string, { code: string; head: string; amount: number; cheques: string[]; dates: string[]; missing: boolean }>();
+    for (const g of groups) for (const f of g.funds) {
+      const x = funds.get(f.paymentCode) || { code: f.paymentCode, head: f.headName, amount: 0, cheques: [], dates: [], missing: false };
+      x.amount += f.amount;
+      if (g.missingBank) x.missing = true;
+      else {
+        const no = g.chequeNo || "(not entered)";
+        if (!x.cheques.includes(no)) x.cheques.push(no);
+        const d = g.chequeDate ? fmtDmy(g.chequeDate) : "";
+        if (d && !x.dates.includes(d)) x.dates.push(d);
+      }
+      funds.set(f.paymentCode, x);
+    }
+    const rows: Record<string, unknown>[] = [...funds.values()].sort((x, y) => x.code.localeCompare(y.code)).map((x) => ({
+      "Code No": x.code || "-", "Description": x.head, "Amount": x.amount,
+      "Cheque No": [...x.cheques, ...(x.missing ? ["bank details missing"] : [])].join(", "), "Cheque Dated": x.dates.join(", "),
+    }));
+    rows.push({ "Code No": "", "Description": "TOTAL", "Amount": lines.reduce((s, l) => s + Number(l.net), 0), "Cheque No": "", "Cheque Dated": "" });
+    sendXlsx(res, [["Cash-Book Wise", rows]], `cash-book-wise-${a.tag}.xlsx`);
+  }));
+
+  // Bank-Wise (Accounts Section format): a letter sheet per bank branch — the cheque once at the top, then each account
+  app.get(`${base}/exports/bankwise.xlsx`, wrap(async (req, res) => {
+    const a = await monthArgs(req, res);
+    if (!a) return;
+    const lines = await monthLines(a.who.section, a.month, a.year);
+    if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
+    const groups = (await byBranch(a.who.section, a.month, a.year, lines)).filter((g) => !g.missingBank);
+    if (!groups.length) return res.status(404).json({ message: "No employee with bank details in the rolls passed this month." });
+    const used = new Set<string>();
+    const sheets = groups.map((g) => {
+      const aoa: any[][] = [
+        ["To,"],
+        ["The Branch Manager,"],
+        [g.bankName || "Bank"],
+        [`Branch Name: ${g.branch || "-"}${g.ifsc ? `   (IFSC: ${g.ifsc})` : ""}`],
+        [],
+        [`Cheque No. ${g.chequeNo || "________"}   dated ${g.chequeDate ? fmtDmy(g.chequeDate) : "________"}   for Rs. ${g.total.toLocaleString("en-IN")}/-`],
+        [`Wages for ${MONTH_NAMES[a.month - 1]} ${a.year} — please credit the following accounts (AMU Deposit account):`],
+        [],
+        ["S.No.", "Emp ID", "Employee Name", "Account No", "Net Amount"],
+        ...byName(g.lines).map((l, i) => [i + 1, l.epid, l.name, { t: "s", v: String(l.bank_account || "") }, Number(l.net)]),
+        ["", "", "TOTAL", "", g.total],
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(aoa.map((r) => r.map((c) => (c && typeof c === "object" ? c.v : c))));
+      // account numbers stay text (no 1.23E+15)
+      aoa.forEach((r, ri) => r.forEach((c, ci) => {
+        if (c && typeof c === "object") ws[XLSX.utils.encode_cell({ r: ri, c: ci })] = { t: "s", v: c.v };
+      }));
+      ws["!cols"] = [{ wch: 7 }, { wch: 10 }, { wch: 34 }, { wch: 22 }, { wch: 14 }];
+      let n = sheetSafe(`${g.bankName} ${g.branch || g.ifsc}`).slice(0, 28), k = 2;
+      const b0 = n;
+      while (used.has(n)) n = `${b0.slice(0, 26)} ${k++}`;
+      used.add(n);
+      return [n, { ws }] as [string, { ws: any }];
+    });
+    sendXlsx(res, sheets, `bank-wise-${a.tag}.xlsx`);
+  }));
+
+  // ── Cheques (one per bank branch, from the AMU Deposit account) and pay-slip release ──
   const chequeState = async (section: FundSection, month: number, year: number) => {
     const lines = await monthLines(section, month, year);
     const groups = await byBranch(section, month, year, lines);
@@ -1034,7 +1122,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const release = await releaseOf(section, month, year);
     return {
       groups: groups.map((g) => ({
-        paymentCode: g.paymentCode, headName: g.headName, bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, branchKey: g.key,
+        bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, branchKey: g.key, funds: g.funds,
         accounts: g.lines.length, amount: g.total, missingBank: g.missingBank,
         employees: g.missingBank ? g.lines.map((l) => ({ epid: l.epid, name: l.name })) : undefined,
         chequeNo: g.chequeNo, chequeDate: g.chequeDate, chequeBy: g.chequeBy, chequeAt: g.chequeAt,
@@ -1051,30 +1139,29 @@ export function registerWagePayrollRoutes(app: Express) {
     res.json(await chequeState(a.who.section, a.month, a.year));
   }));
 
-  // Enter / change the cheque of one fund + branch
+  // Enter / change the cheque of one bank branch (stored with payment_code '' = the whole branch)
   app.put(`${base}/exports/cheques`, wrap(async (req, res) => {
     const who = await actor(req, res, req.body?.section);
     if (!who) return;
     const month = int(req.body?.month), year = int(req.body?.year);
-    const paymentCode = String(req.body?.paymentCode ?? "").trim().toUpperCase();
-    // branch: the IFSC, or "BR:bank|branch" when the IFSC is not known (branchKey from the cheque list)
-    const ifsc = String(req.body?.branchKey ?? req.body?.ifsc ?? "").trim().toUpperCase();
+    // branch: "BR:bank|branch", or the IFSC when the branch name is not known (branchKey from the cheque list)
+    const branchKey = String(req.body?.branchKey ?? req.body?.ifsc ?? "").trim().toUpperCase();
     const chequeNo = String(req.body?.chequeNo ?? "").replace(/\s+/g, "").toUpperCase();
     const chequeDate = String(req.body?.chequeDate ?? "").trim();
     if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
     if (!/^[A-Z0-9/-]{1,20}$/.test(chequeNo)) return res.status(400).json({ message: "Enter the cheque number (up to 20 letters / digits)." });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(chequeDate) || isNaN(Date.parse(chequeDate))) return res.status(400).json({ message: "Enter the cheque date." });
     const groups = await byBranch(who.section, month, year, await monthLines(who.section, month, year));
-    const g = groups.find((x) => !x.missingBank && x.paymentCode === paymentCode && x.key === ifsc);
-    if (!g) return res.status(404).json({ message: "No passed payment for this fund and bank branch in this month." });
+    const g = groups.find((x) => !x.missingBank && x.key === branchKey);
+    if (!g) return res.status(404).json({ message: "No passed payment for this bank branch in this month." });
     await db.execute(sql`
       INSERT INTO wage_cheques (section, month, year, payment_code, ifsc, bank_name, branch, cheque_no, cheque_date, amount, accounts, updated_by, updated_at)
-      VALUES (${who.section}, ${month}, ${year}, ${paymentCode}, ${ifsc}, ${g.bankName || null}, ${g.branch || null}, ${chequeNo}, ${chequeDate},
+      VALUES (${who.section}, ${month}, ${year}, '', ${g.key}, ${g.bankName || null}, ${g.branch || null}, ${chequeNo}, ${chequeDate},
         ${g.total}, ${g.lines.length}, ${who.name}, NOW())
       ON CONFLICT (section, year, month, payment_code, ifsc) DO UPDATE SET cheque_no = EXCLUDED.cheque_no, cheque_date = EXCLUDED.cheque_date,
         amount = EXCLUDED.amount, accounts = EXCLUDED.accounts, bank_name = EXCLUDED.bank_name, branch = EXCLUDED.branch,
         updated_by = EXCLUDED.updated_by, updated_at = NOW()`);
-    console.log(`[WagePayroll] cheque ${chequeNo} (${chequeDate}) for ${paymentCode}/${ifsc} ${month}/${year} by ${who.name}`);
+    console.log(`[WagePayroll] cheque ${chequeNo} (${chequeDate}) for ${g.key} ${month}/${year} by ${who.name}`);
     res.json(await chequeState(who.section, month, year));
   }));
 
@@ -1093,7 +1180,7 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!state.canRelease) {
       return res.status(400).json({ message: state.passedEmployees === 0
         ? "No roll has been passed for payment this month."
-        : `Enter the cheque number and date for every fund and bank branch first (${state.pendingCheques} pending).` });
+        : `Enter the cheque number and date for every bank branch first (${state.pendingCheques} pending).` });
     }
     await db.execute(sql`
       INSERT INTO wage_slip_release (section, month, year, released_by) VALUES (${who.section}, ${month}, ${year}, ${who.name})
@@ -1128,19 +1215,34 @@ export function registerWagePayrollRoutes(app: Express) {
     res.send(text);
   }));
 
-  // ESI monthly contribution sheet (for the ESIC portal upload)
+  // ESI / EPF sheet (Accounts Section format) + the ESIC portal upload sheet
   app.get(`${base}/exports/esi.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = (await monthLines(a.who.section, a.month, a.year)).filter((l) => l.esi_on && l.esi > 0);
-    if (!lines.length) return res.status(404).json({ message: "No ESI member in the rolls passed this month." });
-    const rows = lines.map((l) => ({
+    const all = await monthLines(a.who.section, a.month, a.year);
+    const lines = all.filter((l) => (l.epf_on && Number(l.epf) > 0) || (l.esi_on && Number(l.esi) > 0));
+    if (!lines.length) return res.status(404).json({ message: "No EPF or ESI member in the rolls passed this month." });
+    const chq = chequeOfLine(await byBranch(a.who.section, a.month, a.year, all));
+    const rows: Record<string, unknown>[] = byName(lines).map((l) => {
+      const g = chq(l);
+      return {
+        "UAN": l.uan_no || "", "Emp ID": l.epid, "Employee Name": l.name, "Father Name": l.father_name || "",
+        "Salary Payable": Number(l.gross), "Employee EPF": Number(l.epf), "Employer EPF": Number(l.er_epf_total),
+        "Employee ESI": Number(l.esi), "Employer ESI": Number(l.er_esi),
+        "Cheque No": g && !g.missingBank ? g.chequeNo || "" : "", "Dated": g?.chequeDate ? fmtDmy(g.chequeDate) : "",
+      };
+    });
+    const sum = (k: string) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+    rows.push({ "UAN": "", "Emp ID": "", "Employee Name": "TOTAL", "Father Name": "", "Salary Payable": sum("Salary Payable"),
+      "Employee EPF": sum("Employee EPF"), "Employer EPF": sum("Employer EPF"), "Employee ESI": sum("Employee ESI"),
+      "Employer ESI": sum("Employer ESI"), "Cheque No": "", "Dated": "" });
+    const esic = lines.filter((l) => l.esi_on && Number(l.esi) > 0).map((l) => ({
       "IP Number": l.esi_no || "", "IP Name": l.name, "No. of Days": Number(l.days), "Total Monthly Wages": Number(l.esi_base),
       "Reason Code for Zero Working Days": Number(l.days) > 0 ? "" : 0, "Last Working Day": "",
       "Employee Contribution (Rs.)": Number(l.esi), "Employer Contribution (Rs.)": Number(l.er_esi),
       "Emp ID": l.epid, "Department": l.department_name,
     }));
-    sendXlsx(res, [["ESI contribution", rows]], `esi-${a.tag}.xlsx`);
+    sendXlsx(res, [["ESI", rows], ["ESIC upload", esic]], `esi-epf-${a.tag}.xlsx`);
   }));
 
   // Pay Register of the month: all rolls of this section (with their status), all components

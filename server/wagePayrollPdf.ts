@@ -275,7 +275,7 @@ export async function buildMusterRollPdf(roll: MusterRoll, lines: MusterLine[]):
       const ty = top;
       page.drawRectangle({ x: xs[0], y: y(ty + TOTAL_H), width: xs[12] - xs[0], height: TOTAL_H, color: LIGHT, borderColor: BLACK, borderWidth: LINE });
       const base = ty + 12.5;
-      drawText(page, "Total", xs[2] + 3, y(base), bold, 9);
+      drawText(page, "TOTAL", xs[2] + 3, y(base), bold, 9);
       const tot = [formatINR(t.days, Number.isInteger(t.days) ? 0 : 1), formatINR(t.gross), formatINR(t.epf), formatINR(t.esi), formatINR(t.mas), formatINR(t.net)];
       tot.forEach((v, k) => rightAt(page, v, xs[6 + k + 1] - 4, y(base), bold, 9));
       for (const c of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
@@ -498,16 +498,15 @@ export async function buildWageSlipPdf(s: WageSlip): Promise<Uint8Array> {
 }
 
 // ───────────────────────── Bank advice (A4 portrait, one or more pages per bank branch) ─────────────────────────
-export type BankAdviceLine = { sno: number; epid: string; name: string; departmentName: string; paymentCode: string; accountNo: string; net: number };
+export type BankAdviceLine = { sno: number; epid: string; name: string; accountNo: string; net: number };
 export type BankAdviceBranch = {
   bankName: string; branch: string; ifsc: string; lines: BankAdviceLine[]; total: number;
-  // one cheque per fund + branch: the fund it is drawn on, and the cheque once entered
-  paymentCode?: string | null; headName?: string | null; chequeNo?: string | null; chequeDate?: string | null;
+  chequeNo: string | null; chequeDate: string | null; // chequeDate already DD-MM-YYYY
 };
 
 const PT = { w: 595.28, h: 841.89 };
 const BM = 36;
-const BA_REL = [30, 52, 116, 108, 58, 84, 70];
+const BA_REL = [34, 64, 210, 116, 92];
 const BA_COLS = (() => {
   const usable = PT.w - 2 * BM;
   const total = BA_REL.reduce((a, b) => a + b, 0);
@@ -518,9 +517,9 @@ const BA_COLS = (() => {
   xs.push(x);
   return { widths, xs };
 })();
-const BA_HEADERS = ["S.No.", "Emp ID", "Name", "Department", "Payment Code", "Account No.", "Amount (Rs.)"];
+const BA_HEADERS = ["S.No.", "Emp ID", "Employee Name", "Account No.", "Net Amount (Rs.)"];
 const BA_HEAD_H = 24;
-const BA_FIRST_TOP = 232;    // table top on the first page of a branch
+const BA_FIRST_TOP = 262;    // table top on the first page of a branch
 const BA_CONT_TOP = 78;      // table top on continuation pages
 const BA_FOOT_RESERVE = 130; // total lines + signature block under the table on the last page
 
@@ -534,15 +533,14 @@ export async function buildBankAdvicePdf(
   const xs = BA_COLS.xs;
   const bottomLimit = PT.h - 40;
 
-  type Row = { l: BankAdviceLine; nameL: string[]; desL: string[]; h: number };
+  type Row = { l: BankAdviceLine; nameL: string[]; h: number };
   type Pg = { b: BankAdviceBranch; rows: Row[]; first: boolean; last: boolean };
   const pages: Pg[] = [];
 
   for (const b of branches) {
     const rows: Row[] = b.lines.map((l) => {
       const nameL = wrap(l.name, regular, FS, BA_COLS.widths[2] - 6);
-      const desL = wrap(l.departmentName, regular, FS, BA_COLS.widths[3] - 6);
-      return { l, nameL, desL, h: Math.max(nameL.length, desL.length, 1) * LH + 2 * PADV };
+      return { l, nameL, h: Math.max(nameL.length, 1) * LH + 2 * PADV };
     });
     let i = 0;
     let first = true;
@@ -585,15 +583,14 @@ export async function buildBankAdvicePdf(
       centredAt(page, `BANK ADVICE - Wages for ${monthYear(meta.month, meta.year)}`, PT.w / 2, y(94), bold, 12.5);
       drawText(page, "To,", BM, y(126), regular, 10);
       drawText(page, "The Branch Manager,", BM, y(140), regular, 10);
-      drawText(page, heading, BM, y(154), bold, 10);
-      drawText(page, `IFSC: ${b.ifsc.trim() || "-"}`, BM, y(168), regular, 10);
-      rightAt(page, `Cheque Date: ${b.chequeDate ? safe(b.chequeDate) : "____________"}`, PT.w - BM, y(126), b.chequeDate ? bold : regular, 10);
-      rightAt(page, `Cheque No.: ${b.chequeNo ? safe(b.chequeNo) : "____________"}`, PT.w - BM, y(146), b.chequeNo ? bold : regular, 10);
-      if (b.paymentCode) {
-        rightAt(page, safe(`${b.headName || "Fund"} (${b.paymentCode})`).slice(0, 70), PT.w - BM, y(166), regular, 8.5);
-      }
-      const msg = wrap("Please credit the following amounts to the savings accounts of the employees listed below. The total amount is covered by the cheque mentioned above.", regular, 9.5, PT.w - 2 * BM);
-      msg.forEach((ln, k) => drawText(page, ln, BM, y(196 + k * 12), regular, 9.5));
+      drawText(page, missing ? "Bank details missing" : (b.bankName.trim() || "-").toUpperCase(), BM, y(154), bold, 10);
+      let hy = 168;
+      if (!missing) { drawText(page, `Branch: ${b.branch.trim() || "-"}`, BM, y(hy), regular, 10); hy += 14; }
+      if (b.ifsc.trim()) { drawText(page, `IFSC: ${b.ifsc.trim()}`, BM, y(hy), regular, 10); hy += 14; }
+      const chq = `Cheque No. ${b.chequeNo ? safe(b.chequeNo) : "________"} dated ${b.chequeDate ? safe(b.chequeDate) : "________"} for Rs. ${formatINR(b.total)}`;
+      drawText(page, chq, BM, y(hy + 14), bold, 10.5);
+      const msg = wrap("Please credit the following accounts from the above cheque (AMU Deposit account):", regular, 9.5, PT.w - 2 * BM);
+      msg.forEach((ln, k) => drawText(page, ln, BM, y(hy + 34 + k * 12), regular, 9.5));
       tableTop = BA_FIRST_TOP;
     } else {
       drawText(page, `${heading} (continued)`, BM, y(52), bold, 10.5);
@@ -601,8 +598,8 @@ export async function buildBankAdvicePdf(
       tableTop = BA_CONT_TOP;
     }
 
-    page.drawRectangle({ x: xs[0], y: y(tableTop + BA_HEAD_H), width: xs[7] - xs[0], height: BA_HEAD_H, color: LIGHT, borderColor: BLACK, borderWidth: LINE });
-    for (let c = 1; c < 7; c++) page.drawLine({ start: { x: xs[c], y: y(tableTop) }, end: { x: xs[c], y: y(tableTop + BA_HEAD_H) }, thickness: LINE, color: BLACK });
+    page.drawRectangle({ x: xs[0], y: y(tableTop + BA_HEAD_H), width: xs[5] - xs[0], height: BA_HEAD_H, color: LIGHT, borderColor: BLACK, borderWidth: LINE });
+    for (let c = 1; c < 5; c++) page.drawLine({ start: { x: xs[c], y: y(tableTop) }, end: { x: xs[c], y: y(tableTop + BA_HEAD_H) }, thickness: LINE, color: BLACK });
     BA_HEADERS.forEach((h, c) => {
       const ls = wrap(h, bold, 7.5, BA_COLS.widths[c] - 4);
       const startTop = tableTop + (BA_HEAD_H - ls.length * 9) / 2 + 7;
@@ -616,20 +613,18 @@ export async function buildBankAdvicePdf(
       centredAt(page, String(r.l.sno), (xs[0] + xs[1]) / 2, y(base), regular, FS);
       drawText(page, r.l.epid, xs[1] + 3, y(base), regular, FS);
       r.nameL.forEach((ln, k) => drawText(page, ln, xs[2] + 3, y(base + k * LH), regular, FS));
-      r.desL.forEach((ln, k) => drawText(page, ln, xs[3] + 3, y(base + k * LH), regular, FS));
-      drawText(page, r.l.paymentCode, xs[4] + 3, y(base), regular, FS);
-      drawText(page, r.l.accountNo, xs[5] + 3, y(base), regular, FS);
-      rightAt(page, formatINR(r.l.net), xs[7] - 4, y(base), regular, FS);
+      drawText(page, r.l.accountNo, xs[3] + 3, y(base), regular, FS);
+      rightAt(page, formatINR(r.l.net), xs[5] - 4, y(base), regular, FS);
       top += r.h;
-      page.drawLine({ start: { x: xs[0], y: y(top) }, end: { x: xs[7], y: y(top) }, thickness: LINE, color: BLACK });
+      page.drawLine({ start: { x: xs[0], y: y(top) }, end: { x: xs[5], y: y(top) }, thickness: LINE, color: BLACK });
     }
-    for (let c = 0; c <= 7; c++) page.drawLine({ start: { x: xs[c], y: y(startBody) }, end: { x: xs[c], y: y(top) }, thickness: LINE, color: BLACK });
+    for (let c = 0; c <= 5; c++) page.drawLine({ start: { x: xs[c], y: y(startBody) }, end: { x: xs[c], y: y(top) }, thickness: LINE, color: BLACK });
 
     if (pg.last) {
-      page.drawRectangle({ x: xs[0], y: y(top + TOTAL_H), width: xs[7] - xs[0], height: TOTAL_H, color: LIGHT, borderColor: BLACK, borderWidth: LINE });
-      drawText(page, "Total", xs[2] + 3, y(top + 12.5), bold, 9);
-      rightAt(page, formatINR(b.total), xs[7] - 4, y(top + 12.5), bold, 9);
-      page.drawLine({ start: { x: xs[6], y: y(top) }, end: { x: xs[6], y: y(top + TOTAL_H) }, thickness: LINE, color: BLACK });
+      page.drawRectangle({ x: xs[0], y: y(top + TOTAL_H), width: xs[5] - xs[0], height: TOTAL_H, color: LIGHT, borderColor: BLACK, borderWidth: LINE });
+      drawText(page, "TOTAL", xs[2] + 3, y(top + 12.5), bold, 9);
+      rightAt(page, formatINR(b.total), xs[5] - 4, y(top + 12.5), bold, 9);
+      page.drawLine({ start: { x: xs[4], y: y(top) }, end: { x: xs[4], y: y(top + TOTAL_H) }, thickness: LINE, color: BLACK });
       top += TOTAL_H;
       const words = wrap(`Total amount: Rs. ${formatINR(b.total)} (${amountInWords(b.total)})`, regular, 9.5, PT.w - 2 * BM);
       words.forEach((ln, k) => drawText(page, ln, BM, y(top + 20 + k * 12), regular, 9.5));

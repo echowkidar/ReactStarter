@@ -343,11 +343,13 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
     setDownloading("");
   };
   const files = [
-    { name: "bank.xlsx", label: "Bank payment sheet (branch-wise)", icon: Landmark },
-    { name: "bank-advice.pdf", label: "Bank Advice (per fund + branch)", icon: FileText },
+    { name: "cashbook.xlsx", label: "Cash-Book Wise", icon: FileSpreadsheet },
+    { name: "bankwise.xlsx", label: "Bank-Wise (letter per branch)", icon: Landmark },
+    { name: "bank-advice.pdf", label: "Bank Advice (PDF, per branch)", icon: FileText },
+    { name: "esi.xlsx", label: "ESI / EPF sheet", icon: FileSpreadsheet },
     { name: "ecr.txt", label: "EPF ECR (.txt)", icon: FileText },
-    { name: "esi.xlsx", label: "ESI sheet", icon: FileSpreadsheet },
     { name: "liability.xlsx", label: "Employer liability", icon: FileSpreadsheet },
+    { name: "bank.xlsx", label: "Bank payment sheet", icon: Landmark },
   ];
   const lists = [
     { key: "uan", title: "Missing UAN", rows: data?.missingUan || [] },
@@ -425,9 +427,10 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
   );
 }
 
-// ── Cheques (one per fund + bank branch) and pay-slip release ────────────────
+// ── Cheques (one per bank branch, from the AMU Deposit account) and pay-slip release ──
 type ChequeGroupRow = {
-  paymentCode: string; headName: string; bankName: string; branch: string; ifsc: string; branchKey?: string; accounts: number; amount: number;
+  bankName: string; branch: string; ifsc: string; branchKey: string; accounts: number; amount: number;
+  funds: { paymentCode: string; headName: string; accounts: number; amount: number }[];
   missingBank: boolean; employees?: { epid: string; name: string }[];
   chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
 };
@@ -446,9 +449,9 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
   const [busy, setBusy] = useState("");
   const put = (state: ChequeState) => queryClient.setQueryData(key, state);
   const save = async (g: ChequeGroupRow, chequeNo: string, chequeDate: string) => {
-    setBusy(`${g.paymentCode}|${g.branchKey ?? g.ifsc}`);
+    setBusy(g.branchKey);
     try {
-      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, paymentCode: g.paymentCode, ifsc: g.ifsc, branchKey: g.branchKey ?? g.ifsc, chequeNo, chequeDate });
+      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, branchKey: g.branchKey, chequeNo, chequeDate });
       put(await r.json());
       toast({ title: "Cheque saved", description: `${chequeNo} — ${g.bankName} ${g.branch}` });
     } catch (e: any) { toast({ title: "Not saved", description: e.message, variant: "destructive" }); }
@@ -472,7 +475,7 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-semibold">Cheques &amp; pay slip release — {MONTHS[ym.month - 1]} {ym.year}</h2>
-            <p className="text-xs text-slate-500">One cheque per fund (Payment Code) and bank branch. Enter each cheque's number and date; pay slips become visible to employees only after you release them.</p>
+            <p className="text-xs text-slate-500">One cheque per bank branch (paid from the AMU Deposit account). Enter each cheque's number and date; pay slips become visible to employees only after you release them.</p>
           </div>
           <div className="text-right space-y-1">
             {rel.released ? (
@@ -501,14 +504,14 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Fund (Payment Code)</TableHead><TableHead>Bank / Branch</TableHead>
+                <TableHead>Bank / Branch</TableHead><TableHead>Funds (Payment Code)</TableHead>
                 <TableHead className="text-right">Accounts</TableHead><TableHead className="text-right">Cheque amount</TableHead>
                 <TableHead>Cheque No.</TableHead><TableHead>Cheque Date</TableHead><TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.groups.map((g) => (
-                <ChequeRow key={`${g.paymentCode}|${g.branchKey ?? g.ifsc}|${g.missingBank}`} g={g} busy={busy === `${g.paymentCode}|${g.branchKey ?? g.ifsc}`} onSave={save} />
+                <ChequeRow key={`${g.branchKey}|${g.missingBank}`} g={g} busy={!g.missingBank && busy === g.branchKey} onSave={save} />
               ))}
             </TableBody>
           </Table>
@@ -526,10 +529,6 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
   return (
     <TableRow className={g.missingBank ? "bg-amber-50" : undefined}>
       <TableCell>
-        <div className="font-mono text-xs">{g.paymentCode || "—"}</div>
-        <div className="text-xs text-slate-500">{g.headName}</div>
-      </TableCell>
-      <TableCell>
         {g.missingBank ? (
           <div className="text-amber-800 text-sm">
             <AlertTriangle className="h-4 w-4 inline mr-1" />Bank details missing — no cheque
@@ -541,6 +540,16 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
             <div className="font-mono text-xs text-slate-500">{g.ifsc || "IFSC not given"}</div>
           </>
         )}
+      </TableCell>
+      <TableCell>
+        <div className="space-y-0.5">
+          {g.funds.map((f) => (
+            <div key={f.paymentCode} className="text-xs" title={f.headName}>
+              <span className="font-mono">{f.paymentCode || "—"}</span>
+              <span className="text-slate-500"> · {num(f.accounts)} · {inr(f.amount)}</span>
+            </div>
+          ))}
+        </div>
       </TableCell>
       <TableCell className="text-right">{num(g.accounts)}</TableCell>
       <TableCell className="text-right tabular-nums">{inr(g.amount)}</TableCell>
