@@ -269,11 +269,12 @@ export function registerFundEmployeeImportRoutes(app: Express) {
         const esiNo = clean(r.esiNo).replace(/\D/g, "");
         if (esiNo && esiNo.length !== 10) { fail("ESI number must be 10 digits"); continue; }
         out.uanNo = uan || null; out.esiNo = esiNo || null;
+        // EPF / ESI only with the number
+        if (out.epf && !out.uanNo) { fail("EPF is Yes but the UAN (12 digits) is missing — give the UAN or put EPF = No"); continue; }
+        if (out.esi && !out.esiNo) { fail("ESI is Yes but the ESI number (10 digits) is missing — give the number or put ESI = No"); continue; }
         // Not blocking, shown in the preview
         if (out.fundCode && !funds.length) warnings.push(`Payment Code ${out.fundCode} kept — no funds registered for ${dept.name} yet (add them in Payroll → Settings → Funds)`);
         if (!category) warnings.push("wage category not known — set it later");
-        if (out.epf && !out.uanNo) warnings.push("EPF Yes but no UAN");
-        if (out.esi && !out.esiNo) warnings.push("ESI Yes but no ESI number");
         if (!out.bankAccount || (!out.ifsc && !out.bankBranch)) warnings.push("bank account / branch missing");
         if (!out.fundCode && funds.length > 1) warnings.push("department has several funds — choose the Payment Code later");
         if (!out.joiningDate) warnings.push("joining date not given — import date used");

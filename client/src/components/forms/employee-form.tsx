@@ -86,8 +86,9 @@ export function validatePayroll(v: PayrollValue): Partial<Record<keyof PayrollVa
   const e: Partial<Record<keyof PayrollValue, string>> = {};
   if (!v.wageCategory) e.wageCategory = "Wage Category is required";
   if (v.wageMonthlyFixed.trim() && !(Number(v.wageMonthlyFixed) >= 1 && Number(v.wageMonthlyFixed) <= 1000000)) e.wageMonthlyFixed = "Monthly fixed wages must be an amount from 1 to 10,00,000";
-  if (v.epfApplicable && v.uanNo.trim() && !/^\d{12}$/.test(v.uanNo.trim())) e.uanNo = "UAN must be 12 digits";
-  if (v.esiApplicable && v.esiNo.trim() && !/^\d{10}$/.test(v.esiNo.trim())) e.esiNo = "ESI number must be 10 digits";
+  // EPF / ESI on only with the number (no employee may have EPF or ESI without it)
+  if (v.epfApplicable && !/^\d{12}$/.test(v.uanNo.trim())) e.uanNo = v.uanNo.trim() ? "UAN must be 12 digits" : "EPF applies: enter the 12-digit UAN (or switch EPF off)";
+  if (v.esiApplicable && !/^\d{10}$/.test(v.esiNo.trim())) e.esiNo = v.esiNo.trim() ? "ESI number must be 10 digits" : "ESI applies: enter the 10-digit ESI number (or switch ESI off)";
   if (v.fundCode.trim() && !/^[A-Za-z0-9]{3,20}$/.test(v.fundCode.trim())) e.fundCode = "Payment Code must be 3-20 letters/digits";
   if (v.ifsc.trim() && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v.ifsc.trim().toUpperCase())) e.ifsc = "IFSC must look like SBIN0001234";
   if (v.mobileNo.trim() && !/^[6-9]\d{9}$/.test(v.mobileNo.trim())) e.mobileNo = "Mobile No. must be 10 digits starting with 6-9";
@@ -218,7 +219,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           </div>
           {value.epfApplicable && (
             <div>
-              <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">UAN (12 digits)</label>
+              <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">UAN (12 digits) <span className="text-red-500">*</span></label>
               <Input value={value.uanNo} inputMode="numeric" maxLength={12} disabled={lk("uanNo")} className={inputCls}
                 onChange={(e) => onChange({ uanNo: digits(e.target.value, 12) })} />
               <p className="text-xs text-muted-foreground mt-1">Needed for the EPF return.</p>
@@ -234,7 +235,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           {value.esiApplicable && (
             <div className="space-y-2">
               <div>
-                <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">ESI number (10 digits)</label>
+                <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">ESI number (10 digits) <span className="text-red-500">*</span></label>
                 <Input value={value.esiNo} inputMode="numeric" maxLength={10} disabled={lk("esiNo")} className={inputCls}
                   onChange={(e) => onChange({ esiNo: digits(e.target.value, 10) })} />
                 {errors.esiNo && <p className={errCls}>{errors.esiNo}</p>}

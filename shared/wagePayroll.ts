@@ -244,8 +244,10 @@ export function toFlag(v: unknown): boolean | null {
  * Normalise the payroll fields present in an employee create / update body (in place).
  * For a numeric EPID they are cleared (payroll is only for letter EPIDs).
  * Returns an error message for a bad UAN / ESI number / category, else null.
+ * EPF / ESI may be on only with the UAN (12 digits) / ESI number (10 digits): judged on the
+ * values after the change (`current` = the stored employee, for an update).
  */
-export function normalizePayrollFields(body: Record<string, any>, letterEpid: boolean): string | null {
+export function normalizePayrollFields(body: Record<string, any>, letterEpid: boolean, current?: Record<string, any> | null): string | null {
   const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
   if (!letterEpid) {
     for (const k of PAYROLL_EMPLOYEE_FIELDS) if (has(k)) body[k] = null;
@@ -283,6 +285,12 @@ export function normalizePayrollFields(body: Record<string, any>, letterEpid: bo
   if (has("bankBranch")) body.bankBranch = String(body.bankBranch ?? "").replace(/\s+/g, " ").trim().slice(0, 100) || null;
   // IFSC: normalised only (old records may hold odd values; the forms and the import check the format)
   if (has("ifsc")) body.ifsc = String(body.ifsc ?? "").replace(/\s+/g, "").toUpperCase() || null;
+  // Only judged when this change touches EPF / ESI, so other edits of an old record still save
+  const after = (k: string, snake: string) => (has(k) ? body[k] : current?.[k] ?? current?.[snake]);
+  if ((has("epfApplicable") || has("uanNo")) && toFlag(after("epfApplicable", "epf_applicable")) === true && !String(after("uanNo", "uan_no") ?? "").trim())
+    return "EPF applies: enter the 12-digit UAN (or switch EPF off)";
+  if ((has("esiApplicable") || has("esiNo")) && toFlag(after("esiApplicable", "esi_applicable")) === true && !String(after("esiNo", "esi_no") ?? "").trim())
+    return "ESI applies: enter the 10-digit ESI number (or switch ESI off)";
   return null;
 }
 

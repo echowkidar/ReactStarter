@@ -1516,7 +1516,7 @@ export async function registerRoutes(app: Express) {
       if (typeof safeUpdates.epid === "string") safeUpdates.epid = safeUpdates.epid.trim().toUpperCase();
       {
         const cur: any = currentEmployee;
-        const payErr = normalizePayrollFields(safeUpdates, isLetterEpid(safeUpdates.epid ?? cur.epid));
+        const payErr = normalizePayrollFields(safeUpdates, isLetterEpid(safeUpdates.epid ?? cur.epid), cur);
         if (payErr) return res.status(400).json({ message: payErr, details: payErr });
         const norm = (v: any) => String(v ?? "").trim().toUpperCase();
         const merged = { ...cur, ...safeUpdates };
@@ -1644,7 +1644,7 @@ export async function registerRoutes(app: Express) {
         const cur: any = employee;
         const epidAfter = typeof updates.epid === "string" ? updates.epid.trim().toUpperCase() : cur.epid;
         if (typeof updates.epid === "string") updates.epid = epidAfter;
-        const payErr = normalizePayrollFields(updates, isLetterEpid(epidAfter));
+        const payErr = normalizePayrollFields(updates, isLetterEpid(epidAfter), cur);
         if (payErr) return res.status(400).json({ message: payErr, details: payErr });
         // What a department may change (see server/departmentEditRules.ts)
         const ruled = applyDepartmentEditRules(cur, updates);
