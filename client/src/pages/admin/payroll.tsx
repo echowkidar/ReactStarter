@@ -236,7 +236,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       </div>
       {importOpen && <PaperImportDialog open={importOpen} onOpenChange={setImportOpen} section={section} ym={ym} />}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
         <Stat label="Passed" value={summary.passed} />
         <Stat label="Finalised" value={summary.finalised} />
         <Stat label="Draft" value={summary.draft} />
@@ -247,8 +247,8 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       </div>
 
       {/* Month-end work first, so it is reached without scrolling past every department */}
-      <MonthlyFiles section={section} ym={ym} />
       <ChequesAndRelease section={section} ym={ym} />
+      <MonthlyFiles section={section} ym={ym} />
 
       <Card>
         <CardContent className="p-0 overflow-x-auto">
@@ -342,6 +342,8 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
     catch (e: any) { toast({ title: "Not downloaded", description: e.message, variant: "destructive" }); }
     setDownloading("");
   };
+  const registerFile: DownloadFile = { name: "register.xlsx", label: "Pay Register", icon: FileSpreadsheet,
+    hint: "Every employee with earnings, deductions, net and employer's share — all rolls of the month, with their status." };
   const groups: { title: string; tone: Tone; files: DownloadFile[] }[] = [
     { title: "Payment & bank", tone: "emerald", files: [
       { name: "cashbook.xlsx", label: "Cash-Book Wise", icon: BookOpenCheck,
@@ -386,18 +388,19 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
               <StatusBadge status="finalised" /> <b>{data.rolls.finalised || 0}</b>
               <StatusBadge status="draft" /> <b>{data.rolls.draft || 0}</b>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
-              <Stat label="Employees (passed)" value={num(data.employees)} />
-              <Stat label="Total gross" value={inr(t.gross)} />
-              <Stat label="Total net" value={inr(t.net)} />
-              <Stat label="Employee EPF" value={inr(t.epf)} />
-              <Stat label="Employee ESI" value={inr(t.esi)} />
-              <Stat label="Employee MAS" value={inr(t.mas)} />
-              <Stat label="Employer EPF" value={inr(t.er_epf_total)} />
-              <Stat label="Employer ESI" value={inr(t.er_esi)} />
-              <Stat label="EPF members" value={num(data.epfMembers)} />
-              <Stat label="ESI members" value={num(data.esiMembers)} />
-            </div>
+            <dl className="flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 text-xs dark:border-slate-700 dark:bg-slate-900/40">
+              {([
+                ["Employees (passed)", num(data.employees)], ["Gross", inr(t.gross)], ["Net", inr(t.net)],
+                ["Employee EPF", inr(t.epf)], ["Employee ESI", inr(t.esi)], ["MAS", inr(t.mas)],
+                ["Employer EPF", inr(t.er_epf_total)], ["Employer ESI", inr(t.er_esi)],
+                ["EPF members", num(data.epfMembers)], ["ESI members", num(data.esiMembers)],
+              ] as [string, string][]).map(([k, v]) => (
+                <div key={k} className="flex flex-col px-3 py-1.5 border-r border-slate-200 last:border-r-0 dark:border-slate-700">
+                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">{k}</dt>
+                  <dd className="font-semibold tabular-nums text-slate-800 dark:text-slate-100">{v}</dd>
+                </div>
+              ))}
+            </dl>
 
             <div className="space-y-2">
               {lists.map((l) => l.rows.length > 0 && (
@@ -418,28 +421,22 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
           </>
         )}
 
-        <div className="space-y-4">
-          <div>
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Register</p>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <DownloadTile tone="sky" busy={downloading === "register.xlsx"} disabled={isLoading || anyRoll === 0 || !!downloading}
-                onClick={() => get("register.xlsx")}
-                file={{ name: "register.xlsx", label: "Pay Register", icon: FileSpreadsheet,
-                  hint: "Every employee with earnings, deductions, net and employer's share — all rolls of the month, with their status." }} />
-            </div>
-          </div>
-          {groups.map((g) => (
-            <div key={g.title}>
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{g.title}</p>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                {g.files.map((f) => (
-                  <DownloadTile key={f.name} tone={g.tone} file={f} busy={downloading === f.name}
-                    disabled={isLoading || passed === 0 || !!downloading} onClick={() => get(f.name)} />
-                ))}
+        <TooltipProvider delayDuration={150}>
+          <div className="grid gap-3 md:grid-cols-3">
+            {[{ title: "Register", tone: "sky" as Tone, files: [registerFile] }, ...groups].map((g) => (
+              <div key={g.title} className="rounded-lg border border-slate-200 p-2 dark:border-slate-700">
+                <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{g.title}</p>
+                <div className="space-y-1">
+                  {g.files.map((f) => (
+                    <DownloadTile key={f.name} tone={g.tone} file={f} busy={downloading === f.name}
+                      disabled={isLoading || !!downloading || (f.name === "register.xlsx" ? anyRoll === 0 : passed === 0)}
+                      onClick={() => get(f.name)} />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </TooltipProvider>
         {!isLoading && passed === 0 && <p className="text-sm text-slate-500">No roll has been passed for payment this month, so there is nothing to download yet.</p>}
       </CardContent>
     </Card>
@@ -463,24 +460,24 @@ function DownloadTile({ file, tone, busy, disabled, onClick }: { file: DownloadF
   const Icon = file.icon;
   const t = TONES[tone];
   return (
-    <button type="button" onClick={onClick} disabled={disabled} title={file.hint} aria-busy={busy}
-      data-testid={`download-${file.name}`}
-      className={`group relative flex w-full items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-[transform,box-shadow,border-color] duration-200
-        hover:-translate-y-0.5 hover:shadow-md ${t.hover}
-        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900
-        disabled:pointer-events-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/60`}>
-      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${t.icon}`}>
-        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Icon className="h-5 w-5" />}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{file.label}</span>
-          <span className="rounded border border-slate-200 px-1.5 py-px font-mono text-[10px] font-medium leading-4 text-slate-500 dark:border-slate-600 dark:text-slate-400">{ext}</span>
-        </span>
-        <span className="mt-0.5 line-clamp-2 block text-xs leading-snug text-slate-500 dark:text-slate-400">{file.hint}</span>
-      </span>
-      <Download className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 group-hover:translate-y-0.5 group-hover:text-slate-700 dark:group-hover:text-slate-200" />
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" onClick={onClick} disabled={disabled} aria-busy={busy} aria-label={`${file.label} — ${file.hint}`}
+          data-testid={`download-${file.name}`}
+          className={`group flex h-9 w-full items-center gap-2 rounded-md border border-transparent px-1.5 text-left transition-[background-color,border-color] duration-150
+            hover:bg-slate-100 ${t.hover} dark:hover:bg-slate-800
+            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+            disabled:pointer-events-none disabled:opacity-50`}>
+          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ring-1 ring-inset ${t.icon}`}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800 dark:text-slate-100">{file.label}</span>
+          <span className="rounded border border-slate-200 px-1 font-mono text-[10px] leading-4 text-slate-500 dark:border-slate-600 dark:text-slate-400">{ext}</span>
+          <Download className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-slate-700 dark:group-hover:text-slate-200" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-xs text-xs">{file.hint}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -632,9 +629,9 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
-    <Card><CardContent className="p-3">
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className="text-lg font-semibold tabular-nums">{value}</div>
+    <Card><CardContent className="px-3 py-2">
+      <div className="text-[11px] text-slate-500">{label}</div>
+      <div className="text-base font-semibold leading-tight tabular-nums">{value}</div>
     </CardContent></Card>
   );
 }
