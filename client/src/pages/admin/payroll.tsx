@@ -236,7 +236,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       </div>
       {importOpen && <PaperImportDialog open={importOpen} onOpenChange={setImportOpen} section={section} ym={ym} />}
 
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-2">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2">
         <Stat label="Passed" value={summary.passed} />
         <Stat label="Finalised" value={summary.finalised} />
         <Stat label="Draft" value={summary.draft} />
@@ -244,6 +244,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
         <Stat label="Total gross" value={inr(summary.gross)} />
         <Stat label="Total net" value={inr(summary.net)} />
         <Stat label="Employer EPF + ESI" value={inr(summary.employer)} />
+        <Stat label="Total expenditure" hint="Total gross + employer EPF + employer ESI" value={inr(summary.gross + summary.employer)} strong />
       </div>
 
       {/* Month-end work first, so it is reached without scrolling past every department */}
@@ -631,10 +632,10 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
   );
 }
 
-function Stat({ label, value }: { label: string; value: string | number }) {
+function Stat({ label, value, strong, hint }: { label: string; value: string | number; strong?: boolean; hint?: string }) {
   return (
-    <Card><CardContent className="px-3 py-2">
-      <div className="text-[11px] text-slate-500">{label}</div>
+    <Card className={strong ? "border-blue-300 bg-blue-50 dark:border-blue-500/40 dark:bg-blue-500/10" : undefined}><CardContent className="px-3 py-2">
+      <div className={`truncate text-[11px] ${strong ? "font-medium text-blue-700 dark:text-blue-300" : "text-slate-500"}`} title={hint ?? label}>{label}</div>
       <div className="text-base font-semibold leading-tight tabular-nums">{value}</div>
     </CardContent></Card>
   );
