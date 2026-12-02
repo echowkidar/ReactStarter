@@ -1,0 +1,177 @@
+/**
+ * Bank branches list (wage / fund staff, letter EPIDs).
+ *  - One row per bank + branch, with its IFSC. The employee forms pick the bank and branch from
+ *    this list, so the same branch is never spelt two ways (cheques are grouped by bank + branch).
+ *  - A section (Accounts / Bill / Students) or the Super Admin keeps the list (Payroll → Settings → Banks).
+ *  - Changing a row also corrects the letter-EPID employees that had its old spelling; spellings of
+ *    employees that are not in the list can be corrected to a row of the list in one step.
+ */
+import type { Express, Request, Response } from "express";
+import { sql } from "drizzle-orm";
+import { db } from "./db";
+import { sessionAdmin, sessionDepartmentId } from "./auth";
+import { actor } from "./wagePayroll";
+import { IFSC_RE } from "../shared/wagePayroll";
+
+/** Same normalising as the cheque grouping: spaces collapsed, upper case */
+export const normBank = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+const normSql = (col: any) => sql`UPPER(BTRIM(REGEXP_REPLACE(COALESCE(${col}, ''), '[[:space:]]+', ' ', 'g')))`;
+const LETTER_EPID = sql`e.epid ~ '^[A-Za-z]'`;
+
+export type BankBranch = { id: number; bankName: string; branchName: string; ifsc: string | null; isActive: boolean };
+
+const rowOf = (r: any): BankBranch => ({
+  id: Number(r.id), bankName: r.bank_name, branchName: r.branch_name, ifsc: r.ifsc || null, isActive: r.is_active !== false,
+});
+
+export async function bankBranches(activeOnly = false): Promise<BankBranch[]> {
+  const r = await db.execute(sql`
+    SELECT id, bank_name, branch_name, ifsc, is_active FROM bank_branches
+    ${activeOnly ? sql`WHERE is_active` : sql``}
+    ORDER BY bank_name, branch_name`);
+  return (r.rows as any[]).map(rowOf);
+}
+
+/**
+ * Letter-EPID employee being saved: bank name + branch must be one of the list (when the list has rows
+ * and the bank details are being changed). The list's spelling and IFSC are written to the employee.
+ * Returns an error message, or null.
+ */
+export async function applyBankList(body: any, current?: any): Promise<string | null> {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+  if (!has("bankName") && !has("bankBranch")) return null;
+  const bank = normBank(has("bankName") ? body.bankName : current?.bankName ?? current?.bank_name);
+  const branch = normBank(has("bankBranch") ? body.bankBranch : current?.bankBranch ?? current?.bank_branch);
+  const oldBank = normBank(current?.bankName ?? current?.bank_name);
+  const oldBranch = normBank(current?.bankBranch ?? current?.bank_branch);
+  if (!bank && !branch) return null;
+  const list = await bankBranches(true);
+  if (!list.length) return null; // list not made yet
+  const hit = list.find((b) => normBank(b.bankName) === bank && normBank(b.branchName) === branch);
+  if (!hit) {
+    if (current && bank === oldBank && branch === oldBranch) return null; // not changed (old spelling stays until corrected)
+    return "Choose the bank and the branch from the list (Payroll → Settings → Banks).";
+  }
+  body.bankName = hit.bankName;
+  body.bankBranch = hit.branchName;
+  if (hit.ifsc) body.ifsc = hit.ifsc;
+  return null;
+}
+
+/** Same check for the Excel import: the list's spelling when found, else a warning (row still imported) */
+export function matchBankList(list: BankBranch[], bankName: unknown, branch: unknown): BankBranch | null {
+  const b = normBank(bankName), br = normBank(branch);
+  return list.find((x) => normBank(x.bankName) === b && normBank(x.branchName) === br) ?? null;
+}
+
+const wrap = (fn: (req: Request, res: Response) => Promise<any>) => (req: Request, res: Response) =>
+  fn(req, res).catch((err) => {
+    console.error("[bank-branches]", err);
+    res.status(500).json({ message: "Something went wrong. Please try again." });
+  });
+
+function cleanRow(body: any): { bankName: string; branchName: string; ifsc: string | null; isActive: boolean } | string {
+  const bankName = normBank(body?.bankName).slice(0, 100);
+  const branchName = normBank(body?.branchName).slice(0, 100);
+  const ifsc = String(body?.ifsc ?? "").replace(/\s+/g, "").toUpperCase();
+  if (!bankName) return "Enter the bank name.";
+  if (!branchName) return "Enter the branch name.";
+  if (ifsc && !IFSC_RE.test(ifsc)) return "IFSC must be 11 characters, e.g. SBIN0001234";
+  return { bankName, branchName, ifsc: ifsc || null, isActive: body?.isActive !== false };
+}
+
+export function registerBankBranchRoutes(app: Express) {
+  const base = "/api/admin/payroll/banks";
+
+  // The list for the employee forms: any admin or department login
+  app.get("/api/bank-branches", wrap(async (req, res) => {
+    const admin = await sessionAdmin(req).catch(() => null);
+    const dept = admin ? null : await sessionDepartmentId(req).catch(() => null);
+    if (!admin && !dept) return res.status(401).json({ message: "Please log in" });
+    res.json((await bankBranches(true)).map(({ id, bankName, branchName, ifsc }) => ({ id, bankName, branchName, ifsc })));
+  }));
+
+  // The list with staff counts, and the spellings of employees that are not in the list
+  app.get(base, wrap(async (req, res) => {
+    if (!(await actor(req, res, req.query.section))) return;
+    const list = await bankBranches();
+    const counts = await db.execute(sql`
+      SELECT ${normSql(sql`e.bank_name`)} AS bank, ${normSql(sql`e.bank_branch`)} AS branch,
+             MIN(e.bank_name) AS bank_name, MIN(e.bank_branch) AS bank_branch,
+             STRING_AGG(DISTINCT UPPER(TRIM(e.ifsc)), ', ') FILTER (WHERE COALESCE(TRIM(e.ifsc), '') <> '') AS ifsc,
+             COUNT(*)::int AS employees
+      FROM employees e
+      WHERE ${LETTER_EPID} AND (COALESCE(TRIM(e.bank_name), '') <> '' OR COALESCE(TRIM(e.bank_branch), '') <> '')
+      GROUP BY 1, 2 ORDER BY 1, 2`);
+    const used = new Map<string, number>();
+    const notInList: any[] = [];
+    for (const r of counts.rows as any[]) {
+      const key = `${r.bank}|${r.branch}`;
+      const hit = list.find((b) => `${normBank(b.bankName)}|${normBank(b.branchName)}` === key);
+      if (hit) used.set(key, (used.get(key) || 0) + r.employees);
+      else notInList.push({ bankName: r.bank_name || "", branchName: r.bank_branch || "", ifsc: r.ifsc || "", employees: r.employees });
+    }
+    res.json({
+      list: list.map((b) => ({ ...b, employees: used.get(`${normBank(b.bankName)}|${normBank(b.branchName)}`) || 0 })),
+      notInList,
+    });
+  }));
+
+  // Add / change one row; a change also corrects the employees that had the old spelling / IFSC
+  app.put(base, wrap(async (req, res) => {
+    const who = await actor(req, res, req.body?.section);
+    if (!who) return;
+    const v = cleanRow(req.body);
+    if (typeof v === "string") return res.status(400).json({ message: v });
+    const id = Number(req.body?.id) || 0;
+    const clash = await db.execute(sql`
+      SELECT id FROM bank_branches WHERE UPPER(bank_name) = ${v.bankName} AND UPPER(branch_name) = ${v.branchName} AND id <> ${id}`);
+    if (clash.rows.length) return res.status(400).json({ message: "This bank and branch is already in the list." });
+    let updatedEmployees = 0;
+    await db.transaction(async (tx) => {
+      if (id) {
+        const old = (await tx.execute(sql`SELECT * FROM bank_branches WHERE id = ${id} FOR UPDATE`)).rows[0] as any;
+        if (!old) throw Object.assign(new Error("not found"), { status: 404 });
+        await tx.execute(sql`
+          UPDATE bank_branches SET bank_name = ${v.bankName}, branch_name = ${v.branchName}, ifsc = ${v.ifsc},
+            is_active = ${v.isActive}, updated_by = ${who.name}, updated_at = NOW() WHERE id = ${id}`);
+        const r = await tx.execute(sql`
+          UPDATE employees e SET bank_name = ${v.bankName}, bank_branch = ${v.branchName},
+            ifsc = COALESCE(${v.ifsc}, e.ifsc)
+          WHERE ${LETTER_EPID} AND ${normSql(sql`e.bank_name`)} = ${normBank(old.bank_name)}
+            AND ${normSql(sql`e.bank_branch`)} = ${normBank(old.branch_name)}
+            AND (e.bank_name IS DISTINCT FROM ${v.bankName} OR e.bank_branch IS DISTINCT FROM ${v.branchName}
+                 OR (${v.ifsc}::text IS NOT NULL AND e.ifsc IS DISTINCT FROM ${v.ifsc}))`);
+        updatedEmployees = r.rowCount ?? 0;
+      } else {
+        await tx.execute(sql`
+          INSERT INTO bank_branches (bank_name, branch_name, ifsc, is_active, updated_by, updated_at)
+          VALUES (${v.bankName}, ${v.branchName}, ${v.ifsc}, ${v.isActive}, ${who.name}, NOW())`);
+        // staff already having this bank + branch (other case / spaces) take the list's spelling and IFSC
+        const r = await tx.execute(sql`
+          UPDATE employees e SET bank_name = ${v.bankName}, bank_branch = ${v.branchName}, ifsc = COALESCE(${v.ifsc}, e.ifsc)
+          WHERE ${LETTER_EPID} AND ${normSql(sql`e.bank_name`)} = ${v.bankName} AND ${normSql(sql`e.bank_branch`)} = ${v.branchName}
+            AND (e.bank_name IS DISTINCT FROM ${v.bankName} OR e.bank_branch IS DISTINCT FROM ${v.branchName}
+                 OR (${v.ifsc}::text IS NOT NULL AND e.ifsc IS DISTINCT FROM ${v.ifsc}))`);
+        updatedEmployees = r.rowCount ?? 0;
+      }
+    }).catch((e) => { if (e?.status === 404) return res.status(404).json({ message: "Not found" }); throw e; });
+    if (res.headersSent) return;
+    res.json({ ok: true, updatedEmployees });
+  }));
+
+  // Correct one wrong spelling (as found on employees) to a row of the list
+  app.post(`${base}/correct`, wrap(async (req, res) => {
+    if (!(await actor(req, res, req.body?.section))) return;
+    const toId = Number(req.body?.toId) || 0;
+    const to = (await db.execute(sql`SELECT * FROM bank_branches WHERE id = ${toId}`)).rows[0] as any;
+    if (!to) return res.status(400).json({ message: "Choose the bank and branch to correct to." });
+    const fromBank = normBank(req.body?.bankName), fromBranch = normBank(req.body?.branchName);
+    if (!fromBank && !fromBranch) return res.status(400).json({ message: "Nothing to correct." });
+    const r = await db.execute(sql`
+      UPDATE employees e SET bank_name = ${to.bank_name}, bank_branch = ${to.branch_name},
+        ifsc = COALESCE(${to.ifsc}, e.ifsc)
+      WHERE ${LETTER_EPID} AND ${normSql(sql`e.bank_name`)} = ${fromBank} AND ${normSql(sql`e.bank_branch`)} = ${fromBranch}`);
+    res.json({ ok: true, updatedEmployees: r.rowCount ?? 0 });
+  }));
+}

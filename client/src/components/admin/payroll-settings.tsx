@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
 import { Loader2, Pencil, Plus, Upload, X } from "lucide-react";
 import {
   WAGE_CATEGORIES, WAGE_CATEGORY_LABELS,
@@ -21,7 +22,7 @@ import {
 
 export const sectionQuery = (section: string) => `section=${encodeURIComponent(section)}`;
 
-type Props = { open: boolean; onOpenChange: (o: boolean) => void; section: string; isSuper: boolean; initialTab?: "wage" | "stat" | "funds" };
+type Props = { open: boolean; onOpenChange: (o: boolean) => void; section: string; isSuper: boolean; initialTab?: "wage" | "stat" | "funds" | "banks" };
 
 const SETTINGS_URL = "/api/admin/payroll/settings";
 const today = () => new Date().toISOString().slice(0, 10);
@@ -99,6 +100,7 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
               <TabsTrigger value="wage">Wage rates</TabsTrigger>
               <TabsTrigger value="stat">EPF / ESI / MAS</TabsTrigger>
               <TabsTrigger value="funds">Funds (Payment Codes)</TabsTrigger>
+              <TabsTrigger value="banks">Banks</TabsTrigger>
             </TabsList>
 
             <TabsContent value="wage" className="space-y-3 text-sm">
@@ -180,6 +182,8 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
             </TabsContent>
 
             <TabsContent value="funds"><FundsList section={section} /></TabsContent>
+
+            <TabsContent value="banks"><BanksList section={section} /></TabsContent>
           </Tabs>
         )}
       </DialogContent>
@@ -269,6 +273,185 @@ function FundsList({ section }: { section: string }) {
       {adding && <FundDialog fund={null} section={section} onClose={() => setAdding(false)} />}
       {importing && <FundImport section={section} onClose={() => setImporting(false)} onDone={(n) => toast({ title: "Funds imported", description: `${n} funds added or updated` })} />}
     </div>
+  );
+}
+
+// ── Banks (bank + branch spellings for wage staff) ───────────────────────────
+
+type BankRow = { id: number; bankName: string; branchName: string; ifsc: string | null; isActive: boolean; employees: number };
+type BankNotInList = { bankName: string; branchName: string; ifsc: string; employees: number };
+type BankDraft = { id?: number; bankName: string; branchName: string; ifsc: string; isActive: boolean };
+
+const BANKS_URL = "/api/admin/payroll/banks";
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+function BanksList({ section }: { section: string }) {
+  const { toast } = useToast();
+  const { data, isLoading } = useQuery<{ list: BankRow[]; notInList: BankNotInList[] }>({
+    queryKey: [BANKS_URL, section],
+    queryFn: async () => (await apiRequest("GET", `${BANKS_URL}?${sectionQuery(section)}`)).json(),
+  });
+  const [draft, setDraft] = useState<BankDraft | null>(null);
+  const [target, setTarget] = useState<Record<string, string>>({});
+  const [busyKey, setBusyKey] = useState("");
+
+  const list = data?.list || [];
+  const notInList = data?.notInList || [];
+  const active = list.filter((b) => b.isActive);
+  const label = (b: BankRow) => `${b.bankName} — ${b.branchName}${b.ifsc ? ` (${b.ifsc})` : ""}`;
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: [BANKS_URL] });
+    queryClient.invalidateQueries({ queryKey: ["/api/bank-branches"] });
+  };
+
+  const correct = async (n: BankNotInList) => {
+    const key = `${n.bankName}|${n.branchName}`;
+    const to = list.find((b) => String(b.id) === target[key]);
+    if (!to) return;
+    if (!window.confirm(`Change ${n.employees} staff from "${n.bankName} / ${n.branchName}" to "${to.bankName} / ${to.branchName}"?`)) return;
+    setBusyKey(key);
+    try {
+      const r = await (await apiRequest("POST", `${BANKS_URL}/correct`, { section, bankName: n.bankName, branchName: n.branchName, toId: to.id })).json();
+      refresh();
+      toast({ title: "Corrected", description: `${r?.updatedEmployees ?? 0} employees corrected` });
+    } catch (e: any) {
+      toast({ title: "Not corrected", description: errMsg(e, "Not corrected"), variant: "destructive" });
+    }
+    setBusyKey("");
+  };
+
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-slate-600 dark:text-slate-400">
+        Wage staff pick their bank and branch from this list in the employee forms, so each branch has one spelling. Changing a row here also corrects the staff who have it.
+      </p>
+      <div className="flex justify-end">
+        <Button size="sm" onClick={() => setDraft({ bankName: "", branchName: "", ifsc: "", isActive: true })}><Plus className="h-4 w-4 mr-2" /> Add bank branch</Button>
+      </div>
+      {isLoading ? <div className="py-6 text-center"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></div> : (
+        <div className="max-h-[40vh] overflow-auto border rounded-md">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Bank</TableHead><TableHead>Branch</TableHead><TableHead>IFSC</TableHead>
+                <TableHead className="text-right">Staff</TableHead><TableHead>Status</TableHead><TableHead />
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {list.map((b) => (
+                <TableRow key={b.id} className={b.isActive ? undefined : "opacity-60"}>
+                  <TableCell>{b.bankName}</TableCell>
+                  <TableCell>{b.branchName}</TableCell>
+                  <TableCell className="font-mono">{b.ifsc || "—"}</TableCell>
+                  <TableCell className="text-right">{b.employees}</TableCell>
+                  <TableCell><Badge variant={b.isActive ? "default" : "secondary"}>{b.isActive ? "Active" : "Inactive"}</Badge></TableCell>
+                  <TableCell className="text-right">
+                    <Button variant="ghost" size="sm" aria-label={`Edit ${b.bankName} ${b.branchName}`}
+                      onClick={() => setDraft({ id: b.id, bankName: b.bankName, branchName: b.branchName, ifsc: b.ifsc || "", isActive: b.isActive })}><Pencil className="h-4 w-4" /></Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {list.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-slate-500">No bank branches yet. Add one.</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      {notInList.length > 0 && (
+        <div className="space-y-2 pt-2">
+          <h3 className="font-semibold">Spellings on staff records not in the list</h3>
+          <p className="rounded-md border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200 px-3 py-2 text-xs">
+            Correct each to a row of the list, or add it to the list if it is right.
+          </p>
+          <div className="max-h-[40vh] overflow-x-auto overflow-y-auto border rounded-md">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Bank</TableHead><TableHead>Branch</TableHead><TableHead>IFSC</TableHead>
+                  <TableHead className="text-right">Staff</TableHead><TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {notInList.map((n) => {
+                  const key = `${n.bankName}|${n.branchName}`;
+                  return (
+                    <TableRow key={key}>
+                      <TableCell>{n.bankName}</TableCell>
+                      <TableCell>{n.branchName}</TableCell>
+                      <TableCell className="font-mono">{n.ifsc || "—"}</TableCell>
+                      <TableCell className="text-right">{n.employees}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center justify-end gap-2 min-w-[28rem]">
+                          <Select value={target[key] || ""} onValueChange={(v) => setTarget((t) => ({ ...t, [key]: v }))}>
+                            <SelectTrigger className="w-64" aria-label="Correct to"><SelectValue placeholder="Correct to…" /></SelectTrigger>
+                            <SelectContent>
+                              {active.map((b) => <SelectItem key={b.id} value={String(b.id)}>{label(b)}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                          <Button size="sm" disabled={!target[key] || busyKey === key} onClick={() => correct(n)}>
+                            {busyKey === key && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Correct
+                          </Button>
+                          <Button variant="outline" size="sm"
+                            onClick={() => setDraft({ bankName: n.bankName, branchName: n.branchName, ifsc: (n.ifsc || "").split(",")[0].trim().toUpperCase(), isActive: true })}>Add to list</Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      )}
+      {draft && <BankDialog draft={draft} section={section} onClose={() => setDraft(null)} onSaved={refresh} />}
+    </div>
+  );
+}
+
+function BankDialog({ draft, section, onClose, onSaved }: { draft: BankDraft; section: string; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useToast();
+  const editing = draft.id != null;
+  const [bankName, setBankName] = useState(draft.bankName);
+  const [branchName, setBranchName] = useState(draft.branchName);
+  const [ifsc, setIfsc] = useState(draft.ifsc);
+  const [isActive, setIsActive] = useState(draft.isActive);
+  const [busy, setBusy] = useState(false);
+  const ifscBad = ifsc.length > 0 && !IFSC_RE.test(ifsc);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await (await apiRequest("PUT", BANKS_URL, {
+        section, id: draft.id, bankName: bankName.trim().toUpperCase(), branchName: branchName.trim().toUpperCase(), ifsc: ifsc.trim().toUpperCase(), isActive,
+      })).json();
+      onSaved();
+      const n = Number(r?.updatedEmployees) || 0;
+      toast({ title: `Saved${n > 0 ? `, ${n} employees corrected` : ""}` });
+      onClose();
+    } catch (e: any) {
+      toast({ title: "Not saved", description: errMsg(e, "Not saved"), variant: "destructive" });
+    }
+    setBusy(false);
+  };
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>{editing ? "Edit bank branch" : "Add bank branch"}</DialogTitle></DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div><Label>Bank Name</Label><Input value={bankName} maxLength={100} className="uppercase" onChange={(e) => setBankName(e.target.value.toUpperCase())} /></div>
+          <div><Label>Branch Name</Label><Input value={branchName} maxLength={100} className="uppercase" onChange={(e) => setBranchName(e.target.value.toUpperCase())} /></div>
+          <div>
+            <Label>IFSC – optional</Label>
+            <Input value={ifsc} maxLength={11} className="font-mono uppercase" placeholder="e.g. SBIN0001234" onChange={(e) => setIfsc(e.target.value.replace(/\s+/g, "").toUpperCase())} />
+            {ifscBad && <p className="text-xs text-red-600 dark:text-red-400 mt-1">IFSC must be 11 characters: 4 letters, 0, then 6 letters or digits.</p>}
+          </div>
+          {editing && <label className="flex items-center gap-2"><Switch checked={isActive} onCheckedChange={setIsActive} /> Active</label>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose}>Cancel</Button>
+            <Button disabled={busy || ifscBad || !bankName.trim() || !branchName.trim()} onClick={save}>{busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

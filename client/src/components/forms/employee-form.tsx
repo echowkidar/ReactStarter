@@ -156,6 +156,15 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
   }, [designation, value.wageCategory]);
 
   const lk = (k: string) => !!disabled || !!lockedKeys?.has(k);
+  // Bank + branch from the bank list (one spelling per branch); free text only while the list is empty
+  const { data: banksData } = useQuery<{ id: number; bankName: string; branchName: string; ifsc: string | null }[]>({ queryKey: ["/api/bank-branches"] });
+  const bankList = Array.isArray(banksData) ? banksData : [];
+  const normB = (t: string) => t.replace(/\s+/g, " ").trim().toUpperCase();
+  const bankNames = Array.from(new Set(bankList.map((b) => b.bankName)));
+  const bankSel = bankNames.find((b) => normB(b) === normB(value.bankName)) ?? value.bankName.trim();
+  const branchesOfBank = bankList.filter((b) => b.bankName === bankSel);
+  const branchSel = branchesOfBank.find((b) => normB(b.branchName) === normB(value.bankBranch))?.branchName ?? value.bankBranch.trim();
+  const notInList = !!(bankSel || branchSel) && !branchesOfBank.some((b) => b.branchName === branchSel);
   const digits = (s: string, n: number) => s.replace(/\D/g, "").slice(0, n);
   const inputCls = "bg-white dark:bg-slate-800";
   const errCls = "text-red-500 dark:text-red-400 text-xs mt-1";
@@ -251,6 +260,46 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
         <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4 border-t dark:border-slate-700 pt-4">
           <p className="sm:col-span-3 -mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">Bank details (wages are paid into this account)</p>
           {bankAccountSlot && <div className="sm:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-4">{bankAccountSlot}</div>}
+          {bankList.length > 0 ? (
+            <>
+              <div>
+                <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Bank Name</label>
+                <Select disabled={lk("bankName")} value={bankSel || undefined} onValueChange={(v) => {
+                  if (v === bankSel) return;
+                  const br = bankList.filter((b) => b.bankName === v);
+                  const only = br.length === 1 ? br[0] : null;
+                  onChange({ bankName: v, bankBranch: only?.branchName ?? "", ifsc: only?.ifsc ?? "" });
+                }}>
+                  <SelectTrigger className={inputCls} data-testid="select-bank-name"><SelectValue placeholder="Select bank..." /></SelectTrigger>
+                  <SelectContent>
+                    {bankNames.map((b) => <SelectItem key={b} value={b}>{b}</SelectItem>)}
+                    {bankSel && !bankNames.includes(bankSel) && <SelectItem value={bankSel}>{bankSel} (not in list)</SelectItem>}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Bank Branch</label>
+                <Select disabled={lk("bankBranch") || !bankSel} value={branchSel || undefined} onValueChange={(v) => {
+                  const hit = branchesOfBank.find((b) => b.branchName === v);
+                  onChange({ bankBranch: v, ifsc: hit ? (hit.ifsc ?? "") : value.ifsc });
+                }}>
+                  <SelectTrigger className={inputCls} data-testid="select-bank-branch"><SelectValue placeholder={bankSel ? "Select branch..." : "Select the bank first"} /></SelectTrigger>
+                  <SelectContent>
+                    {branchesOfBank.map((b) => <SelectItem key={b.id} value={b.branchName}>{b.branchName}</SelectItem>)}
+                    {branchSel && !branchesOfBank.some((b) => b.branchName === branchSel) && <SelectItem value={branchSel}>{branchSel} (not in list)</SelectItem>}
+                  </SelectContent>
+                </Select>
+                {notInList && <p className={errCls}>Not in the bank list — choose the bank and branch again.</p>}
+              </div>
+              <div>
+                <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">IFSC</label>
+                <Input value={value.ifsc} readOnly disabled className={`${inputCls} uppercase`} placeholder="From the bank list" data-testid="input-bank-ifsc" />
+                <p className="text-xs text-muted-foreground mt-1">Comes with the branch. Bank / branch missing? Payroll → Settings → Banks.</p>
+                {errors.ifsc && <p className={errCls}>{errors.ifsc}</p>}
+              </div>
+            </>
+          ) : (
+            <>
           <div>
             <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Bank Name</label>
             <Input value={value.bankName} maxLength={100} disabled={lk("bankName")} className={inputCls}
@@ -267,6 +316,8 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
               onChange={(e) => onChange({ ifsc: e.target.value.toUpperCase() })} />
             {errors.ifsc && <p className={errCls}>{errors.ifsc}</p>}
           </div>
+            </>
+          )}
         </div>
         <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 border-t dark:border-slate-700 pt-4" data-testid="wage-personal-details">
           <p className="sm:col-span-2 -mb-1 text-sm font-semibold text-slate-700 dark:text-slate-200">Personal details</p>

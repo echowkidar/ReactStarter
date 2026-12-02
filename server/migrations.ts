@@ -1054,6 +1054,19 @@ export async function runMigrations() {
           PRIMARY KEY (section, year, month)
         );
       `);
+      // Bank branches list (letter-EPID staff pick bank + branch from it; IFSC kept here)
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS bank_branches (
+          id SERIAL PRIMARY KEY,
+          bank_name TEXT NOT NULL,
+          branch_name TEXT NOT NULL,
+          ifsc TEXT,
+          is_active BOOLEAN NOT NULL DEFAULT true,
+          updated_by TEXT,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_bank_branches ON bank_branches (UPPER(bank_name), UPPER(branch_name))`);
     } catch (payErr) {
       console.error("[Migrations] wages payroll tables failed (payroll affected):", payErr);
     }

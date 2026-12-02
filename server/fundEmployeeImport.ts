@@ -10,6 +10,7 @@
 //  • Joining date is not in the sheet but cannot be empty: the import date is stored and
 //    a remark asks the department to correct it.
 // dryRun = check only (preview); otherwise valid rows are created, invalid ones reported.
+import { bankBranches, matchBankList } from "./bankBranches";
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
@@ -139,6 +140,7 @@ export function registerFundEmployeeImportRoutes(app: Express) {
       const seen = new Set<string>();
       const today = new Date().toISOString().slice(0, 10);
       const fundsCache = new Map<number, Fund[]>();
+      const bankList = await bankBranches(true);
 
       const results: OutRow[] = [];
       for (let i = 0; i < rows.length; i++) {
@@ -227,6 +229,9 @@ export function registerFundEmployeeImportRoutes(app: Express) {
         const ifsc = clean(r.ifsc).replace(/\s+/g, "").toUpperCase();
         if (ifsc && !IFSC_RE.test(ifsc)) { fail("IFSC must be 11 characters, e.g. SBIN0001234"); continue; }
         out.ifsc = ifsc || null;
+        // Bank + branch: the spelling (and IFSC) of the bank list when found there
+        const bankHit = (out.bankName || out.bankBranch) ? matchBankList(bankList, out.bankName, out.bankBranch) : null;
+        if (bankHit) { out.bankName = bankHit.bankName; out.bankBranch = bankHit.branchName; if (bankHit.ifsc) out.ifsc = bankHit.ifsc; }
         // Fund (Payment Code) — must be one of the department's funds
         const fundCode = clean(r.fundCode).replace(/\s+/g, "").toUpperCase();
         if (!fundsCache.has(dept.id)) fundsCache.set(dept.id, await fundsOfDepartment(dept.id));
@@ -276,6 +281,7 @@ export function registerFundEmployeeImportRoutes(app: Express) {
         if (out.fundCode && !funds.length) warnings.push(`Payment Code ${out.fundCode} kept — no funds registered for ${dept.name} yet (add them in Payroll → Settings → Funds)`);
         if (!category) warnings.push("wage category not known — set it later");
         if (!out.bankAccount || (!out.ifsc && !out.bankBranch)) warnings.push("bank account / branch missing");
+        if ((out.bankName || out.bankBranch) && !bankHit && bankList.length) warnings.push("bank / branch not in the bank list — correct it in Payroll → Settings → Banks");
         if (!out.fundCode && funds.length > 1) warnings.push("department has several funds — choose the Payment Code later");
         if (!out.joiningDate) warnings.push("joining date not given — import date used");
         out.warnings = warnings;

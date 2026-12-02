@@ -48,6 +48,7 @@ import { getFieldVisibility, maskEmployee, stripHiddenUpdates, ALL_HIDDEN } from
 import { normaliseReportKind, findMainReport } from "../shared/reportKind";
 import { employeeKindError, isLetterEpid } from "../shared/employeeKind";
 import { normalizePayrollFields } from "../shared/wagePayroll";
+import { applyBankList } from "./bankBranches";
 import { applyDepartmentEditRules } from "./departmentEditRules";
 import { codesForUserCode } from "../shared/sections";
 import { isFundReportOpen, fundReportMonth, fundStaffCount, fundSupplementaryAllowed as fundSupplementaryAllowedFor, useUpFundSupplementary } from "./fundReports";
@@ -1401,7 +1402,8 @@ export async function registerRoutes(app: Express) {
 
       const parsedData = insertEmployeeSchema.parse(employeeData);
       const kindError = employeeKindError(parsedData, () => true)
-        ?? normalizePayrollFields(parsedData as any, isLetterEpid(parsedData.epid));
+        ?? normalizePayrollFields(parsedData as any, isLetterEpid(parsedData.epid))
+        ?? (isLetterEpid(parsedData.epid) ? await applyBankList(parsedData as any) : null);
       if (kindError) return res.status(400).json({ message: kindError, details: kindError });
 
       const employee = await storage.createEmployee(parsedData);
@@ -1516,7 +1518,8 @@ export async function registerRoutes(app: Express) {
       if (typeof safeUpdates.epid === "string") safeUpdates.epid = safeUpdates.epid.trim().toUpperCase();
       {
         const cur: any = currentEmployee;
-        const payErr = normalizePayrollFields(safeUpdates, isLetterEpid(safeUpdates.epid ?? cur.epid), cur);
+        const payErr = normalizePayrollFields(safeUpdates, isLetterEpid(safeUpdates.epid ?? cur.epid), cur)
+          ?? (isLetterEpid(safeUpdates.epid ?? cur.epid) ? await applyBankList(safeUpdates, cur) : null);
         if (payErr) return res.status(400).json({ message: payErr, details: payErr });
         const norm = (v: any) => String(v ?? "").trim().toUpperCase();
         const merged = { ...cur, ...safeUpdates };
@@ -1644,7 +1647,8 @@ export async function registerRoutes(app: Express) {
         const cur: any = employee;
         const epidAfter = typeof updates.epid === "string" ? updates.epid.trim().toUpperCase() : cur.epid;
         if (typeof updates.epid === "string") updates.epid = epidAfter;
-        const payErr = normalizePayrollFields(updates, isLetterEpid(epidAfter), cur);
+        const payErr = normalizePayrollFields(updates, isLetterEpid(epidAfter), cur)
+          ?? (isLetterEpid(epidAfter) ? await applyBankList(updates, cur) : null);
         if (payErr) return res.status(400).json({ message: payErr, details: payErr });
         // What a department may change (see server/departmentEditRules.ts)
         const ruled = applyDepartmentEditRules(cur, updates);
@@ -4715,7 +4719,8 @@ export async function registerRoutes(app: Express) {
 
       const parsedData = insertEmployeeSchema.parse(employeeData);
       const kindError = employeeKindError(parsedData, () => true)
-        ?? normalizePayrollFields(parsedData as any, isLetterEpid(parsedData.epid));
+        ?? normalizePayrollFields(parsedData as any, isLetterEpid(parsedData.epid))
+        ?? (isLetterEpid(parsedData.epid) ? await applyBankList(parsedData as any) : null);
       if (kindError) return res.status(400).json({ message: kindError, details: kindError });
 
       try {
