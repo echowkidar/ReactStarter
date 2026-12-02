@@ -3853,6 +3853,30 @@ export async function registerRoutes(app: Express) {
         } catch (e) {
           console.error("Error fetching employee counts for reports:", e);
         }
+        // A fund report without entries (cancelled → entries deleted, or not filled yet) belongs to the
+        // sections of its department's letter-EPID staff — not to every fund section
+        try {
+          const empty = filteredReports.filter((r: any) => r.reportType === "fund" && !staffByCodeByReport.has(r.id));
+          const deptIds = Array.from(new Set(empty.map((r: any) => Number(r.departmentId)).filter(Boolean)));
+          if (deptIds.length) {
+            const deptCodes = await db.execute(sql`
+              SELECT department_id, UPPER(TRIM(COALESCE(salary_asstt, ''))) AS code, COUNT(*) AS n
+              FROM employees WHERE epid ~ '^[A-Za-z]' AND department_id IN (${sql.join(deptIds, sql`, `)})
+              GROUP BY department_id, UPPER(TRIM(COALESCE(salary_asstt, '')))`);
+            const byDept = new Map<number, Record<string, number>>();
+            for (const row of deptCodes.rows as any[]) {
+              const m = byDept.get(Number(row.department_id)) || {};
+              m[row.code || ""] = Number(row.n);
+              byDept.set(Number(row.department_id), m);
+            }
+            for (const r of empty as any[]) {
+              const m = byDept.get(Number(r.departmentId));
+              if (m) staffByCodeByReport.set(r.id, m);
+            }
+          }
+        } catch (e) {
+          console.error("Error fetching department staff codes for empty reports:", e);
+        }
       }
 
       // Reporting employees: parent department info for their entries
