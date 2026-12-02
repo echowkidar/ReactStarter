@@ -424,17 +424,16 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
         )}
 
         <TooltipProvider delayDuration={150}>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {[{ title: "Register", tone: "sky" as Tone, files: [registerFile] }, ...groups].map((g) => (
-              <div key={g.title} className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{g.title}</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {g.files.map((f) => (
-                    <DownloadTile key={f.name} tone={g.tone} file={f} busy={downloading === f.name}
-                      disabled={isLoading || !!downloading || (f.name === "register.xlsx" ? anyRoll === 0 : passed === 0)}
-                      onClick={() => get(f.name)} />
-                  ))}
-                </div>
+              <div key={g.title} role="group" aria-label={g.title}
+                className={`flex flex-wrap items-stretch gap-1 rounded-lg border p-0.5 ${TONES[g.tone].box}`}>
+                <span className={`flex items-center rounded-md px-2 text-[10px] font-semibold uppercase tracking-wider ${TONES[g.tone].label}`}>{g.title}</span>
+                {g.files.map((f) => (
+                  <DownloadTile key={f.name} tone={g.tone} file={f} busy={downloading === f.name}
+                    disabled={isLoading || !!downloading || (f.name === "register.xlsx" ? anyRoll === 0 : passed === 0)}
+                    onClick={() => get(f.name)} />
+                ))}
               </div>
             ))}
           </div>
@@ -448,12 +447,15 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
 // ── Download tile (monthly files) ──────────────────────────────────────────────
 type Tone = "sky" | "emerald" | "violet";
 type DownloadFile = { name: string; label: string; hint: string; icon: React.ComponentType<{ className?: string }> };
-const TONES: Record<Tone, { icon: string; hover: string }> = {
-  sky: { icon: "bg-sky-100 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30",
+const TONES: Record<Tone, { icon: string; hover: string; box: string; label: string }> = {
+  sky: { box: "border-sky-200 bg-sky-50/70 dark:border-sky-500/30 dark:bg-sky-500/5",
+    label: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300", icon: "bg-sky-100 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30",
     hover: "hover:border-sky-300 dark:hover:border-sky-500/50" },
-  emerald: { icon: "bg-emerald-100 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30",
+  emerald: { box: "border-emerald-200 bg-emerald-50/70 dark:border-emerald-500/30 dark:bg-emerald-500/5",
+    label: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300", icon: "bg-emerald-100 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30",
     hover: "hover:border-emerald-300 dark:hover:border-emerald-500/50" },
-  violet: { icon: "bg-violet-100 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30",
+  violet: { box: "border-violet-200 bg-violet-50/70 dark:border-violet-500/30 dark:bg-violet-500/5",
+    label: "bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300", icon: "bg-violet-100 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30",
     hover: "hover:border-violet-300 dark:hover:border-violet-500/50" },
 };
 
@@ -466,11 +468,11 @@ function DownloadTile({ file, tone, busy, disabled, onClick }: { file: DownloadF
       <TooltipTrigger asChild>
         <button type="button" onClick={onClick} disabled={disabled} aria-busy={busy} aria-label={`${file.label} — ${file.hint}`}
           data-testid={`download-${file.name}`}
-          className={`group inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white pl-1 pr-2 text-left shadow-sm transition-[background-color,border-color] duration-150
+          className={`group inline-flex h-7 items-center gap-1.5 rounded-md border border-slate-200 bg-white pl-1 pr-2 text-left shadow-sm transition-[background-color,border-color] duration-150
             hover:bg-slate-50 ${t.hover} dark:border-slate-700 dark:bg-slate-800/60 dark:hover:bg-slate-800
             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
             disabled:pointer-events-none disabled:opacity-50`}>
-          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded ring-1 ring-inset ${t.icon}`}>
+          <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ring-1 ring-inset ${t.icon}`}>
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
           </span>
           <span className="whitespace-nowrap text-xs font-medium text-slate-800 dark:text-slate-100">{file.label}</span>
