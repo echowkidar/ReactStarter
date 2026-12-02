@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { Check, CheckCheck, ExternalLink, Loader2, Printer, Undo2, X } from "lucide-react";
+import { Check, CheckCheck, ExternalLink, Loader2, Printer, Trash2, Undo2, X } from "lucide-react";
 import { getAdminAccess } from "@/lib/admin-access";
 import { CeaRates, CeaSchools } from "@/components/admin/cea-settings";
 import { ClaimStatusBadge, EVENT_LABELS } from "@/pages/claim-forms";
@@ -38,6 +38,8 @@ function fileLabel(claim: ClaimForm, kind: string): string {
 const LIST_KEY = ["/api/admin/claim-forms"];
 const SETTINGS_KEY = ["/api/admin/claim-forms/settings"];
 const STATUS_FILTERS: ClaimStatus[] = ["sent", "accepted", "returned_department", "processed", "rejected"];
+/** Only super admins get these (to delete test forms / forms filled by mistake) */
+const SUPER_STATUS_FILTERS: ClaimStatus[] = ["draft", "cancelled"];
 const dateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—");
 
 function ownCode(): string {
@@ -76,7 +78,7 @@ export default function AdminClaimForms() {
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return claims.filter((c) =>
-      (status === "all" || c.status === status) &&
+      (status === "all" ? STATUS_FILTERS.includes(c.status) : c.status === status) &&
       (formType === "all" || c.formType === formType) &&
       (assistant === "all" || (assistant === "none" ? !c.currentDealingAssistant : c.currentDealingAssistant === assistant)) &&
       (!q || `${c.refNo} ${c.snapshot.name} ${c.epid} ${c.currentDepartmentName || ""} ${c.dispatchNo || ""}`.toLowerCase().includes(q)));
@@ -123,6 +125,7 @@ export default function AdminClaimForms() {
               <SelectContent>
                 <SelectItem value="all">All</SelectItem>
                 {STATUS_FILTERS.map((s) => <SelectItem key={s} value={s}>{CLAIM_STATUS_LABELS[s]} ({count(s)})</SelectItem>)}
+                {access.isSuperAdmin && SUPER_STATUS_FILTERS.map((s) => <SelectItem key={s} value={s}>{CLAIM_STATUS_LABELS[s]} ({count(s)})</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -331,7 +334,7 @@ function ConveyanceRates({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-type Detail = ClaimForm & { mayDecide: boolean };
+type Detail = ClaimForm & { mayDecide: boolean; mayDelete?: boolean };
 
 function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; onClose: () => void; onChanged: () => void }) {
   const { toast } = useToast();
@@ -340,7 +343,7 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
     queryKey: [base],
     queryFn: async () => (await apiRequest("GET", base)).json(),
   });
-  const [mode, setMode] = useState<"view" | "return" | "reject" | "process">("view");
+  const [mode, setMode] = useState<"view" | "return" | "reject" | "process" | "delete">("view");
   const [reason, setReason] = useState("");
   const [month, setMonth] = useState(localToday().slice(0, 7));
   const [busy, setBusy] = useState(false);
@@ -360,6 +363,20 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
       setError(e.message);
     }
     setBusy(false);
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest("DELETE", base);
+      toast({ title: "Form deleted" });
+      onChanged();
+      onClose();
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
   };
 
   const files = (claim?.files || []).filter((f) => f.isCurrent);
@@ -557,6 +574,21 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
                       {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Mark as processed
                     </Button>
                     <Button variant="outline" disabled={busy} onClick={() => setMode("view")}>Cancel</Button>
+                  </div>
+                </div>
+              )}
+              {claim.mayDelete && mode === "view" && (
+                <Button size="sm" variant="outline" className="text-red-700" onClick={() => setMode("delete")}><Trash2 className="h-4 w-4 mr-1" /> Delete this form</Button>
+              )}
+              {mode === "delete" && (
+                <div className="rounded border border-red-200 bg-red-50 p-3 space-y-3">
+                  <p className="text-red-900">Delete <b>{claim.refNo}</b> ({CLAIM_STATUS_LABELS[claim.status]}) of {claim.snapshot.name} for good? Its history and uploaded files are deleted too. This cannot be undone.</p>
+                  {error && <p role="alert" className="text-red-700">{error}</p>}
+                  <div className="flex gap-2">
+                    <Button variant="destructive" disabled={busy} onClick={remove}>
+                      {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Delete for good
+                    </Button>
+                    <Button variant="outline" disabled={busy} onClick={() => setMode("view")}>Keep it</Button>
                   </div>
                 </div>
               )}

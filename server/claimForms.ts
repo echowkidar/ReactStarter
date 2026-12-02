@@ -50,6 +50,8 @@ const CLAIMANT_IDLE_MS = 30 * 60 * 1000;
 const MAX_WRONG_TRIES = 5;
 const NOT_ELIGIBLE = "You cannot fill this form online. Please contact your Department and the Salary Section.";
 const ADMIN_VISIBLE: ClaimStatus[] = ["sent", "returned_department", "accepted", "processed", "rejected"];
+/** Shown to super admins only, so that they can delete them */
+const SUPER_ONLY_VISIBLE: ClaimStatus[] = ["draft", "cancelled"];
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
@@ -1184,7 +1186,8 @@ export function registerClaimFormRoutes(app: Express) {
   const adminClaim = async (req: Request, res: Response, write: boolean): Promise<{ claim: ClaimForm; admin: any; dealingAssistant: string | null } | null> => {
     const admin = await sessionAdmin(req);
     const claim = await getClaim(Number(req.params.id));
-    if (!claim || !ADMIN_VISIBLE.includes(claim.status)) { res.status(404).json({ message: "Form not found." }); return null; }
+    const visible = ADMIN_VISIBLE.includes(claim?.status as ClaimStatus) || (SUPER_ONLY_VISIBLE.includes(claim?.status as ClaimStatus) && isSuper(admin));
+    if (!claim || !visible) { res.status(404).json({ message: "Form not found." }); return null; }
     const e = (await db.execute(sql`SELECT salary_asstt FROM employees WHERE id = ${claim.employeeId}`)).rows[0] as any;
     const dealingAssistant = clean(e?.salary_asstt).toUpperCase() || claim.snapshot.dealingAssistant || null;
     if (write && !mayDecide(admin, dealingAssistant)) {
@@ -1195,13 +1198,14 @@ export function registerClaimFormRoutes(app: Express) {
   };
   const adminActor = (admin: any): Actor => ({ type: "admin", name: admin?.name || admin?.email || "Admin" });
 
-  app.get("/api/admin/claim-forms", wrap(async (_req, res) => {
+  app.get("/api/admin/claim-forms", wrap(async (req, res) => {
+    const visible = isSuper(await sessionAdmin(req)) ? [...ADMIN_VISIBLE, ...SUPER_ONLY_VISIBLE] : ADMIN_VISIBLE;
     const r = await db.execute(sql`
       SELECT ${CLAIM_COLUMNS}, UPPER(TRIM(COALESCE(e.salary_asstt, ''))) AS "currentDealingAssistant", d.name AS "currentDepartmentName"
       FROM claim_forms c
       LEFT JOIN employees e ON e.id = c.employee_id
       LEFT JOIN departments d ON d.id = c.department_id
-      WHERE c.status IN (${sql.join(ADMIN_VISIBLE.map((s) => sql`${s}`), sql`, `)})
+      WHERE c.status IN (${sql.join(visible.map((s) => sql`${s}`), sql`, `)})
       ORDER BY c.sent_at DESC NULLS LAST, c.id DESC LIMIT 5000`);
     res.json(r.rows.map((row: any) => ({ ...toClaim(row), currentDealingAssistant: row.currentDealingAssistant || null })));
   }));
@@ -1267,7 +1271,11 @@ export function registerClaimFormRoutes(app: Express) {
   app.get("/api/admin/claim-forms/:id", wrap(async (req, res) => {
     const found = await adminClaim(req, res, false);
     if (!found) return;
-    res.json({ ...(await withDetail(found.claim)), currentDealingAssistant: found.dealingAssistant, mayDecide: mayDecide(found.admin, found.dealingAssistant) });
+    res.json({
+      ...(await withDetail(found.claim)), currentDealingAssistant: found.dealingAssistant,
+      mayDecide: mayDecide(found.admin, found.dealingAssistant),
+      mayDelete: isSuper(found.admin) && SUPER_ONLY_VISIBLE.includes(found.claim.status),
+    });
   }));
 
   app.get("/api/admin/claim-forms/:id/pdf", wrap(async (req, res) => {
@@ -1316,6 +1324,28 @@ export function registerClaimFormRoutes(app: Express) {
     if (!moved) return res.status(409).json({ message: "This form cannot be marked as processed now." });
     await logEvent(req, moved.id, "processed", found.claim.status, "processed", actor, `Paybill month ${month}`);
     res.json(await withDetail(moved));
+  }));
+
+  // Delete a draft or cancelled form for good (test forms, forms filled by mistake).
+  // Super admin only; a form that reached the Salary Section is never deleted.
+  app.delete("/api/admin/claim-forms/:id", wrap(async (req, res) => {
+    const admin = await sessionAdmin(req);
+    if (!isSuper(admin)) return res.status(403).json({ message: "Only a super admin can delete a form." });
+    const id = Number(req.params.id);
+    const files = (await db.execute(sql`SELECT file_url FROM claim_form_files WHERE claim_id = ${id}`)).rows as any[];
+    const gone = await db.execute(sql`
+      DELETE FROM claim_forms WHERE id = ${id} AND status IN (${sql.join(SUPER_ONLY_VISIBLE.map((s) => sql`${s}`), sql`, `)})
+      RETURNING ref_no, epid, status`);
+    const row = gone.rows[0] as any;
+    if (!row) return res.status(409).json({ message: "Only a draft or cancelled form can be deleted." });
+    await db.execute(sql`DELETE FROM claim_form_events WHERE claim_id = ${id}`);
+    await db.execute(sql`DELETE FROM claim_form_files WHERE claim_id = ${id}`);
+    for (const f of files) {
+      const name = path.basename(String(f.file_url || ""));
+      if (name) await fs.promises.unlink(path.join(CLAIM_UPLOAD_DIR, name)).catch(() => {});
+    }
+    console.log(`[ClaimForms] ${row.status} form ${row.ref_no} (${row.epid}) deleted by ${adminActor(admin).name}`);
+    res.json({ ok: true });
   }));
 
   app.post("/api/admin/claim-forms/:id/reject", wrap(async (req, res) => {
