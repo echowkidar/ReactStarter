@@ -343,13 +343,20 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
     setDownloading("");
   };
   const files = [
-    { name: "cashbook.xlsx", label: "Cash-Book Wise", icon: FileSpreadsheet },
-    { name: "bankwise.xlsx", label: "Bank-Wise (letter per branch)", icon: Landmark },
-    { name: "bank-advice.pdf", label: "Bank Advice (PDF, per branch)", icon: FileText },
-    { name: "esi.xlsx", label: "ESI / EPF sheet", icon: FileSpreadsheet },
-    { name: "ecr.txt", label: "EPF ECR (.txt)", icon: FileText },
-    { name: "liability.xlsx", label: "Employer liability", icon: FileSpreadsheet },
-    { name: "bank.xlsx", label: "Bank payment sheet", icon: Landmark },
+    { name: "cashbook.xlsx", label: "Cash-Book Wise", icon: FileSpreadsheet,
+      hint: "For the cash book: one row per fund (Payment Code) with its amount and cheque number(s)" },
+    { name: "bankwise.xlsx", label: "Bank-Wise (letter per branch)", icon: Landmark,
+      hint: "Excel letter to each bank branch: cheque no. at the top, then Emp ID, name, account no. and net amount" },
+    { name: "bank-advice.pdf", label: "Bank Advice (PDF, per branch)", icon: FileText,
+      hint: "The same bank letter as a printable PDF, to send with each branch's cheque" },
+    { name: "esi.xlsx", label: "ESI / EPF sheet", icon: FileSpreadsheet,
+      hint: "Each member's EPF and ESI (employee + employer share) with the cheque; also the sheet for the ESIC portal upload" },
+    { name: "ecr.txt", label: "EPF return file — EPFO portal upload (ECR)", icon: FileText,
+      hint: "Upload this .txt on the EPFO Unified Portal (employer login) every month to file the EPF return and make the EPF challan" },
+    { name: "liability.xlsx", label: "Employer liability", icon: FileSpreadsheet,
+      hint: "Employer's EPF + ESI share per fund: what each fund must hold over and above the wages" },
+    { name: "bank.xlsx", label: "Bank payment sheet", icon: Landmark,
+      hint: "Branch-wise list of every payment (all details), with a summary of the cheques" },
   ];
   const lists = [
     { key: "uan", title: "Missing UAN", rows: data?.missingUan || [] },
@@ -416,7 +423,7 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
           </Button>
           {files.map((f) => (
             <Button key={f.name} variant="outline" disabled={isLoading || passed === 0 || !!downloading}
-              onClick={() => get(f.name)}>
+              onClick={() => get(f.name)} title={f.hint}>
               {downloading === f.name ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <f.icon className="h-4 w-4 mr-2" />} {f.label}
             </Button>
           ))}
