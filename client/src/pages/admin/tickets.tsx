@@ -18,6 +18,7 @@ import { useToast } from "@/hooks/use-toast";
 import AdminHeader from "@/components/layout/admin-header";
 import Loading from "@/components/layout/loading";
 import { ArrowLeft, MessageSquare, Clock, CheckCircle, AlertCircle, FileImage, Send, Image, Trash2 } from "lucide-react";
+import { getAdminAccess } from "@/lib/admin-access";
 import { format } from "date-fns";
 import { Ticket, TicketReply } from "@shared/schema";
 
@@ -235,6 +236,9 @@ export default function AdminTickets() {
                                         </div>
                                         <DialogTitle>{selectedTicket.subject}</DialogTitle>
                                     </div>
+                                    {getAdminAccess().noEditDelete ? (
+                                        <Badge variant="outline">{selectedTicket.status}</Badge>
+                                    ) : (
                                     <div className="flex items-center gap-2">
                                         <Select
                                             value={selectedTicket.status}
@@ -263,6 +267,7 @@ export default function AdminTickets() {
                                             <Trash2 className="h-4 w-4" />
                                         </Button>
                                     </div>
+                                    )}
                                 </div>
                             </DialogHeader>
 

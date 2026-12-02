@@ -13,6 +13,8 @@
 //   • LPC, Claim Forms       – not for the Accounts / Bill / Students section logins
 //   • nasir@amu.ac.in        – only looks at Documents, LPC and Contacts; may add a document,
 //                              not edit or delete (server/auth.ts enforces the same)
+//   • Accounts / Bill / Students section logins – may add, but not edit or delete, on
+//                              Documents, Tickets, Notices and Contacts (server enforces the same)
 
 /** Admins who only look at Documents, LPC and Contacts (they may still add a document) */
 const LOOK_ONLY_ADMINS = ["nasir@amu.ac.in"];
@@ -25,6 +27,8 @@ export type AdminAccess = {
   isQasim: boolean;
   /** Documents / LPC / Contacts: look only (Documents: may still add) */
   isLookOnly: boolean;
+  /** Documents / Tickets / Notices / Contacts: no edit or delete (section logins, look-only admins) */
+  noEditDelete: boolean;
   detailedView: boolean;
   users: boolean;
   settings: boolean;
@@ -56,6 +60,7 @@ export function getAdminAccess(): AdminAccess {
     isViewOnly,
     isQasim,
     isLookOnly: LOOK_ONLY_ADMINS.includes(email.trim().toLowerCase()),
+    noEditDelete: LOOK_ONLY_ADMINS.includes(email.trim().toLowerCase()) || isSectionLogin(),
     detailedView: !isQasim,
     users: fullSuper,
     settings: fullSuper,

@@ -44,7 +44,7 @@ interface DepartmentContact {
 }
 
 export default function DepartmentContacts() {
-    const isLookOnly = getAdminAccess().isLookOnly;
+    const { isLookOnly, noEditDelete } = getAdminAccess();
     const [, setLocation] = useLocation();
     const { toast } = useToast();
 
@@ -339,7 +339,7 @@ export default function DepartmentContacts() {
                                         <TableHead>Internal Phone</TableHead>
                                         <TableHead>Email</TableHead>
                                         <TableHead>Notes</TableHead>
-                                        {!isLookOnly && <TableHead className="w-[100px] text-center">Actions</TableHead>}
+                                        {!noEditDelete && <TableHead className="w-[100px] text-center">Actions</TableHead>}
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
@@ -387,7 +387,7 @@ export default function DepartmentContacts() {
                                             <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate" title={contact.notes || ""}>
                                                 {contact.notes || "—"}
                                             </TableCell>
-                                            {!isLookOnly && <TableCell className="text-center">
+                                            {!noEditDelete && <TableCell className="text-center">
                                                 <div className="flex items-center justify-center gap-1">
                                                     <Button
                                                         variant="ghost"
@@ -413,7 +413,7 @@ export default function DepartmentContacts() {
                                     ))}
                                     {filteredContacts.length === 0 && (
                                         <TableRow>
-                                            <TableCell colSpan={isLookOnly ? 9 : 10} className="text-center py-12 text-muted-foreground">
+                                            <TableCell colSpan={noEditDelete ? 9 : 10} className="text-center py-12 text-muted-foreground">
                                                 {contacts.length === 0
                                                     ? "No contacts added yet. Click \"Add Contact\" to get started."
                                                     : "No contacts match your search."}

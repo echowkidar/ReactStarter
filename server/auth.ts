@@ -389,6 +389,8 @@ const LOOK_ONLY_ADMINS = ["nasir@amu.ac.in"];
 const LOOK_ONLY_PATHS = [/^\/api\/documents(?:\/|$)/, /^\/api\/admin\/lpc(?:\/|$)/, /^\/api\/admin\/department-contacts(?:\/|$)/];
 /** Salary Section work — not for the Accounts / Bill / Students section logins */
 const SALARY_SECTION_ONLY = [/^\/api\/admin\/lpc(?:\/|$)/, /^\/api\/admin\/claim-forms(?:\/|$)/];
+/** Section logins may add, but not edit or delete, documents / tickets / notices / contacts */
+const SECTION_NO_EDIT_DELETE = /^\/api\/(?:documents|tickets|notices|admin\/department-contacts)\/\d+$/;
 
 function isLookOnlyAdmin(admin: any): boolean {
   return LOOK_ONLY_ADMINS.includes(String(admin?.email || "").trim().toLowerCase());
@@ -402,7 +404,10 @@ function adminMayAccess(req: Request, admin: any): boolean {
   const p = req.path;
   const write = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
   if (isLookOnlyAdmin(admin) && write && !isAddingDocument(req) && LOOK_ONLY_PATHS.some((re) => re.test(p))) return false;
-  if (admin.role === "salary" && isSectionLoginCode(admin.userCode) && SALARY_SECTION_ONLY.some((re) => re.test(p))) return false;
+  if (admin.role === "salary" && isSectionLoginCode(admin.userCode)) {
+    if (SALARY_SECTION_ONLY.some((re) => re.test(p))) return false;
+    if (["PUT", "PATCH", "DELETE"].includes(req.method) && SECTION_NO_EDIT_DELETE.test(p)) return false;
+  }
   if (p.startsWith("/api/email/") || p === "/api/user-email") {
     const src = { ...(req.query || {}), ...(req.body || {}) } as any;
     if (String(src.userType) === "admin" && String(src.userId) !== String(admin.email)) return false;

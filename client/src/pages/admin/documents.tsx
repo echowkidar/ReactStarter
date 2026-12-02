@@ -97,7 +97,7 @@ const compressImage = async (file: File, maxWidthHeight = 800, quality = 0.7): P
 };
 
 export default function AdminDocuments() {
-    const isLookOnly = getAdminAccess().isLookOnly;
+    const noEditDelete = getAdminAccess().noEditDelete;
     const { toast } = useToast();
     const [, setLocation] = useLocation();
     const [isAddingDocument, setIsAddingDocument] = useState(false);
@@ -664,8 +664,8 @@ export default function AdminDocuments() {
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                             {currentPageDocuments.map((doc) => (
                                 <div key={doc.id} className="border rounded-lg overflow-hidden shadow-sm hover:shadow-md transition-shadow relative group">
-                                    {/* Action buttons - visible on hover (not for look-only admins) */}
-                                    {!isLookOnly && <div className="absolute top-2 right-2 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    {/* Action buttons - visible on hover (not for look-only admins / section logins) */}
+                                    {!noEditDelete && <div className="absolute top-2 right-2 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                                         <Button
                                             size="icon"
                                             variant="secondary"

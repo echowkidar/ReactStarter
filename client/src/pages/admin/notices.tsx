@@ -27,6 +27,7 @@ import Loading from "@/components/layout/loading";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Megaphone, Trash2, Image, Globe, Users, Send, Eye } from "lucide-react";
+import { getAdminAccess } from "@/lib/admin-access";
 import { format } from "date-fns";
 
 interface Notice {
@@ -209,7 +210,7 @@ export default function AdminNotices() {
                                             >
                                                 <Eye className="h-4 w-4" />
                                             </Button>
-                                            {adminInfo.email !== "qasim@amu.ac.in" && (
+                                            {adminInfo.email !== "qasim@amu.ac.in" && !getAdminAccess().noEditDelete && (
                                                 <Button
                                                     variant="ghost"
                                                     size="icon"
