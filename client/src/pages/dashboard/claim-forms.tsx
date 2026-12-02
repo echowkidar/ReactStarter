@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { ExternalLink, Loader2, Printer, Undo2, Upload } from "lucide-react";
+import { ExternalLink, Loader2, Printer, Undo2, Upload, UserPlus } from "lucide-react";
 import { ClaimStatusBadge, EVENT_LABELS } from "@/pages/claim-forms";
 import {
   CEA_REPEAT_REASONS, CLAIM_FORM_DEFS, CONVEYANCE_MONTH_REASONS, DEPARTMENT_ACTIONABLE, HRA_OPTIONS, PCA_CATEGORIES, SPOUSE_EMPLOYMENT, claimSummary, formatClaimDate, localToday, monthLabel,
@@ -47,6 +47,7 @@ export default function DepartmentClaimForms() {
   const [tab, setTab] = useState("waiting");
   const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
+  const [fillOpen, setFillOpen] = useState(false);
   const listKey = [`/api/departments/${department?.id}/claim-forms`];
 
   const { data: claims = [], isLoading } = useQuery<ClaimForm[]>({
@@ -68,9 +69,12 @@ export default function DepartmentClaimForms() {
   return (
     <DashboardLayout>
       <div className="space-y-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Claim Forms</h1>
-          <p className="text-sm text-slate-600">NPA, HRA, PCA, Conveyance Allowance and CEA forms filled online by your employees. After the signed form is received, upload it with the dispatch number and date.</p>
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="flex-1 min-w-[260px]">
+            <h1 className="text-2xl font-semibold">Claim Forms</h1>
+            <p className="text-sm text-slate-600">NPA, HRA, PCA, Conveyance Allowance and CEA forms filled online by your employees. After the signed form is received, upload it with the dispatch number and date.</p>
+          </div>
+          <Button onClick={() => setFillOpen(true)}><UserPlus className="h-4 w-4 mr-1" /> Fill a form for an employee</Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -109,7 +113,8 @@ export default function DepartmentClaimForms() {
                   onKeyDown={(e) => { if (e.key === "Enter") setOpenId(c.id); }}>
                   <TableCell className="font-mono text-xs">{c.refNo}</TableCell>
                   <TableCell>{CLAIM_FORM_DEFS[c.formType]?.shortTitle}</TableCell>
-                  <TableCell><span className="font-medium">{c.snapshot.name}</span><span className="text-xs text-slate-500 block">ID {c.epid}</span></TableCell>
+                  <TableCell><span className="font-medium">{c.snapshot.name}</span><span className="text-xs text-slate-500 block">ID {c.epid}</span>
+                    {c.filledBy && <span className="text-xs text-blue-600 block">Filled by department</span>}</TableCell>
                   <TableCell>{c.snapshot.designation}</TableCell>
                   <TableCell>{claimSummary(c)}</TableCell>
                   <TableCell className="text-xs">{dateTime(c.submittedAt)}</TableCell>
@@ -122,11 +127,84 @@ export default function DepartmentClaimForms() {
         </div>
       </div>
 
+      {fillOpen && department && <FillForDialog departmentId={department.id} onClose={() => setFillOpen(false)} />}
+
       {openId !== null && department && (
         <ClaimDialog departmentId={department.id} claimId={openId} onClose={() => setOpenId(null)}
           onChanged={() => queryClient.invalidateQueries({ queryKey: listKey })} />
       )}
     </DashboardLayout>
+  );
+}
+
+/**
+ * An employee who cannot fill a form online: the department finds them and opens the
+ * online forms page for them (in a new tab). What is done there is recorded as done by
+ * this login on behalf of the employee; the employee still signs the printed form.
+ */
+function FillForDialog({ departmentId, onClose }: { departmentId: number; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const term = q.trim();
+  const searchUrl = `/api/departments/${departmentId}/claim-forms/employees?q=${encodeURIComponent(term)}`;
+  const { data: found = [], isFetching } = useQuery<Array<{ epid: string; name: string; designation: string; eligible: boolean }>>({
+    queryKey: [searchUrl],
+    queryFn: async () => (await apiRequest("GET", searchUrl)).json(),
+    enabled: term.length >= 2,
+  });
+
+  const open = async (epid: string) => {
+    setBusy(epid);
+    setError("");
+    // opened at once (before the reply) so the browser does not block the new tab
+    const tab = window.open("about:blank", "_blank");
+    try {
+      const res = await fetch(`/api/departments/${departmentId}/claim-forms/fill-for`, {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ epid }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Could not open the forms.");
+      if (tab) tab.location.href = "/forms"; else window.location.href = "/forms";
+      onClose();
+    } catch (e: any) {
+      tab?.close();
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader><DialogTitle>Fill a form for an employee</DialogTitle></DialogHeader>
+        <p className="text-sm text-slate-600">
+          For an employee who cannot fill the form online. The online forms page opens in a new tab for the employee you choose;
+          the form is marked as filled by your department. Print it, get it signed by the employee and the Chairman / Head, then upload it here as usual.
+        </p>
+        <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Employee name or Permanent ID" aria-label="Find employee" />
+        <div className="max-h-72 overflow-y-auto divide-y rounded-md border">
+          {term.length < 2 && <p className="p-3 text-sm text-slate-500">Type at least two letters of the name, or the Permanent ID.</p>}
+          {term.length >= 2 && isFetching && <p className="p-3 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin inline mr-1" />Searching…</p>}
+          {term.length >= 2 && !isFetching && found.length === 0 && <p className="p-3 text-sm text-slate-500">No employee of your department found.</p>}
+          {found.map((e) => (
+            <div key={e.epid} className="flex items-center gap-3 p-3">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium truncate">{e.name}</p>
+                <p className="text-xs text-slate-500 truncate">{e.designation} · ID {e.epid}</p>
+              </div>
+              {e.eligible
+                ? <Button size="sm" disabled={!!busy} onClick={() => open(e.epid)}>
+                    {busy === e.epid ? <Loader2 className="h-4 w-4 animate-spin" /> : <><ExternalLink className="h-4 w-4 mr-1" />Open forms</>}
+                  </Button>
+                : <span className="text-xs text-slate-500">Paid by separate cheque</span>}
+            </div>
+          ))}
+        </div>
+        {error && <p className="text-sm text-red-600">{error}</p>}
+      </DialogContent>
+    </Dialog>
   );
 }
 

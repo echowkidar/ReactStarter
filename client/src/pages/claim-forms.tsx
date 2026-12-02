@@ -82,6 +82,8 @@ export default function ClaimFormsPage() {
   const [forms, setForms] = useState<FormInfo[]>([]);
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [claims, setClaims] = useState<ClaimForm[]>([]);
+  // a department login filling the forms for the employee (its name), or null
+  const [filledBy, setFilledBy] = useState<string | null>(null);
   // what is open: the list, a new form of one type, or one existing claim
   const [view, setView] = useState<{ kind: "home" } | { kind: "new"; type: ClaimFormType } | { kind: "claim"; id: number; edit?: boolean }>({ kind: "home" });
 
@@ -104,6 +106,7 @@ export default function ClaimFormsPage() {
             const me = await api("GET", "/me");
             setEmployee(me.employee);
             setClaims(me.claims);
+            setFilledBy(me.filledBy || null);
           } catch { /* not identified yet */ }
         }
       } catch { /* shown as closed */ }
@@ -126,7 +129,7 @@ export default function ClaimFormsPage() {
   if (!employee) {
     return (
       <Shell>
-        <Identify onDone={(e, c) => { setEmployee(e); setClaims(c); setView({ kind: "home" }); }} />
+        <Identify onDone={(e, c) => { setEmployee(e); setClaims(c); setFilledBy(null); setView({ kind: "home" }); }} />
         <TrackStatus />
       </Shell>
     );
@@ -143,9 +146,18 @@ export default function ClaimFormsPage() {
             <p className="text-sm text-slate-600">{employee.designation} · {employee.departmentName}</p>
             <p className="text-xs text-slate-500">Permanent ID {employee.epid}</p>
           </div>
-          <Button variant="outline" size="sm" onClick={async () => { await api("POST", "/logout").catch(() => { }); setEmployee(null); setClaims([]); setView({ kind: "home" }); }}>
-            <LogOut className="h-4 w-4 mr-1" /> Close
+          <Button variant="outline" size="sm" onClick={async () => {
+            await api("POST", "/logout").catch(() => { });
+            if (filledBy) { window.close(); window.location.href = "/dashboard/forms"; return; }
+            setEmployee(null); setClaims([]); setView({ kind: "home" });
+          }}>
+            <LogOut className="h-4 w-4 mr-1" /> {filledBy ? "Finish" : "Close"}
           </Button>
+          {filledBy && (
+            <p className="w-full rounded-md bg-blue-50 border border-blue-200 px-3 py-2 text-sm text-blue-800">
+              Being filled by <b>{filledBy}</b> on behalf of this employee. The employee must sign the printed form.
+            </p>
+          )}
         </CardContent>
       </Card>
 

@@ -708,6 +708,8 @@ export async function runMigrations() {
         WHERE status NOT IN ('rejected', 'cancelled')`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_claim_forms_department ON claim_forms (department_id, status)`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_claim_forms_status ON claim_forms (status, form_type)`);
+      // Name of the department login that filled the form for the employee (null = the employee)
+      await db.execute(sql`ALTER TABLE claim_forms ADD COLUMN IF NOT EXISTS filled_by TEXT`);
 
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS claim_form_files (

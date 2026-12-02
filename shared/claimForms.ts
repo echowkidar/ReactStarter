@@ -567,6 +567,7 @@ export interface ClaimForm {
   returnedBy: string | null;
   decidedBy: string | null;
   processedMonth: string | null;
+  filledBy?: string | null;     // department login that filled it for the employee (null = the employee)
   createdAt: string;
   updatedAt: string;
   submittedAt: string | null;

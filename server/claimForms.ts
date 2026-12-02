@@ -39,6 +39,8 @@ declare module "express-session" {
     // Employee who proved who they are on the public forms page (employees.id)
     claimEmployeeId?: number;
     claimAt?: number;
+    // Set when a department login fills the forms for one of its employees
+    claimByDepartment?: { departmentId: number; actorType: "department" | "staff" | "admin"; actorName: string };
   }
 }
 
@@ -114,7 +116,7 @@ const CLAIM_COLUMNS = sql`
   c.department_id AS "departmentId", c.period_key AS "periodKey", c.period_label AS "periodLabel", c.status,
   c.data, c.snapshot, c.dispatch_no AS "dispatchNo", c.dispatch_date::text AS "dispatchDate", c.ai_check AS "aiCheck",
   c.return_reason AS "returnReason", c.returned_by AS "returnedBy", c.decided_by AS "decidedBy",
-  c.processed_month AS "processedMonth", ${utc("c.created_at")} AS "createdAt", ${utc("c.updated_at")} AS "updatedAt",
+  c.processed_month AS "processedMonth", c.filled_by AS "filledBy", ${utc("c.created_at")} AS "createdAt", ${utc("c.updated_at")} AS "updatedAt",
   ${utc("c.submitted_at")} AS "submittedAt", ${utc("c.sent_at")} AS "sentAt", ${utc("c.decided_at")} AS "decidedAt"`;
 
 function toClaim(row: any): ClaimForm {
@@ -258,16 +260,27 @@ function snapshotOf(e: EmployeeRow): ClaimSnapshot {
 async function claimant(req: Request): Promise<EmployeeRow | null> {
   const id = req.session?.claimEmployeeId;
   if (!id) return null;
-  if (!req.session.claimAt || Date.now() - req.session.claimAt > CLAIMANT_IDLE_MS) {
+  const end = () => {
     delete req.session.claimEmployeeId;
     delete req.session.claimAt;
+    delete req.session.claimByDepartment;
     return null;
-  }
+  };
+  if (!req.session.claimAt || Date.now() - req.session.claimAt > CLAIMANT_IDLE_MS) return end();
   const e = await employeeById(id);
   if (!e || e.is_active !== "active") return null;
+  // Filled by a department: only while that login lasts, and only for its own employees
+  const by = req.session.claimByDepartment;
+  if (by) {
+    const loggedIn = by.actorType === "admin" ? !!(await sessionAdmin(req)) : (await sessionDepartmentId(req)) === by.departmentId;
+    if (!loggedIn || certifyingDepartment(e).id !== by.departmentId) return end();
+  }
   req.session.claimAt = Date.now();
   return e;
 }
+
+/** The department login filling the forms of this request, or null (the employee) */
+const filledByDepartment = (req: Request) => req.session.claimByDepartment?.actorName || null;
 
 async function claimsOfEmployee(employeeId: number): Promise<ClaimForm[]> {
   const r = await db.execute(sql`SELECT ${CLAIM_COLUMNS} FROM claim_forms c WHERE c.employee_id = ${employeeId} ORDER BY c.id DESC`);
@@ -714,6 +727,7 @@ export function registerClaimFormRoutes(app: Express) {
     if (separateCheque(row)) return res.status(403).json({ message: NOT_ELIGIBLE, code: "NOT_ELIGIBLE" });
 
     await regenerateKeeping(req);
+    delete req.session.claimByDepartment;
     req.session.claimEmployeeId = Number(row.id);
     req.session.claimAt = Date.now();
     await saveSession(req);
@@ -723,12 +737,13 @@ export function registerClaimFormRoutes(app: Express) {
   app.get("/api/public/forms/me", wrap(async (req, res) => {
     const e = await claimant(req);
     if (!e) return res.status(401).json({ message: "Please enter your details again.", code: "CLAIMANT_REQUIRED" });
-    res.json({ employee: employeeSummary(e), claims: await claimsOfEmployee(Number(e.id)) });
+    res.json({ employee: employeeSummary(e), claims: await claimsOfEmployee(Number(e.id)), filledBy: filledByDepartment(req) });
   }));
 
   app.post("/api/public/forms/logout", wrap(async (req, res) => {
     delete req.session.claimEmployeeId;
     delete req.session.claimAt;
+    delete req.session.claimByDepartment;
     await saveSession(req);
     res.json({ ok: true });
   }));
@@ -852,7 +867,12 @@ export function registerClaimFormRoutes(app: Express) {
     if (!claim || claim.employeeId !== Number(e.id)) { res.status(404).json({ message: "Form not found." }); return null; }
     return { e, claim };
   };
-  const employeeActor = (e: EmployeeRow): Actor => ({ type: "employee", name: `${e.name} (${e.epid})` });
+  /** Who acts on the employee's form: the employee, or the department filling it for them */
+  const employeeActor = (e: EmployeeRow, req: Request): Actor => {
+    const by = req.session.claimByDepartment;
+    if (by) return { type: by.actorType, name: `${by.actorName}, on behalf of ${e.name} (${e.epid})` };
+    return { type: "employee", name: `${e.name} (${e.epid})` };
+  };
 
   // Start a form (kept as a draft until it is submitted)
   app.post("/api/public/forms/claims", wrap(async (req, res) => {
@@ -884,9 +904,9 @@ export function registerClaimFormRoutes(app: Express) {
     let id: number;
     try {
       const ins = await db.execute(sql`
-        INSERT INTO claim_forms (form_type, employee_id, epid, department_id, period_key, period_label, status, data, snapshot)
+        INSERT INTO claim_forms (form_type, employee_id, epid, department_id, period_key, period_label, status, data, snapshot, filled_by)
         VALUES (${formType}, ${e.id}, ${e.epid}, ${dept.id}, ${periodKey}, ${checked.periodLabel || null}, 'draft',
-                ${JSON.stringify(checked.data)}::jsonb, ${JSON.stringify(snapshotOf(e))}::jsonb)
+                ${JSON.stringify(checked.data)}::jsonb, ${JSON.stringify(snapshotOf(e))}::jsonb, ${filledByDepartment(req)})
         RETURNING id`);
       id = Number((ins.rows[0] as any).id);
     } catch (error: any) {
@@ -895,7 +915,7 @@ export function registerClaimFormRoutes(app: Express) {
     }
     const refNo = `${def.code}/${new Date().getFullYear()}/${String(id).padStart(6, "0")}`;
     await db.execute(sql`UPDATE claim_forms SET ref_no = ${refNo} WHERE id = ${id}`);
-    await logEvent(req, id, "created", null, "draft", employeeActor(e));
+    await logEvent(req, id, "created", null, "draft", employeeActor(e, req));
     res.status(201).json(forEmployee(await withDetail((await getClaim(id))!)));
   }));
 
@@ -924,7 +944,7 @@ export function registerClaimFormRoutes(app: Express) {
       WHERE id = ${claim.id} AND status IN ('draft', 'returned_employee') RETURNING id`);
     if (!r.rows.length) return res.status(409).json({ message: "This form can no longer be changed." });
     await db.execute(sql`UPDATE claim_form_files SET is_current = false WHERE claim_id = ${claim.id}`);
-    await logEvent(req, claim.id, "edited", claim.status, claim.status, employeeActor(e), `Revision ${claim.revision + 1}`);
+    await logEvent(req, claim.id, "edited", claim.status, claim.status, employeeActor(e, req), `Revision ${claim.revision + 1}`);
     res.json(forEmployee(await withDetail((await getClaim(claim.id))!)));
   }));
 
@@ -949,9 +969,9 @@ export function registerClaimFormRoutes(app: Express) {
     if (!m || !child) return res.status(400).json({ message: "Unknown upload." });
     if (m[1] === "marksheet" && !child.repeatReason) return res.status(400).json({ message: "A marksheet is needed only for a child who repeats a class." });
     if (!req.file) return res.status(400).json({ message: "Please choose the file (PDF, JPG or PNG, up to 10 MB)." });
-    await saveClaimFile(claim, kind, req.file, employeeActor(e).name);
+    await saveClaimFile(claim, kind, req.file, employeeActor(e, req).name);
     await logEvent(req, claim.id, m[1] === "marksheet" ? "marksheet_uploaded" : "school_certificate_uploaded", claim.status, claim.status,
-      employeeActor(e), child.name);
+      employeeActor(e, req), child.name);
     res.json(forEmployee(await withDetail((await getClaim(claim.id))!)));
   }));
 
@@ -963,8 +983,8 @@ export function registerClaimFormRoutes(app: Express) {
     if (!CLAIM_FORM_DEFS[claim.formType].needsUndertaking) return res.status(400).json({ message: "This form has no undertaking." });
     if (!EMPLOYEE_EDITABLE.includes(claim.status)) return res.status(409).json({ message: "This form can no longer be changed." });
     if (!req.file) return res.status(400).json({ message: "Please choose the signed undertaking (PDF, JPG or PNG, up to 10 MB)." });
-    await saveClaimFile(claim, "undertaking", req.file, employeeActor(e).name);
-    await logEvent(req, claim.id, "undertaking_uploaded", claim.status, claim.status, employeeActor(e));
+    await saveClaimFile(claim, "undertaking", req.file, employeeActor(e, req).name);
+    await logEvent(req, claim.id, "undertaking_uploaded", claim.status, claim.status, employeeActor(e, req));
     res.json(forEmployee(await withDetail((await getClaim(claim.id))!)));
   }));
 
@@ -983,7 +1003,7 @@ export function registerClaimFormRoutes(app: Express) {
     }
     const moved = await move(claim.id, EMPLOYEE_EDITABLE, "submitted", [sql`submitted_at = NOW()`, sql`return_reason = NULL`, sql`returned_by = NULL`]);
     if (!moved) return res.status(409).json({ message: "This form has already been submitted." });
-    await logEvent(req, claim.id, "submitted", claim.status, "submitted", employeeActor(e));
+    await logEvent(req, claim.id, "submitted", claim.status, "submitted", employeeActor(e, req));
     await notify("claim.submitted", [{ kind: "department", departmentId: claim.departmentId }], {
       title: `${def.shortTitle} claim form submitted`,
       text: `${e.name} (${e.epid}) has submitted the ${def.shortTitle} claim form ${claim.refNo}. After the signed form is received, upload it with the dispatch number and date.`,
@@ -998,7 +1018,7 @@ export function registerClaimFormRoutes(app: Express) {
     if (!own) return;
     const moved = await move(own.claim.id, ["draft", "submitted", "returned_employee"], "cancelled");
     if (!moved) return res.status(409).json({ message: "This form has already been sent to the Salary Section and cannot be cancelled here." });
-    await logEvent(req, own.claim.id, "cancelled", own.claim.status, "cancelled", employeeActor(own.e));
+    await logEvent(req, own.claim.id, "cancelled", own.claim.status, "cancelled", employeeActor(own.e, req));
     res.json(forEmployee(await withDetail(moved)));
   }));
 
@@ -1040,6 +1060,47 @@ export function registerClaimFormRoutes(app: Express) {
       SELECT COUNT(*)::int AS n FROM claim_forms
       WHERE department_id = ${Number(req.params.departmentId)} AND status IN ('submitted', 'returned_department')`);
     res.json({ pending: Number((r.rows[0] as any).n), enabled: await claimFormsEnabled() });
+  }));
+
+  // Fill a form for an employee (who cannot fill it online): first find the employee.
+  // Only the employees whose forms this department certifies.
+  app.get("/api/departments/:departmentId/claim-forms/employees", wrap(async (req, res) => {
+    const departmentId = Number(req.params.departmentId);
+    const q = clean(req.query.q).slice(0, 60);
+    if (q.length < 2) return res.json([]);
+    const like = `%${q.replace(/[%_\\]/g, "")}%`;
+    const r = await db.execute(sql`
+      ${EMPLOYEE_SELECT}
+      WHERE e.is_active = 'active' AND COALESCE(h.id, e.department_id) = ${departmentId}
+        AND (e.epid = ${q} OR e.name ILIKE ${like})
+      ORDER BY e.name LIMIT 20`);
+    res.json((r.rows as any[] as EmployeeRow[]).map((e) => ({
+      epid: e.epid, name: e.name, designation: e.designation, eligible: !separateCheque(e),
+    })));
+  }));
+
+  // Open the employee's forms in this login (the public forms page then works for them,
+  // and everything done there is recorded as done by this department login)
+  app.post("/api/departments/:departmentId/claim-forms/fill-for", wrap(async (req, res) => {
+    const departmentId = Number(req.params.departmentId);
+    if (!(await claimFormsEnabled())) return res.status(403).json({ message: "Online forms are not open at present." });
+    const epid = clean(req.body?.epid);
+    if (!/^\d{5}$/.test(epid)) return res.status(400).json({ message: "Please choose the employee." });
+    const e = (await db.execute(sql`${EMPLOYEE_SELECT} WHERE e.epid = ${epid} AND e.is_active = 'active' ORDER BY e.id LIMIT 1`)).rows[0] as any as EmployeeRow | undefined;
+    if (!e || certifyingDepartment(e).id !== departmentId) {
+      return res.status(404).json({ message: "This employee's forms are not certified by your department." });
+    }
+    if (separateCheque(e)) return res.status(403).json({ message: NOT_ELIGIBLE });
+    const actor = await departmentActor(req, departmentId);
+    req.session.claimEmployeeId = Number(e.id);
+    req.session.claimAt = Date.now();
+    req.session.claimByDepartment = {
+      departmentId,
+      actorType: actor.type === "admin" ? "admin" : actor.type === "staff" ? "staff" : "department",
+      actorName: actor.name,
+    };
+    await saveSession(req);
+    res.json({ ok: true, employee: employeeSummary(e) });
   }));
 
   app.get("/api/departments/:departmentId/claim-forms/:claimId", wrap(async (req, res) => {
