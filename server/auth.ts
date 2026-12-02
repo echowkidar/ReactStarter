@@ -14,6 +14,7 @@ import connectPgSimple from "connect-pg-simple";
 import crypto from "crypto";
 import { sql } from "drizzle-orm";
 import { db, pool } from "./db";
+import { isSectionLoginCode } from "../shared/sections";
 
 declare module "express-session" {
   interface SessionData {
@@ -382,9 +383,26 @@ async function departmentMayAccess(req: Request, deptId: number): Promise<boolea
   return true;
 }
 
-/** Mailbox for an admin: only their own (userId is the admin's email) */
+// Same rules as client/src/lib/admin-access.ts — keep both in sync.
+/** Admins who only look at Documents, LPC and Contacts (they may still add a document) */
+const LOOK_ONLY_ADMINS = ["nasir@amu.ac.in"];
+const LOOK_ONLY_PATHS = [/^\/api\/documents(?:\/|$)/, /^\/api\/admin\/lpc(?:\/|$)/, /^\/api\/admin\/department-contacts(?:\/|$)/];
+/** Salary Section work — not for the Accounts / Bill / Students section logins */
+const SALARY_SECTION_ONLY = [/^\/api\/admin\/lpc(?:\/|$)/, /^\/api\/admin\/claim-forms(?:\/|$)/];
+
+function isLookOnlyAdmin(admin: any): boolean {
+  return LOOK_ONLY_ADMINS.includes(String(admin?.email || "").trim().toLowerCase());
+}
+function isAddingDocument(req: Request): boolean {
+  return req.method === "POST" && req.path === "/api/documents";
+}
+
+/** Mailbox for an admin: only their own (userId is the admin's email); per-admin page rules */
 function adminMayAccess(req: Request, admin: any): boolean {
   const p = req.path;
+  const write = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
+  if (isLookOnlyAdmin(admin) && write && !isAddingDocument(req) && LOOK_ONLY_PATHS.some((re) => re.test(p))) return false;
+  if (admin.role === "salary" && isSectionLoginCode(admin.userCode) && SALARY_SECTION_ONLY.some((re) => re.test(p))) return false;
   if (p.startsWith("/api/email/") || p === "/api/user-email") {
     const src = { ...(req.query || {}), ...(req.body || {}) } as any;
     if (String(src.userType) === "admin" && String(src.userId) !== String(admin.email)) return false;
@@ -403,7 +421,8 @@ export async function apiAuthGate(req: Request, res: Response, next: NextFunctio
       if (req.path.startsWith("/api/admin/")) return verifyAdminSession(req, res, next);
       // View-only (VEW) admins cannot change anything elsewhere either
       if (admin.userCode === "VEW" && ["POST", "PUT", "PATCH", "DELETE"].includes(req.method)
-          && !VEW_WRITE_ALLOWED.some((re) => re.test(req.path))) {
+          && !VEW_WRITE_ALLOWED.some((re) => re.test(req.path))
+          && !(isLookOnlyAdmin(admin) && isAddingDocument(req))) {
         return forbidden(res, "Forbidden: View-only access");
       }
       return next();

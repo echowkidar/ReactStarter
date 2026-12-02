@@ -10,6 +10,12 @@
 //   • Tickets                – not for view-only (VEW) admins / qasim@amu.ac.in
 //   • Notices                – not for view-only (VEW) admins
 //   • Email, Documents, LPC, Dak – everyone
+//   • LPC, Claim Forms       – not for the Accounts / Bill / Students section logins
+//   • nasir@amu.ac.in        – only looks at Documents, LPC and Contacts; may add a document,
+//                              not edit or delete (server/auth.ts enforces the same)
+
+/** Admins who only look at Documents, LPC and Contacts (they may still add a document) */
+const LOOK_ONLY_ADMINS = ["nasir@amu.ac.in"];
 
 export type AdminAccess = {
   email: string;
@@ -17,6 +23,8 @@ export type AdminAccess = {
   isSalaryAdmin: boolean;
   isViewOnly: boolean;
   isQasim: boolean;
+  /** Documents / LPC / Contacts: look only (Documents: may still add) */
+  isLookOnly: boolean;
   detailedView: boolean;
   users: boolean;
   settings: boolean;
@@ -47,6 +55,7 @@ export function getAdminAccess(): AdminAccess {
     isSalaryAdmin,
     isViewOnly,
     isQasim,
+    isLookOnly: LOOK_ONLY_ADMINS.includes(email.trim().toLowerCase()),
     detailedView: !isQasim,
     users: fullSuper,
     settings: fullSuper,

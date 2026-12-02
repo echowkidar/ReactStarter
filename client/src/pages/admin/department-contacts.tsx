@@ -15,6 +15,7 @@ import {
     ArrowLeft, Search, Download, Plus, Pencil, Trash2, Phone, UserCheck, Mail
 } from "lucide-react";
 import { useState, useMemo } from "react";
+import { getAdminAccess } from "@/lib/admin-access";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -43,6 +44,7 @@ interface DepartmentContact {
 }
 
 export default function DepartmentContacts() {
+    const isLookOnly = getAdminAccess().isLookOnly;
     const [, setLocation] = useLocation();
     const { toast } = useToast();
 
@@ -286,6 +288,7 @@ export default function DepartmentContacts() {
                                 </Badge>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
+                                {!isLookOnly && (
                                 <Button
                                     variant="default"
                                     size="sm"
@@ -294,6 +297,7 @@ export default function DepartmentContacts() {
                                 >
                                     <Plus className="h-4 w-4" /> Add Contact
                                 </Button>
+                                )}
                                 <Button variant="outline" size="sm" onClick={handleDownload} className="flex items-center gap-2">
                                     <Download className="h-4 w-4" /> CSV
                                 </Button>
@@ -335,7 +339,7 @@ export default function DepartmentContacts() {
                                         <TableHead>Internal Phone</TableHead>
                                         <TableHead>Email</TableHead>
                                         <TableHead>Notes</TableHead>
-                                        <TableHead className="w-[100px] text-center">Actions</TableHead>
+                                        {!isLookOnly && <TableHead className="w-[100px] text-center">Actions</TableHead>}
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
@@ -383,7 +387,7 @@ export default function DepartmentContacts() {
                                             <TableCell className="text-sm text-muted-foreground max-w-[150px] truncate" title={contact.notes || ""}>
                                                 {contact.notes || "—"}
                                             </TableCell>
-                                            <TableCell className="text-center">
+                                            {!isLookOnly && <TableCell className="text-center">
                                                 <div className="flex items-center justify-center gap-1">
                                                     <Button
                                                         variant="ghost"
@@ -404,12 +408,12 @@ export default function DepartmentContacts() {
                                                         <Trash2 className="h-3.5 w-3.5" />
                                                     </Button>
                                                 </div>
-                                            </TableCell>
+                                            </TableCell>}
                                         </TableRow>
                                     ))}
                                     {filteredContacts.length === 0 && (
                                         <TableRow>
-                                            <TableCell colSpan={10} className="text-center py-12 text-muted-foreground">
+                                            <TableCell colSpan={isLookOnly ? 9 : 10} className="text-center py-12 text-muted-foreground">
                                                 {contacts.length === 0
                                                     ? "No contacts added yet. Click \"Add Contact\" to get started."
                                                     : "No contacts match your search."}

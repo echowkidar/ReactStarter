@@ -27,6 +27,7 @@ import AdminHeader from "@/components/layout/admin-header";
 import Loading from "@/components/layout/loading";
 import { Plus, Search, FileImage, ArrowLeft, Trash2, Pencil } from "lucide-react";
 import { format } from "date-fns";
+import { getAdminAccess } from "@/lib/admin-access";
 import { Document, Department } from "@shared/schema";
 
 // Helper function for image compression
@@ -96,6 +97,7 @@ const compressImage = async (file: File, maxWidthHeight = 800, quality = 0.7): P
 };
 
 export default function AdminDocuments() {
+    const isLookOnly = getAdminAccess().isLookOnly;
     const { toast } = useToast();
     const [, setLocation] = useLocation();
     const [isAddingDocument, setIsAddingDocument] = useState(false);
@@ -662,8 +664,8 @@ export default function AdminDocuments() {
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                             {currentPageDocuments.map((doc) => (
                                 <div key={doc.id} className="border rounded-lg overflow-hidden shadow-sm hover:shadow-md transition-shadow relative group">
-                                    {/* Action buttons - visible on hover */}
-                                    <div className="absolute top-2 right-2 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    {/* Action buttons - visible on hover (not for look-only admins) */}
+                                    {!isLookOnly && <div className="absolute top-2 right-2 z-10 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                                         <Button
                                             size="icon"
                                             variant="secondary"
@@ -687,7 +689,7 @@ export default function AdminDocuments() {
                                         >
                                             <Trash2 className="h-4 w-4" />
                                         </Button>
-                                    </div>
+                                    </div>}
 
                                     <div className="aspect-video overflow-hidden bg-gray-100">
                                         <a href={doc.imageUrl} target="_blank" rel="noopener noreferrer">

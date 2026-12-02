@@ -57,6 +57,7 @@ import {
   Info,
 } from "lucide-react";
 import { format } from "date-fns";
+import { getAdminAccess } from "@/lib/admin-access";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 interface LpcRecord {
@@ -171,7 +172,8 @@ export default function AdminLPC() {
   const { toast } = useToast();
   const adminInfo = JSON.parse(localStorage.getItem("admin") || "{}");
   const adminType = localStorage.getItem("adminType");
-  const canManageLPC = adminType === "super" || adminType === "salary" || adminInfo.email === "qasim@amu.ac.in";
+  const canManageLPC = (adminType === "super" || adminType === "salary" || adminInfo.email === "qasim@amu.ac.in")
+    && !getAdminAccess().isLookOnly;
 
   const [search, setSearch] = useState("");
   const [reviewOpen, setReviewOpen] = useState(false);
