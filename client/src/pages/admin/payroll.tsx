@@ -247,8 +247,8 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       </div>
 
       {/* Month-end work first, so it is reached without scrolling past every department */}
-      <ChequesAndRelease section={section} ym={ym} />
       <MonthlyFiles section={section} ym={ym} />
+      <ChequesAndRelease section={section} ym={ym} />
 
       <Card>
         <CardContent className="p-0 overflow-x-auto">
@@ -402,31 +402,33 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
               ))}
             </dl>
 
-            <div className="space-y-2">
-              {lists.map((l) => l.rows.length > 0 && (
-                <div key={l.key} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
-                  <button type="button" aria-expanded={openList === l.key} onClick={() => setOpenList(openList === l.key ? null : l.key)}
-                    className="flex items-center gap-1 text-sm font-medium text-amber-900">
-                    {openList === l.key ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                    <AlertTriangle className="h-4 w-4" /> {l.title} ({l.rows.length})
-                  </button>
-                  {openList === l.key && (
-                    <ul className="mt-2 text-sm columns-1 md:columns-3">
-                      {l.rows.map((e) => <li key={e.epid}><span className="font-mono">{e.epid}</span> {e.name}</li>)}
-                    </ul>
-                  )}
+            {lists.some((l) => l.rows.length > 0) && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {lists.map((l) => l.rows.length > 0 && (
+                    <button key={l.key} type="button" aria-expanded={openList === l.key} onClick={() => setOpenList(openList === l.key ? null : l.key)}
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900">
+                      {openList === l.key ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                      <AlertTriangle className="h-3.5 w-3.5" /> {l.title} ({l.rows.length})
+                    </button>
+                  ))}
                 </div>
-              ))}
-            </div>
+                {lists.filter((l) => l.key === openList && l.rows.length > 0).map((l) => (
+                  <ul key={l.key} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm columns-1 md:columns-3">
+                    {l.rows.map((e) => <li key={e.epid}><span className="font-mono">{e.epid}</span> {e.name}</li>)}
+                  </ul>
+                ))}
+              </div>
+            )}
           </>
         )}
 
         <TooltipProvider delayDuration={150}>
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {[{ title: "Register", tone: "sky" as Tone, files: [registerFile] }, ...groups].map((g) => (
-              <div key={g.title} className="rounded-lg border border-slate-200 p-2 dark:border-slate-700">
-                <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{g.title}</p>
-                <div className="space-y-1">
+              <div key={g.title} className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{g.title}</span>
+                <div className="flex flex-wrap gap-1.5">
                   {g.files.map((f) => (
                     <DownloadTile key={f.name} tone={g.tone} file={f} busy={downloading === f.name}
                       disabled={isLoading || !!downloading || (f.name === "register.xlsx" ? anyRoll === 0 : passed === 0)}
@@ -464,16 +466,16 @@ function DownloadTile({ file, tone, busy, disabled, onClick }: { file: DownloadF
       <TooltipTrigger asChild>
         <button type="button" onClick={onClick} disabled={disabled} aria-busy={busy} aria-label={`${file.label} — ${file.hint}`}
           data-testid={`download-${file.name}`}
-          className={`group flex h-9 w-full items-center gap-2 rounded-md border border-transparent px-1.5 text-left transition-[background-color,border-color] duration-150
-            hover:bg-slate-100 ${t.hover} dark:hover:bg-slate-800
+          className={`group inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white pl-1 pr-2 text-left shadow-sm transition-[background-color,border-color] duration-150
+            hover:bg-slate-50 ${t.hover} dark:border-slate-700 dark:bg-slate-800/60 dark:hover:bg-slate-800
             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
             disabled:pointer-events-none disabled:opacity-50`}>
-          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md ring-1 ring-inset ${t.icon}`}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Icon className="h-4 w-4" />}
+          <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded ring-1 ring-inset ${t.icon}`}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800 dark:text-slate-100">{file.label}</span>
+          <span className="whitespace-nowrap text-xs font-medium text-slate-800 dark:text-slate-100">{file.label}</span>
           <span className="rounded border border-slate-200 px-1 font-mono text-[10px] leading-4 text-slate-500 dark:border-slate-600 dark:text-slate-400">{ext}</span>
-          <Download className="h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-slate-700 dark:group-hover:text-slate-200" />
+          <Download className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-y-0.5 group-hover:text-slate-700 dark:group-hover:text-slate-200" />
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs text-xs">{file.hint}</TooltipContent>
