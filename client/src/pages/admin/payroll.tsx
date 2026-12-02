@@ -388,15 +388,15 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
               <StatusBadge status="finalised" /> <b>{data.rolls.finalised || 0}</b>
               <StatusBadge status="draft" /> <b>{data.rolls.draft || 0}</b>
             </div>
-            <dl className="flex flex-wrap rounded-lg border border-slate-200 bg-slate-50 text-xs dark:border-slate-700 dark:bg-slate-900/40">
+            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200 text-xs sm:grid-cols-5 xl:grid-cols-10 dark:border-slate-700 dark:bg-slate-700">
               {([
                 ["Employees (passed)", num(data.employees)], ["Gross", inr(t.gross)], ["Net", inr(t.net)],
                 ["Employee EPF", inr(t.epf)], ["Employee ESI", inr(t.esi)], ["MAS", inr(t.mas)],
                 ["Employer EPF", inr(t.er_epf_total)], ["Employer ESI", inr(t.er_esi)],
                 ["EPF members", num(data.epfMembers)], ["ESI members", num(data.esiMembers)],
               ] as [string, string][]).map(([k, v]) => (
-                <div key={k} className="flex flex-col px-3 py-1.5 border-r border-slate-200 last:border-r-0 dark:border-slate-700">
-                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">{k}</dt>
+                <div key={k} className="flex min-w-0 flex-col bg-slate-50 px-3 py-1.5 dark:bg-slate-900">
+                  <dt className="truncate text-[11px] text-slate-500 dark:text-slate-400">{k}</dt>
                   <dd className="font-semibold tabular-nums text-slate-800 dark:text-slate-100">{v}</dd>
                 </div>
               ))}
