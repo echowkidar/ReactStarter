@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, ArrowLeft, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, Info, Landmark, Loader2, Pencil, Printer, ReceiptText, Settings } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pencil, Printer, ReceiptText, Scale, Settings, ShieldCheck } from "lucide-react";
 import { getAdminAccess, useAdminSection } from "@/lib/admin-access";
 import { sectionLabel, fundWorkMonth } from "@shared/sections";
 import { calculateLine, WAGE_CATEGORY_LABELS, type StatutorySet, type WageCategory } from "@shared/wagePayroll";
@@ -342,21 +342,25 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
     catch (e: any) { toast({ title: "Not downloaded", description: e.message, variant: "destructive" }); }
     setDownloading("");
   };
-  const files = [
-    { name: "cashbook.xlsx", label: "Cash-Book Wise", icon: FileSpreadsheet,
-      hint: "For the cash book: one row per fund (Payment Code) with its amount and cheque number(s)" },
-    { name: "bankwise.xlsx", label: "Bank-Wise (letter per branch)", icon: Landmark,
-      hint: "Excel letter to each bank branch: cheque no. at the top, then Emp ID, name, account no. and net amount" },
-    { name: "bank-advice.pdf", label: "Bank Advice (PDF, per branch)", icon: FileText,
-      hint: "The same bank letter as a printable PDF, to send with each branch's cheque" },
-    { name: "esi.xlsx", label: "ESI / EPF sheet", icon: FileSpreadsheet,
-      hint: "Each member's EPF and ESI (employee + employer share) with the cheque; also the sheet for the ESIC portal upload" },
-    { name: "ecr.txt", label: "EPF return file — EPFO portal upload (ECR)", icon: FileText,
-      hint: "Upload this .txt on the EPFO Unified Portal (employer login) every month to file the EPF return and make the EPF challan" },
-    { name: "liability.xlsx", label: "Employer liability", icon: FileSpreadsheet,
-      hint: "Employer's EPF + ESI share per fund: what each fund must hold over and above the wages" },
-    { name: "bank.xlsx", label: "Bank payment sheet", icon: Landmark,
-      hint: "Branch-wise list of every payment (all details), with a summary of the cheques" },
+  const groups: { title: string; tone: Tone; files: DownloadFile[] }[] = [
+    { title: "Payment & bank", tone: "emerald", files: [
+      { name: "cashbook.xlsx", label: "Cash-Book Wise", icon: BookOpenCheck,
+        hint: "For the cash book: one row per fund (Payment Code) with its amount and cheque number(s)." },
+      { name: "bankwise.xlsx", label: "Bank-Wise letter", icon: Landmark,
+        hint: "Excel letter to each bank branch: cheque at the top, then Emp ID, name, account no. and net amount." },
+      { name: "bank-advice.pdf", label: "Bank Advice", icon: Printer,
+        hint: "The same bank letter as a printable PDF, to send with each branch's cheque." },
+      { name: "bank.xlsx", label: "Bank payment sheet", icon: Banknote,
+        hint: "Branch-wise list of every payment with all details, and a summary of the cheques." },
+    ] },
+    { title: "EPF & ESI", tone: "violet", files: [
+      { name: "esi.xlsx", label: "ESI / EPF sheet", icon: ShieldCheck,
+        hint: "Each member's EPF and ESI (employee + employer) with the cheque; also the ESIC portal upload sheet." },
+      { name: "ecr.txt", label: "EPF return file (ECR)", icon: FileUp,
+        hint: "Upload on the EPFO Unified Portal (employer login) every month to file the EPF return and make the challan." },
+      { name: "liability.xlsx", label: "Employer liability", icon: Scale,
+        hint: "Employer's EPF + ESI share per fund: what each fund must hold over and above the wages." },
+    ] },
   ];
   const lists = [
     { key: "uan", title: "Missing UAN", rows: data?.missingUan || [] },
@@ -414,23 +418,69 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
           </>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" disabled={isLoading || anyRoll === 0}
-            title="Every employee with Basic, VDA, Gross, EPF, ESI, MAS, total deductions, net payable and employer's share, with totals and a summary per fund (all rolls of the month)"
-            onClick={() => get("register.xlsx")}>
-            {downloading === "register.xlsx" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileSpreadsheet className="h-4 w-4 mr-2" />}
-            Pay Register (deductions &amp; payments)
-          </Button>
-          {files.map((f) => (
-            <Button key={f.name} variant="outline" disabled={isLoading || passed === 0 || !!downloading}
-              onClick={() => get(f.name)} title={f.hint}>
-              {downloading === f.name ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <f.icon className="h-4 w-4 mr-2" />} {f.label}
-            </Button>
+        <div className="space-y-4">
+          <div>
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Register</p>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <DownloadTile tone="sky" busy={downloading === "register.xlsx"} disabled={isLoading || anyRoll === 0 || !!downloading}
+                onClick={() => get("register.xlsx")}
+                file={{ name: "register.xlsx", label: "Pay Register", icon: FileSpreadsheet,
+                  hint: "Every employee with earnings, deductions, net and employer's share — all rolls of the month, with their status." }} />
+            </div>
+          </div>
+          {groups.map((g) => (
+            <div key={g.title}>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{g.title}</p>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {g.files.map((f) => (
+                  <DownloadTile key={f.name} tone={g.tone} file={f} busy={downloading === f.name}
+                    disabled={isLoading || passed === 0 || !!downloading} onClick={() => get(f.name)} />
+                ))}
+              </div>
+            </div>
           ))}
         </div>
         {!isLoading && passed === 0 && <p className="text-sm text-slate-500">No roll has been passed for payment this month, so there is nothing to download yet.</p>}
       </CardContent>
     </Card>
+  );
+}
+
+// ── Download tile (monthly files) ──────────────────────────────────────────────
+type Tone = "sky" | "emerald" | "violet";
+type DownloadFile = { name: string; label: string; hint: string; icon: React.ComponentType<{ className?: string }> };
+const TONES: Record<Tone, { icon: string; hover: string }> = {
+  sky: { icon: "bg-sky-100 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30",
+    hover: "hover:border-sky-300 dark:hover:border-sky-500/50" },
+  emerald: { icon: "bg-emerald-100 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30",
+    hover: "hover:border-emerald-300 dark:hover:border-emerald-500/50" },
+  violet: { icon: "bg-violet-100 text-violet-700 ring-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:ring-violet-500/30",
+    hover: "hover:border-violet-300 dark:hover:border-violet-500/50" },
+};
+
+function DownloadTile({ file, tone, busy, disabled, onClick }: { file: DownloadFile; tone: Tone; busy: boolean; disabled: boolean; onClick: () => void }) {
+  const ext = file.name.split(".").pop()!.toUpperCase();
+  const Icon = file.icon;
+  const t = TONES[tone];
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} title={file.hint} aria-busy={busy}
+      data-testid={`download-${file.name}`}
+      className={`group relative flex w-full items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-[transform,box-shadow,border-color] duration-200
+        hover:-translate-y-0.5 hover:shadow-md ${t.hover}
+        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900
+        disabled:pointer-events-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/60`}>
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${t.icon}`}>
+        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Icon className="h-5 w-5" />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">{file.label}</span>
+          <span className="rounded border border-slate-200 px-1.5 py-px font-mono text-[10px] font-medium leading-4 text-slate-500 dark:border-slate-600 dark:text-slate-400">{ext}</span>
+        </span>
+        <span className="mt-0.5 line-clamp-2 block text-xs leading-snug text-slate-500 dark:text-slate-400">{file.hint}</span>
+      </span>
+      <Download className="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 group-hover:translate-y-0.5 group-hover:text-slate-700 dark:group-hover:text-slate-200" />
+    </button>
   );
 }
 
