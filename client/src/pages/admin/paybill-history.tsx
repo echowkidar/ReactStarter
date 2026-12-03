@@ -432,8 +432,8 @@ function PaybillHistory() {
                         <td className="p-2 text-xs whitespace-nowrap"><div>{r.d_ast}</div><div className="text-muted-foreground">{r.sal_no}</div></td>
                         <td className="p-2 text-xs whitespace-nowrap">{fmtDate(r.full_pay_fdate)}{r.full_pay_tdate ? ` – ${fmtDate(r.full_pay_tdate)}` : ""}</td>
                         <td className="p-2 text-right tabular-nums">
-                          {money(r.basic_cal ?? r.basic_sal)}
-                          {r.basic_cal !== null && r.basic_sal !== null && r.basic_cal !== r.basic_sal && (
+                          {money(r.basic_cal)}
+                          {r.basic_sal !== null && r.basic_cal !== r.basic_sal && (
                             <div className="text-[10px] text-muted-foreground" title="Monthly basic rate">rate {money(r.basic_sal)}</div>
                           )}
                         </td>
