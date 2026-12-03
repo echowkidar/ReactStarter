@@ -1,4 +1,4 @@
-// Paybill History — the app's copy of Oracle T_PAYBILL_HIST + T_PAYBILL_HIST_ARCHIVE.
+// History — the app's copy of Oracle T_PAYBILL_HIST + T_PAYBILL_HIST_ARCHIVE.
 // Server side: server/paybillSync.ts. Reached from Settings → Sync; needs the Settings PIN.
 // Oracle is only read (through the read-only oracle-sync container).
 import React, { useEffect, useMemo, useState } from "react";
@@ -31,6 +31,9 @@ type Row = {
   basic_sal: number | null; npa: number | null; da: number | null; hra: number | null; ta: number | null;
   pat_care: number | null; nursing: number | null; annual: number | null; d_ast: string | null;
   full_pay_fdate: string | null; full_pay_tdate: string | null; sal_no: string | null; grade_pay: number | null; sal_flag: string | null;
+  gross_earn: number | null; net_sal: number | null; conv_alw: number | null;
+  oth_pay_code1: string | null; oth_pay_amt1: number | null; oth_pay_code2: string | null; oth_pay_amt2: number | null;
+  oth_pay_code3: string | null; oth_pay_amt3: number | null; oth_pay_code4: string | null; oth_pay_amt4: number | null;
 };
 type Run = {
   id: number; kind: "new" | "check"; status: "running" | "done" | "report" | "applied" | "failed";
@@ -39,7 +42,7 @@ type Run = {
 };
 type Status = {
   job: { runId: number; kind: string; step: string; done: number; total: number; startedAt: string } | null;
-  stats: { months: number; rows: number; first_ym: number | null; last_ym: number | null; last_sync: string | null };
+  stats: { months: number; rows: number; first_ym: number | null; last_ym: number | null; last_sync: string | null; old_months?: number };
   runs: Run[];
 };
 type Opt = { value: string; count: number };
@@ -65,15 +68,26 @@ const CAT_NAME: Record<string, string> = { P: "Teaching", Q: "Non-Teaching" };
 
 const FIELD_LABELS: Record<string, string> = {
   cat_code: "Cat code", emp_cat: "Category", desig_code: "Designation", deptt: "Department", basic_sal: "Basic",
-  npa: "NPA", da: "DA", hra: "HRA", ta: "TA", pat_care: "Patient care", nursing: "Nursing", annual: "Annual",
+  npa: "NPA", da: "DA", hra: "HRA", ta: "TA", pat_care: "PCA (patient care)", nursing: "Nursing", annual: "Annual",
   d_ast: "D.Ast", full_pay_fdate: "Full pay from", full_pay_tdate: "Full pay to", sal_no: "Register",
-  grade_pay: "Grade pay", sal_flag: "Sal flag",
+  grade_pay: "Grade pay", sal_flag: "Sal flag", gross_earn: "Gross", net_sal: "Net", conv_alw: "Conveyance",
+  oth_pay_code1: "Other pay 1 code", oth_pay_amt1: "Other pay 1", oth_pay_code2: "Other pay 2 code", oth_pay_amt2: "Other pay 2",
+  oth_pay_code3: "Other pay 3 code", oth_pay_amt3: "Other pay 3", oth_pay_code4: "Other pay 4 code", oth_pay_amt4: "Other pay 4",
 };
-const AMOUNT_COLS = ["basic_sal", "npa", "da", "hra", "ta", "pat_care", "nursing", "annual", "grade_pay"] as const;
+const AMOUNT_COLS = ["basic_sal", "npa", "da", "hra", "ta", "pat_care", "nursing", "annual", "grade_pay", "conv_alw"] as const;
+/** Gross, deductions and net */
+const MONEY_COLS: readonly string[] = [...AMOUNT_COLS, "gross_earn", "net_sal", "oth_pay_amt1", "oth_pay_amt2", "oth_pay_amt3", "oth_pay_amt4"];
+/** Deductions are not copied: gross − net */
+const dedOf = (gross: number | null | undefined, net: number | null | undefined) =>
+  gross === null || gross === undefined || net === null || net === undefined ? null : Math.round((gross - net) * 100) / 100;
+/** The four "other pay" code + amount pairs that have an amount */
+const otherPays = (r: Row) => ([1, 2, 3, 4] as const)
+  .map((i) => ({ code: r[`oth_pay_code${i}`], amt: r[`oth_pay_amt${i}`] }))
+  .filter((x) => x.amt);
 const COMPARE_COLS = ["desig_code", "deptt", "d_ast", "sal_no", "emp_cat", ...AMOUNT_COLS] as const;
 const valueOf = (field: string, v: any) =>
   v === null || v === undefined || v === "" ? "—" : field.endsWith("date") ? fmtDate(String(v)) :
-    (AMOUNT_COLS as readonly string[]).includes(field) ? money(Number(v)) : String(v);
+    MONEY_COLS.includes(field) ? money(Number(v)) : String(v);
 
 const PAGE_SIZES = [50, 100, 200, 500];
 const SORTS = [
@@ -82,6 +96,8 @@ const SORTS = [
   { value: "ecode", label: "ECODE" },
   { value: "dast", label: "Dealing assistant" },
   { value: "basic_desc", label: "Basic (high → low)" },
+  { value: "gross_desc", label: "Gross (high → low)" },
+  { value: "net_desc", label: "Net (high → low)" },
 ];
 type Filters = {
   q: string; from: string; to: string; salCode: string; dAst: string; deptt: string; desig: string;
@@ -230,8 +246,11 @@ function PaybillHistory() {
         Designation: desigName(x.desig_code), "Desig code": x.desig_code || "", Department: deptName(x.deptt), "Dept code": x.deptt || "",
         "D.Ast": x.d_ast || "", Register: x.sal_no || "", Category: CAT_NAME[x.emp_cat || ""] || x.emp_cat || "", "Cat code": x.cat_code || "",
         "Full pay from": fmtDate(x.full_pay_fdate), "Full pay to": fmtDate(x.full_pay_tdate),
-        Basic: x.basic_sal, NPA: x.npa, DA: x.da, HRA: x.hra, TA: x.ta, "Patient care": x.pat_care, Nursing: x.nursing,
-        Annual: x.annual, "Grade pay": x.grade_pay, "Sal flag": x.sal_flag || "", Table: x.src === "A" ? "Archive" : "Hist",
+        Basic: x.basic_sal, NPA: x.npa, DA: x.da, HRA: x.hra, TA: x.ta, "PCA (patient care)": x.pat_care, Nursing: x.nursing,
+        Annual: x.annual, "Grade pay": x.grade_pay, Conveyance: x.conv_alw,
+        "Other pay 1 code": x.oth_pay_code1 || "", "Other pay 1": x.oth_pay_amt1, "Other pay 2 code": x.oth_pay_code2 || "", "Other pay 2": x.oth_pay_amt2,
+        "Other pay 3 code": x.oth_pay_code3 || "", "Other pay 3": x.oth_pay_amt3, "Other pay 4 code": x.oth_pay_code4 || "", "Other pay 4": x.oth_pay_amt4,
+        Gross: x.gross_earn, Deductions: dedOf(x.gross_earn, x.net_sal), Net: x.net_sal, "Sal flag": x.sal_flag || "", Table: x.src === "A" ? "Archive" : "Hist",
       }));
       const ws = XLSX.utils.json_to_sheet(data);
       ws["!cols"] = Object.keys(data[0]).map((k) => ({ wch: Math.min(30, Math.max(8, k.length + 2)) }));
@@ -266,7 +285,13 @@ function PaybillHistory() {
                 <div className="font-medium flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-green-600" />
                   {stats!.rows.toLocaleString("en-IN")} paybill rows · {stats!.months} months · {ymLabel(stats!.first_ym)} – {ymLabel(stats!.last_ym)}
                 </div>
-                <p className="text-muted-foreground">Copied from Oracle T_PAYBILL_HIST and T_PAYBILL_HIST_ARCHIVE · last copy {fmtWhen(stats!.last_sync)}. Oracle is only read, never changed.</p>
+                <p className="text-muted-foreground">Copied from the Oracle paybill (current and archive) · last copy {fmtWhen(stats!.last_sync)}. Oracle is only read, never changed.</p>
+                {!!stats!.old_months && (
+                  <p className="text-amber-700">
+                    {stats!.old_months} months were copied before Gross / Deductions / Net were added, so those amounts are empty there.
+                    Update the sync container, then press “Add new months” once: it copies those months again (about 8 minutes).
+                  </p>
+                )}
               </>
             ) : (
               <>
@@ -292,7 +317,7 @@ function PaybillHistory() {
               <SearchCheck className="h-4 w-4 mr-2" /> Check changes
             </Button>
             <Button onClick={() => start("new-months")} disabled={!!job || busy}
-              title="Copy the months Oracle has that are not here yet">
+              title="Copy the months Oracle has that are not here yet (and months copied before Gross / Net were added)">
               <DownloadCloud className="h-4 w-4 mr-2" /> Add new months
             </Button>
           </div>
@@ -358,7 +383,11 @@ function PaybillHistory() {
               {result && (
                 <div className="text-sm text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
                   <span><b className="text-foreground">{result.total.toLocaleString("en-IN")}</b> rows · {result.employees.toLocaleString("en-IN")} employees</span>
-                  {(["basic_sal", "da", "hra", "ta", "npa"] as const).map((k) => result.totals[k] ? (
+                  {(["gross_earn", "net_sal"] as const).map((k) => result.totals[k] ? (
+                    <span key={k}>{FIELD_LABELS[k]} ₹{money(result.totals[k])}</span>
+                  ) : null)}
+                  {dedOf(result.totals.gross_earn, result.totals.net_sal) ? <span>Deductions ₹{money(dedOf(result.totals.gross_earn, result.totals.net_sal))}</span> : null}
+                  {(["basic_sal", "da", "hra", "ta", "npa", "conv_alw"] as const).map((k) => result.totals[k] ? (
                     <span key={k}>{FIELD_LABELS[k]} ₹{money(result.totals[k])}</span>
                   ) : null)}
                   {search.isFetching && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -376,11 +405,13 @@ function PaybillHistory() {
                     <th className="p-2">D.Ast · Register</th><th className="p-2">Full pay</th>
                     <th className="p-2 text-right">Basic</th><th className="p-2 text-right">NPA</th><th className="p-2 text-right">DA</th>
                     <th className="p-2 text-right">HRA</th><th className="p-2 text-right">TA</th><th className="p-2 text-right">Other</th>
+                    <th className="p-2 text-right">Gross</th><th className="p-2 text-right">Ded.</th><th className="p-2 text-right">Net</th>
                   </tr>
                 </thead>
                 <tbody>
                   {result?.rows.map((r) => {
-                    const other = [["Pat", r.pat_care], ["Nurs", r.nursing], ["Ann", r.annual], ["GP", r.grade_pay]].filter(([, v]) => v);
+                    const other = [["PCA", r.pat_care], ["Nurs", r.nursing], ["Ann", r.annual], ["GP", r.grade_pay], ["Conv", r.conv_alw],
+                      ...otherPays(r).map((x) => [`Oth ${x.code ?? "?"}`, x.amt])].filter(([, v]) => v);
                     return (
                       <tr key={`${r.src}${r.yr_no}${r.mth_no}${r.sal_code}${r.ecode}${r.line_no}`} className="border-t align-top hover:bg-slate-50">
                         <td className="p-2 whitespace-nowrap">
@@ -404,11 +435,14 @@ function PaybillHistory() {
                         <td className="p-2 text-right tabular-nums">{money(r.hra)}</td>
                         <td className="p-2 text-right tabular-nums">{money(r.ta)}</td>
                         <td className="p-2 text-right text-xs whitespace-nowrap">{other.map(([l, v]) => <div key={String(l)}>{l} {money(v as number)}</div>)}</td>
+                        <td className="p-2 text-right tabular-nums font-medium">{money(r.gross_earn)}</td>
+                        <td className="p-2 text-right tabular-nums">{money(dedOf(r.gross_earn, r.net_sal))}</td>
+                        <td className="p-2 text-right tabular-nums font-medium">{money(r.net_sal)}</td>
                       </tr>
                     );
                   })}
-                  {result && !result.rows.length && <tr><td colSpan={11} className="p-6 text-center text-muted-foreground">Nothing found.</td></tr>}
-                  {!result && search.isLoading && <tr><td colSpan={11} className="p-6 text-center"><Loader2 className="h-5 w-5 animate-spin inline" /></td></tr>}
+                  {result && !result.rows.length && <tr><td colSpan={14} className="p-6 text-center text-muted-foreground">Nothing found.</td></tr>}
+                  {!result && search.isLoading && <tr><td colSpan={14} className="p-6 text-center"><Loader2 className="h-5 w-5 animate-spin inline" /></td></tr>}
                 </tbody>
               </table>
             </CardContent>
@@ -562,8 +596,8 @@ function RunsTab({ runs, onReport }: { runs: Run[]; onReport: (id: number) => vo
               <div className="font-medium">#{r.id} · {r.kind === "new" ? "Add new months" : "Check changes"} · {fmtWhen(r.created_at)} · {r.created_by}</div>
               <div className={`text-xs ${r.status === "failed" ? "text-red-700" : "text-muted-foreground"}`}>
                 {STATUS[r.status] || r.status}
-                {r.kind === "new" && r.status === "done" && <> · {r.summary.months} months, {(r.summary.rows || 0).toLocaleString("en-IN")} rows{r.summary.months ? ` (${(r.summary.added || []).slice(0, 6).join(", ")}${r.summary.added?.length > 6 ? " …" : ""})` : ""}</>}
-                {r.kind === "check" && (r.status === "done" || r.status === "report" || r.status === "applied") && <> · {r.summary.monthsChecked} months checked, {r.summary.changed} changed, {r.summary.added} added, {r.summary.removed} removed{r.summary.newMonths ? ` · ${r.summary.newMonths} new months not copied yet` : ""}</>}
+                {r.kind === "new" && r.status === "done" && <> · {r.summary.months} months, {(r.summary.rows || 0).toLocaleString("en-IN")} rows{r.summary.months ? ` (${(r.summary.added || []).slice(0, 6).join(", ")}${r.summary.added?.length > 6 ? " …" : ""})` : ""}{r.summary.recopied ? ` · ${r.summary.recopied} copied again with Gross / Net` : ""}</>}
+                {r.kind === "check" && (r.status === "done" || r.status === "report" || r.status === "applied") && <> · {r.summary.monthsChecked} months checked, {r.summary.changed} changed, {r.summary.added} added, {r.summary.removed} removed{r.summary.newMonths ? ` · ${r.summary.newMonths} new months not copied yet` : ""}{r.summary.oldColumns ? ` · ${r.summary.oldColumns} months skipped (copied before Gross / Net were added)` : ""}</>}
                 {r.status === "applied" && <> · applied {fmtWhen(r.applied_at)} by {r.applied_by}</>}
                 {r.error && <> · {r.error}</>}
               </div>
@@ -617,8 +651,9 @@ function EmployeeDialog({ ecode, onClose, desigName, deptName, salType }: {
                   <th className="p-1.5">Month</th><th className="p-1.5">Designation</th><th className="p-1.5">Department</th>
                   <th className="p-1.5">D.Ast</th><th className="p-1.5">Register</th><th className="p-1.5">Full pay</th>
                   <th className="p-1.5 text-right">Basic</th><th className="p-1.5 text-right">NPA</th><th className="p-1.5 text-right">DA</th>
-                  <th className="p-1.5 text-right">HRA</th><th className="p-1.5 text-right">TA</th><th className="p-1.5 text-right">Pat</th>
-                  <th className="p-1.5 text-right">Nurs</th><th className="p-1.5 text-right">Ann</th><th className="p-1.5 text-right">GP</th>
+                  <th className="p-1.5 text-right">HRA</th><th className="p-1.5 text-right">TA</th><th className="p-1.5 text-right">PCA</th>
+                  <th className="p-1.5 text-right">Nurs</th><th className="p-1.5 text-right">Ann</th><th className="p-1.5 text-right">GP</th><th className="p-1.5 text-right">Conv</th>
+                  <th className="p-1.5 text-right">Other pay</th><th className="p-1.5 text-right">Gross</th><th className="p-1.5 text-right">Ded.</th><th className="p-1.5 text-right">Net</th>
                 </tr>
               </thead>
               <tbody>
@@ -633,6 +668,10 @@ function EmployeeDialog({ ecode, onClose, desigName, deptName, salType }: {
                       {cell(x, "sal_no", r.sal_no)}
                       <td className="p-1.5 whitespace-nowrap">{fmtDate(r.full_pay_fdate)}{r.full_pay_tdate ? ` – ${fmtDate(r.full_pay_tdate)}` : ""}</td>
                       {AMOUNT_COLS.map((c) => <React.Fragment key={c}>{cell(x, c, money((r as any)[c]), true)}</React.Fragment>)}
+                      <td className="p-1.5 text-right whitespace-nowrap">{otherPays(r).map((o, i) => <div key={i}>{o.code ?? "?"}: {money(o.amt)}</div>)}</td>
+                      <td className="p-1.5 text-right tabular-nums">{money(r.gross_earn)}</td>
+                      <td className="p-1.5 text-right tabular-nums">{money(dedOf(r.gross_earn, r.net_sal))}</td>
+                      <td className="p-1.5 text-right tabular-nums">{money(r.net_sal)}</td>
                     </tr>
                   );
                 })}

@@ -4,7 +4,7 @@ import { Users, ReceiptIndianRupee } from "lucide-react";
 
 const TABS = [
   { href: "/admin/settings/oracle-sync", label: "Employees", icon: Users },
-  { href: "/admin/settings/oracle-sync/paybill", label: "Paybill History", icon: ReceiptIndianRupee },
+  { href: "/admin/settings/oracle-sync/paybill", label: "History", icon: ReceiptIndianRupee },
 ];
 
 export function SyncTabs() {

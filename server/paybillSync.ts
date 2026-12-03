@@ -1,5 +1,5 @@
 // Paybill History — a copy of Oracle T_PAYBILL_HIST + T_PAYBILL_HIST_ARCHIVE
-// (22 columns) in table paybill_history, with search, and two jobs:
+// (33 columns) in table paybill_history, with search, and two jobs:
 //
 //   "Add new months"  copies every month Oracle has that is not here yet
 //                     (the first time: all ~200 months, year by year).
@@ -28,12 +28,22 @@ import { callService, isoTime } from "./oracleSync";
 
 // ── Columns ──────────────────────────────────────────────────────────────────
 const KEY_COLS = ["src", "yr_no", "mth_no", "sal_code", "ecode", "line_no"] as const;
-/** The compared / stored data columns (the 22 Oracle columns minus the 4 in the key) */
+/** The compared / stored data columns (the 33 Oracle columns minus the 4 in the key) */
 export const DATA_COLS = [
   "cat_code", "emp_cat", "desig_code", "deptt", "basic_sal", "npa", "da", "hra", "ta", "pat_care",
   "nursing", "annual", "d_ast", "full_pay_fdate", "full_pay_tdate", "sal_no", "grade_pay", "sal_flag",
+  "gross_earn", "net_sal", "conv_alw", "oth_pay_code1", "oth_pay_amt1", "oth_pay_code2", "oth_pay_amt2",
+  "oth_pay_code3", "oth_pay_amt3", "oth_pay_code4", "oth_pay_amt4",
 ] as const;
-const NUM_COLS = new Set(["basic_sal", "npa", "da", "hra", "ta", "pat_care", "nursing", "annual", "grade_pay"]);
+const NUM_COLS = new Set(["basic_sal", "npa", "da", "hra", "ta", "pat_care", "nursing", "annual", "grade_pay",
+  "gross_earn", "net_sal", "conv_alw", "oth_pay_amt1", "oth_pay_amt2", "oth_pay_amt3", "oth_pay_amt4"]);
+/**
+ * The column set months are copied with now (paybill_months.cols_version; NULL = 1).
+ * 1 = the first 22 columns, 2 = + gross / net / conveyance / other pay (4 code + amount pairs).
+ * A month copied with an older set has a different fingerprint, so "Check changes"
+ * skips it and "Add new months" copies it again.
+ */
+const COLS_VERSION = 2;
 const DATE_COLS = new Set(["full_pay_fdate", "full_pay_tdate"]);
 const INSERT_COLS = [...KEY_COLS, ...DATA_COLS];
 
@@ -69,7 +79,9 @@ const hashOf = (r: Record<string, Val>) =>
 function toRows(src: string, columns: string[], arrays: unknown[][]): PbRow[] {
   const idx = (c: string) => columns.indexOf(c);
   const pos = Object.fromEntries(["yr_no", "mth_no", "sal_code", "ecode", ...DATA_COLS].map((c) => [c, idx(c)]));
-  for (const [c, i] of Object.entries(pos)) if (i < 0) throw new Error(`Oracle reply has no column ${c}`);
+  if (Object.values(pos).some((i) => i < 0)) {
+    throw new Error("The sync container is an older version. Update it (rebuild and restart it) and try again.");
+  }
   const rows = arrays.map((a) => {
     const r: any = {
       src, yr_no: Number(a[pos.yr_no]), mth_no: Number(a[pos.mth_no]), sal_code: Number(a[pos.sal_code]),
@@ -109,7 +121,10 @@ async function loadMonth(src: string, y: number, m: number): Promise<PbRow[]> {
            basic_sal::text AS basic_sal, npa::text AS npa, da::text AS da, hra::text AS hra, ta::text AS ta,
            pat_care::text AS pat_care, nursing::text AS nursing, annual::text AS annual, d_ast,
            to_char(full_pay_fdate, 'YYYY-MM-DD') AS full_pay_fdate, to_char(full_pay_tdate, 'YYYY-MM-DD') AS full_pay_tdate,
-           sal_no, grade_pay::text AS grade_pay, sal_flag
+           sal_no, grade_pay::text AS grade_pay, sal_flag,
+           gross_earn::text AS gross_earn, net_sal::text AS net_sal, conv_alw::text AS conv_alw,
+           oth_pay_code1, oth_pay_amt1::text AS oth_pay_amt1, oth_pay_code2, oth_pay_amt2::text AS oth_pay_amt2,
+           oth_pay_code3, oth_pay_amt3::text AS oth_pay_amt3, oth_pay_code4, oth_pay_amt4::text AS oth_pay_amt4
     FROM paybill_history WHERE yr_no = ${y} AND mth_no = ${m} AND src = ${src}`);
   return (r.rows as any[]).map((x) => {
     const o: any = {
@@ -144,9 +159,10 @@ async function replaceMonths(months: Array<{ fp: Fingerprint; rows: PbRow[] }>) 
       await client.query("DELETE FROM paybill_history WHERE yr_no = $2 AND mth_no = $3 AND src = $1", [fp.src, fp.year, fp.month]);
       await insertRows(client, rows);
       await client.query(`
-        INSERT INTO paybill_months (src, yr_no, mth_no, row_count, ora_hash, synced_at) VALUES ($1, $2, $3, $4, $5, NOW())
-        ON CONFLICT (src, yr_no, mth_no) DO UPDATE SET row_count = EXCLUDED.row_count, ora_hash = EXCLUDED.ora_hash, synced_at = NOW()`,
-        [fp.src, fp.year, fp.month, fp.rows, fp.hash]);
+        INSERT INTO paybill_months (src, yr_no, mth_no, row_count, ora_hash, synced_at, cols_version) VALUES ($1, $2, $3, $4, $5, NOW(), $6)
+        ON CONFLICT (src, yr_no, mth_no) DO UPDATE SET row_count = EXCLUDED.row_count, ora_hash = EXCLUDED.ora_hash,
+          synced_at = NOW(), cols_version = EXCLUDED.cols_version`,
+        [fp.src, fp.year, fp.month, fp.rows, fp.hash, COLS_VERSION]);
     }
     await client.query("COMMIT");
   } catch (e) {
@@ -177,9 +193,10 @@ async function finishRun(runId: number, status: string, summary: unknown, error?
 }
 
 async function storedFingerprints() {
-  const r = await db.execute(sql`SELECT src, yr_no, mth_no, row_count, ora_hash FROM paybill_months`);
+  const r = await db.execute(sql`SELECT src, yr_no, mth_no, row_count, ora_hash, COALESCE(cols_version, 1) AS v FROM paybill_months`);
   return new Map((r.rows as any[]).map((x) => [monthKey(x.src.trim(), x.yr_no, x.mth_no),
-    { src: x.src.trim(), year: Number(x.yr_no), month: Number(x.mth_no), rows: Number(x.row_count), hash: String(x.ora_hash) }]));
+    { src: x.src.trim(), year: Number(x.yr_no), month: Number(x.mth_no), rows: Number(x.row_count), hash: String(x.ora_hash),
+      current: Number(x.v) >= COLS_VERSION }]));
 }
 
 /**
@@ -202,12 +219,14 @@ function batches(list: Fingerprint[]) {
 const batchLabel = (b: { src: string; year: number; m1: number; m2: number }) =>
   `${MONTHS[b.m1 - 1]}${b.m2 > b.m1 ? `–${MONTHS[b.m2 - 1]}` : ""} ${b.year}${b.src === "A" ? " (archive)" : ""}`;
 
-/** "Add new months": copy every Oracle month that is not here yet */
+/** "Add new months": copy every Oracle month that is not here yet, and copy again
+ *  the months copied with an older column set (see COLS_VERSION) */
 async function runNewMonths(runId: number) {
   job!.step = "Reading the month list from Oracle…";
   const fps: Fingerprint[] = (await callService("/paybill/fingerprints", YEAR_FETCH_MS)).months;
   const have = await storedFingerprints();
-  const missing = fps.filter((f) => !have.has(monthKey(f.src, f.year, f.month)));
+  const missing = fps.filter((f) => !have.get(monthKey(f.src, f.year, f.month))?.current);
+  const recopied = missing.filter((f) => have.has(monthKey(f.src, f.year, f.month))).length;
   const groups = batches(missing);
   job!.total = groups.length;
   const added: string[] = [];
@@ -223,7 +242,7 @@ async function runNewMonths(runId: number) {
     job!.done++;
   }
   dataChanged();
-  await finishRun(runId, "done", { months: added.length, rows: rowCount, added });
+  await finishRun(runId, "done", { months: added.length, rows: rowCount, added, recopied });
 }
 
 /** "Check changes": find what Oracle changed in months already copied → report */
@@ -234,8 +253,10 @@ async function runCheck(runId: number) {
   const have = await storedFingerprints();
   const differing: Fingerprint[] = [];
   const gone: Fingerprint[] = [];
+  let oldColumns = 0; // months copied with an older column set: "Add new months" copies them again
   for (const [k, h] of have) {
     const o = oracle.get(k);
+    if (!h.current && o) { oldColumns++; continue; }
     if (!o) gone.push(h);
     else if (o.rows !== h.rows || o.hash !== h.hash) differing.push(o);
   }
@@ -298,7 +319,7 @@ async function runCheck(runId: number) {
   const summary = {
     monthsChecked: fps.length, monthsDiffering: monthsSummary.filter((m) => m.changes > 0).length,
     added: count("added"), removed: count("removed"), changed: count("changed"),
-    employees: new Set(changes.map((c) => c.ecode)).size, newMonths,
+    employees: new Set(changes.map((c) => c.ecode)).size, newMonths, oldColumns,
     months: monthsSummary.filter((m) => m.changes > 0),
   };
   await finishRun(runId, changes.length ? "report" : "done", summary);
@@ -350,6 +371,8 @@ const SORTS: Record<string, string> = {
   ecode: "p.ecode, p.yr_no DESC, p.mth_no DESC, p.sal_code, p.line_no",
   dast: "p.d_ast, p.yr_no DESC, p.mth_no DESC, p.ecode, p.sal_code, p.line_no",
   basic_desc: "p.basic_sal DESC NULLS LAST, p.yr_no DESC, p.mth_no DESC, p.ecode",
+  gross_desc: "p.gross_earn DESC NULLS LAST, p.yr_no DESC, p.mth_no DESC, p.ecode",
+  net_desc: "p.net_sal DESC NULLS LAST, p.yr_no DESC, p.mth_no DESC, p.ecode",
 };
 
 /** Designation names (latest Oracle employee snapshot) and department names (app) */
@@ -379,6 +402,9 @@ const ROW_SELECT = sql`
   p.pat_care::float8 AS pat_care, p.nursing::float8 AS nursing, p.annual::float8 AS annual, p.d_ast,
   to_char(p.full_pay_fdate, 'YYYY-MM-DD') AS full_pay_fdate, to_char(p.full_pay_tdate, 'YYYY-MM-DD') AS full_pay_tdate,
   p.sal_no, p.grade_pay::float8 AS grade_pay, p.sal_flag,
+  p.gross_earn::float8 AS gross_earn, p.net_sal::float8 AS net_sal, p.conv_alw::float8 AS conv_alw,
+  p.oth_pay_code1, p.oth_pay_amt1::float8 AS oth_pay_amt1, p.oth_pay_code2, p.oth_pay_amt2::float8 AS oth_pay_amt2,
+  p.oth_pay_code3, p.oth_pay_amt3::float8 AS oth_pay_amt3, p.oth_pay_code4, p.oth_pay_amt4::float8 AS oth_pay_amt4,
   (SELECT e.name FROM employees e WHERE e.epid = p.ecode LIMIT 1) AS name`;
 
 const adminEmail = (req: Request) => String((req as any).adminUser?.email || "unknown");
@@ -397,7 +423,8 @@ export function registerPaybillRoutes(app: Express, verifyAdminSession: any) {
                (SELECT COALESCE(SUM(row_count), 0) FROM paybill_months)::int AS rows,
                (SELECT MIN(yr_no * 100 + mth_no) FROM paybill_months)::int AS first_ym,
                (SELECT MAX(yr_no * 100 + mth_no) FROM paybill_months)::int AS last_ym,
-               (SELECT ${isoTime("MAX(synced_at)")} FROM paybill_months) AS last_sync`)).rows[0] as any;
+               (SELECT ${isoTime("MAX(synced_at)")} FROM paybill_months) AS last_sync,
+               (SELECT COUNT(*) FROM paybill_months WHERE COALESCE(cols_version, 1) < ${COLS_VERSION})::int AS old_months`)).rows[0] as any;
       const runs = (await db.execute(sql`
         SELECT id, kind, status, ${isoTime("created_at")} AS created_at, created_by, ${isoTime("finished_at")} AS finished_at,
                summary, error, ${isoTime("applied_at")} AS applied_at, applied_by
@@ -538,7 +565,8 @@ export function registerPaybillRoutes(app: Express, verifyAdminSession: any) {
         totals = (await db.execute(sql`
           SELECT COUNT(*)::int AS n, COUNT(DISTINCT p.ecode)::int AS employees,
                  SUM(p.basic_sal)::float8 AS basic_sal, SUM(p.da)::float8 AS da, SUM(p.hra)::float8 AS hra,
-                 SUM(p.ta)::float8 AS ta, SUM(p.npa)::float8 AS npa
+                 SUM(p.ta)::float8 AS ta, SUM(p.npa)::float8 AS npa, SUM(p.gross_earn)::float8 AS gross_earn,
+                 SUM(p.net_sal)::float8 AS net_sal, SUM(p.conv_alw)::float8 AS conv_alw
           FROM paybill_history p ${where}`)).rows[0] as any;
         if (totalsCache.size > 200) totalsCache.clear();
         totalsCache.set(tKey, totals);

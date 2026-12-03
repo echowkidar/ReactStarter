@@ -15,7 +15,7 @@ Endpoints (GET only):
   /paybill/fingerprints    -> per month of T_PAYBILL_HIST(_ARCHIVE): row count + hash sum
   /paybill/rows?src=&yr=&m1=&m2=
                            -> months m1..m2 of one year of T_PAYBILL_HIST (src=H) or
-                              _ARCHIVE (src=A), 22 columns, plus those months' fingerprints
+                              _ARCHIVE (src=A), 33 columns, plus those months' fingerprints
 
 It never writes anywhere: no Oracle changes (see queries.py), no Postgres at all.
 """

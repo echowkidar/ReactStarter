@@ -106,6 +106,7 @@ export type DiffItem = {
   oracleName: string | null;
   departmentId: number | null;
   departmentName: string | null;
+  designation: string | null;
   deptCode: string | null;
   posting: string | null;
   appDAst: string | null;
@@ -354,7 +355,7 @@ export function computeDiff(
         counts.missing++;
         items.push({
           epid, kind: "missing", employeeId: a.id, name: a.name, oracleName: null,
-          departmentId: a.department_id, departmentName: a.department_name, deptCode: a.dept_code, posting: null,
+          departmentId: a.department_id, departmentName: a.department_name, designation: a.designation || null, deptCode: a.dept_code, posting: null,
           appDAst: a.salary_asstt, oracleDAst: null, register: a.salary_register_no, isActive: a.is_active,
           oracle: null, changes: [], status: null,
         });
@@ -395,6 +396,7 @@ export function computeDiff(
     items.push({
       epid, kind: "existing", employeeId: a.id, name: a.name, oracleName: clean(o.emp_name) || null,
       departmentId: a.department_id, departmentName: a.department_name, deptCode: a.dept_code,
+      designation: clean(a.designation) || clean(o.desig_name) || null,
       posting: clean(o.posting) || null, appDAst: a.salary_asstt, oracleDAst: clean(o.d_ast) || null,
       register: a.salary_register_no, isActive: a.is_active, oracle: oracleSummary(o), changes, status,
     });
@@ -408,7 +410,7 @@ export function computeDiff(
     const dept = deptByCode.get(upper(o.posting));
     items.push({
       epid: ecode, kind: "new", employeeId: null, name: clean(o.emp_name), oracleName: clean(o.emp_name),
-      departmentId: null, departmentName: dept?.name ?? null, deptCode: null, posting: clean(o.posting) || null,
+      departmentId: null, departmentName: dept?.name ?? null, designation: clean(o.desig_name) || null, deptCode: null, posting: clean(o.posting) || null,
       appDAst: null, oracleDAst: clean(o.d_ast) || null, register: upper(o.sal_no) || null, isActive: null,
       oracle: oracleSummary(o),
       changes: FIELDS.filter((f) => !f.quiet).flatMap((f) => {

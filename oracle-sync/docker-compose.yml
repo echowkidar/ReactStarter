@@ -2,7 +2,7 @@
 #
 # Keep it STOPPED. To sync employees:
 #   Portainer -> Containers -> attendance-oracle-sync -> Start
-#   App: Settings -> Oracle Sync -> "Fetch from Oracle", review, update
+#   App: Settings -> Sync -> "Fetch", review, update
 #   Portainer -> Stop   (the data is kept in the app, the Oracle link is closed)
 #
 # Portainer: Stacks -> Add stack -> Repository, compose path: oracle-sync/docker-compose.yml

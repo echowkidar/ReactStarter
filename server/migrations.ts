@@ -299,6 +299,18 @@ export async function runMigrations() {
         )
       `);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS paybill_changes_run_idx ON paybill_changes (run_id)`);
+      // Gross / net / conveyance / other pay (added later: nullable, filled when a month is copied again)
+      await db.execute(sql`
+        ALTER TABLE paybill_history
+          ADD COLUMN IF NOT EXISTS gross_earn NUMERIC(12,2),
+          ADD COLUMN IF NOT EXISTS net_sal NUMERIC(12,2),
+          ADD COLUMN IF NOT EXISTS conv_alw NUMERIC(12,2),
+          ADD COLUMN IF NOT EXISTS oth_pay_code1 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt1 NUMERIC(12,2),
+          ADD COLUMN IF NOT EXISTS oth_pay_code2 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt2 NUMERIC(12,2),
+          ADD COLUMN IF NOT EXISTS oth_pay_code3 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt3 NUMERIC(12,2),
+          ADD COLUMN IF NOT EXISTS oth_pay_code4 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt4 NUMERIC(12,2)`);
+      // Which column set a month was copied with (NULL = the first 22 columns only)
+      await db.execute(sql`ALTER TABLE paybill_months ADD COLUMN IF NOT EXISTS cols_version SMALLINT`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS paybill_changes_ecode_idx ON paybill_changes (ecode)`);
     } catch (pbErr) {
       console.error("[Migrations] paybill history tables failed (only the Paybill History page is affected):", pbErr);

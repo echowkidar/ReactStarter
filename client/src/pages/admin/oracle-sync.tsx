@@ -37,7 +37,7 @@ type FieldChange = {
 };
 type DiffItem = {
   epid: string; kind: "existing" | "new" | "missing"; employeeId: number | null;
-  name: string; oracleName: string | null; departmentId: number | null; departmentName: string | null;
+  name: string; oracleName: string | null; departmentId: number | null; departmentName: string | null; designation?: string | null;
   deptCode: string | null; posting: string | null; appDAst: string | null; oracleDAst: string | null;
   register: string | null; isActive: string | null;
   oracle: {
@@ -554,7 +554,7 @@ function OracleSync() {
               {snapshot
                 ? <>Comparing with Oracle data of <b>{fmtWhen(snapshot.fetchedAt)}</b> (by {snapshot.fetchedBy}, paybill {MONTHS[snapshot.paybill.month - 1]} {snapshot.paybill.year}, {snapshot.rowCount.toLocaleString()} rows).
                   {svc?.online && " The container can be stopped now — the data is kept here."}</>
-                : "No Oracle data yet. Start the container and press “Fetch from Oracle”."}
+                : "No Oracle data yet. Start the container and press “Fetch”."}
             </p>
             {status.data?.claimDetails && (
               status.data.claimDetails.refreshed > 0 ? (
@@ -568,7 +568,7 @@ function OracleSync() {
                 </p>
               ) : (
                 <p className="text-amber-700">
-                  For the online claim forms: date of joining and allowance flags have not been received yet. Update the sync container to the new version, start it and press “Fetch from Oracle” once.
+                  For the online claim forms: date of joining and allowance flags have not been received yet. Update the sync container to the new version, start it and press “Fetch” once.
                 </p>
               )
             )}
@@ -579,7 +579,7 @@ function OracleSync() {
             </Button>
             <Button onClick={fetchFromOracle} disabled={!svc?.online || !!busy}>
               {busy === "fetch" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <DownloadCloud className="h-4 w-4 mr-2" />}
-              Fetch from Oracle
+              Fetch
             </Button>
           </div>
         </CardContent>
@@ -711,7 +711,7 @@ function OracleSync() {
                         <div className="font-medium">{i.epid} · {i.name}</div>
                         {i.oracleName && i.oracleName !== i.name && tab !== "new" && <div className="text-xs text-muted-foreground">Oracle: {i.oracleName}</div>}
                         <div className="text-xs text-muted-foreground">
-                          {i.departmentName || "—"}{i.posting ? ` · Oracle posting ${i.posting}` : ""}
+                          {i.designation ? `${i.designation} · ` : ""}{i.departmentName || "—"}{i.posting ? ` · Oracle posting ${i.posting}` : ""}
                           {i.isActive && i.isActive !== "active" ? " · inactive" : ""}
                         </div>
                         {i.oracle && (

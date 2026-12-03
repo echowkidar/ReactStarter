@@ -90,20 +90,27 @@ LEFT JOIN (
 DB_PING = "SELECT 1 FROM dual"
 
 # ── Paybill history (T_PAYBILL_HIST = recent years, T_PAYBILL_HIST_ARCHIVE = older) ──
-# The 22 columns copied to the app's paybill_history table, in this order.
+# The 33 columns copied to the app's paybill_history table, in this order
+# (the first 22, plus gross, net, conveyance and the four "other pay" code + amount pairs).
 PAYBILL_COLUMNS = """yr_no, mth_no, sal_code, ecode, cat_code, emp_cat, desig_code, deptt,
        basic_sal, npa, da, hra, ta, pat_care, nursing, annual, d_ast,
        TO_CHAR(full_pay_fdate, 'YYYY-MM-DD') AS full_pay_fdate,
        TO_CHAR(full_pay_tdate, 'YYYY-MM-DD') AS full_pay_tdate,
-       sal_no, grade_pay, sal_flag"""
+       sal_no, grade_pay, sal_flag,
+       gross_earn, net_sal, conv_alw,
+       oth_pay_code1, oth_pay_amt1, oth_pay_code2, oth_pay_amt2,
+       oth_pay_code3, oth_pay_amt3, oth_pay_code4, oth_pay_amt4"""
 
-# One value per row built from the same 22 columns. A month's fingerprint is
+# One value per row built from the same 33 columns. A month's fingerprint is
 # COUNT(*) + SUM(ORA_HASH(row)): if any of these columns changes in Oracle, or a
 # row is added or removed, the fingerprint of that month changes.
 _PAYBILL_ROW_SIGNATURE = """yr_no||'|'||mth_no||'|'||sal_code||'|'||ecode||'|'||cat_code||'|'||emp_cat||'|'||
   desig_code||'|'||deptt||'|'||basic_sal||'|'||npa||'|'||da||'|'||hra||'|'||ta||'|'||pat_care||'|'||
   nursing||'|'||annual||'|'||d_ast||'|'||TO_CHAR(full_pay_fdate, 'YYYYMMDD')||'|'||
-  TO_CHAR(full_pay_tdate, 'YYYYMMDD')||'|'||sal_no||'|'||grade_pay||'|'||sal_flag"""
+  TO_CHAR(full_pay_tdate, 'YYYYMMDD')||'|'||sal_no||'|'||grade_pay||'|'||sal_flag||'|'||
+  gross_earn||'|'||net_sal||'|'||conv_alw||'|'||
+  oth_pay_code1||'|'||oth_pay_amt1||'|'||oth_pay_code2||'|'||oth_pay_amt2||'|'||
+  oth_pay_code3||'|'||oth_pay_amt3||'|'||oth_pay_code4||'|'||oth_pay_amt4"""
 
 # Fingerprint of every month in both tables ('H' = hist, 'A' = archive)
 PAYBILL_FINGERPRINTS = f"""
