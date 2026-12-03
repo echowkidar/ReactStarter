@@ -288,7 +288,7 @@ function PaybillHistory() {
                 <p className="text-muted-foreground">Copied from the Oracle paybill (current and archive) · last copy {fmtWhen(stats!.last_sync)}. Oracle is only read, never changed.</p>
                 {!!stats!.old_months && (
                   <p className="text-amber-700">
-                    {stats!.old_months} months were copied before Gross / Deductions / Net were added, so those amounts are empty there.
+                    {stats!.old_months} months were copied before Gross / Net / Conveyance / Other pay were added, so those amounts are empty there.
                     Update the sync container, then press “Add new months” once: it copies those months again (about 8 minutes).
                   </p>
                 )}
