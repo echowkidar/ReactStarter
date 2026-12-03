@@ -288,7 +288,7 @@ function PaybillHistory() {
                 <p className="text-muted-foreground">Copied from the Oracle paybill (current and archive) · last copy {fmtWhen(stats!.last_sync)}. Oracle is only read, never changed.</p>
                 {!!stats!.old_months && (
                   <p className="text-amber-700">
-                    {stats!.old_months} months were copied before Gross / Net / Conveyance / Other pay were added, so those amounts are empty there.
+                    {stats!.old_months} months were copied with an older set of amounts (Gross / Net / Conveyance / Other pay are missing or Net is empty there).
                     Update the sync container, then press “Add new months” once: it copies those months again (about 8 minutes).
                   </p>
                 )}
@@ -386,7 +386,7 @@ function PaybillHistory() {
                   {(["gross_earn", "net_sal"] as const).map((k) => result.totals[k] ? (
                     <span key={k}>{FIELD_LABELS[k]} ₹{money(result.totals[k])}</span>
                   ) : null)}
-                  {dedOf(result.totals.gross_earn, result.totals.net_sal) ? <span>Deductions ₹{money(dedOf(result.totals.gross_earn, result.totals.net_sal))}</span> : null}
+                  {result.totals.ded ? <span>Deductions ₹{money(result.totals.ded)}</span> : null}
                   {(["basic_sal", "da", "hra", "ta", "npa", "conv_alw"] as const).map((k) => result.totals[k] ? (
                     <span key={k}>{FIELD_LABELS[k]} ₹{money(result.totals[k])}</span>
                   ) : null)}

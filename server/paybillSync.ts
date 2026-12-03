@@ -39,11 +39,12 @@ const NUM_COLS = new Set(["basic_sal", "npa", "da", "hra", "ta", "pat_care", "nu
   "gross_earn", "net_sal", "conv_alw", "oth_pay_amt1", "oth_pay_amt2", "oth_pay_amt3", "oth_pay_amt4"]);
 /**
  * The column set months are copied with now (paybill_months.cols_version; NULL = 1).
- * 1 = the first 22 columns, 2 = + gross / net / conveyance / other pay (4 code + amount pairs).
+ * 1 = the first 22 columns, 2 = + gross / net / conveyance / other pay (4 code + amount pairs),
+ * 3 = net taken from Oracle's net payable column (the other net column is mostly empty).
  * A month copied with an older set has a different fingerprint, so "Check changes"
  * skips it and "Add new months" copies it again.
  */
-const COLS_VERSION = 2;
+const COLS_VERSION = 3;
 const DATE_COLS = new Set(["full_pay_fdate", "full_pay_tdate"]);
 const INSERT_COLS = [...KEY_COLS, ...DATA_COLS];
 
@@ -566,7 +567,8 @@ export function registerPaybillRoutes(app: Express, verifyAdminSession: any) {
           SELECT COUNT(*)::int AS n, COUNT(DISTINCT p.ecode)::int AS employees,
                  SUM(p.basic_sal)::float8 AS basic_sal, SUM(p.da)::float8 AS da, SUM(p.hra)::float8 AS hra,
                  SUM(p.ta)::float8 AS ta, SUM(p.npa)::float8 AS npa, SUM(p.gross_earn)::float8 AS gross_earn,
-                 SUM(p.net_sal)::float8 AS net_sal, SUM(p.conv_alw)::float8 AS conv_alw
+                 SUM(p.net_sal)::float8 AS net_sal, SUM(p.conv_alw)::float8 AS conv_alw,
+                 SUM(p.gross_earn - p.net_sal)::float8 AS ded -- only rows that have both
           FROM paybill_history p ${where}`)).rows[0] as any;
         if (totalsCache.size > 200) totalsCache.clear();
         totalsCache.set(tKey, totals);
