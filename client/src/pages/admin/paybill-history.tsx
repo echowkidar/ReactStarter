@@ -263,7 +263,9 @@ function PaybillHistory() {
     } finally { setBusy(false); }
   };
 
-  const openReport = runs.find((r) => r.kind === "check" && r.status === "report");
+  // Only the latest check can be applied (the server refuses older ones), so only its report is shown
+  const latestCheck = runs.find((r) => r.kind === "check" && r.status !== "failed" && r.status !== "running");
+  const openReport = latestCheck?.status === "report" ? latestCheck : undefined;
   const anyFilter = Object.entries(filters).some(([k, v]) => k !== "sort" && v);
 
   const sel = (k: keyof Filters, label: string, list: Opt[] | undefined, name?: (v: string) => string) => (
