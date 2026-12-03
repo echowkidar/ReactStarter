@@ -308,7 +308,8 @@ export async function runMigrations() {
           ADD COLUMN IF NOT EXISTS oth_pay_code1 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt1 NUMERIC(12,2),
           ADD COLUMN IF NOT EXISTS oth_pay_code2 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt2 NUMERIC(12,2),
           ADD COLUMN IF NOT EXISTS oth_pay_code3 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt3 NUMERIC(12,2),
-          ADD COLUMN IF NOT EXISTS oth_pay_code4 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt4 NUMERIC(12,2)`);
+          ADD COLUMN IF NOT EXISTS oth_pay_code4 VARCHAR(4), ADD COLUMN IF NOT EXISTS oth_pay_amt4 NUMERIC(12,2),
+          ADD COLUMN IF NOT EXISTS basic_cal NUMERIC(12,2)`);
       // Which column set a month was copied with (NULL = the first 22 columns only)
       await db.execute(sql`ALTER TABLE paybill_months ADD COLUMN IF NOT EXISTS cols_version SMALLINT`);
       await db.execute(sql`CREATE INDEX IF NOT EXISTS paybill_changes_ecode_idx ON paybill_changes (ecode)`);

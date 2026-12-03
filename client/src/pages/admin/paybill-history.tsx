@@ -28,7 +28,7 @@ import salaryAssistants from "@/lib/salary-assistants.json";
 type Row = {
   src: string; yr_no: number; mth_no: number; sal_code: number; ecode: string; line_no: number; name: string | null;
   cat_code: string | null; emp_cat: string | null; desig_code: string | null; deptt: string | null;
-  basic_sal: number | null; npa: number | null; da: number | null; hra: number | null; ta: number | null;
+  basic_sal: number | null; basic_cal: number | null; npa: number | null; da: number | null; hra: number | null; ta: number | null;
   pat_care: number | null; nursing: number | null; annual: number | null; d_ast: string | null;
   full_pay_fdate: string | null; full_pay_tdate: string | null; sal_no: string | null; grade_pay: number | null; sal_flag: string | null;
   gross_earn: number | null; net_sal: number | null; conv_alw: number | null;
@@ -67,14 +67,14 @@ const DAST_NAME = new Map((salaryAssistants as Array<{ value: string; label: str
 const CAT_NAME: Record<string, string> = { P: "Teaching", Q: "Non-Teaching" };
 
 const FIELD_LABELS: Record<string, string> = {
-  cat_code: "Cat code", emp_cat: "Category", desig_code: "Designation", deptt: "Department", basic_sal: "Basic",
+  cat_code: "Cat code", emp_cat: "Category", desig_code: "Designation", deptt: "Department", basic_sal: "Basic (rate)", basic_cal: "Basic",
   npa: "NPA", da: "DA", hra: "HRA", ta: "TA", pat_care: "PCA (patient care)", nursing: "Nursing", annual: "Annual",
   d_ast: "D.Ast", full_pay_fdate: "Full pay from", full_pay_tdate: "Full pay to", sal_no: "Register",
   grade_pay: "Grade pay", sal_flag: "Sal flag", gross_earn: "Gross", net_sal: "Net", conv_alw: "Conveyance",
   oth_pay_code1: "Other pay 1 code", oth_pay_amt1: "Other pay 1", oth_pay_code2: "Other pay 2 code", oth_pay_amt2: "Other pay 2",
   oth_pay_code3: "Other pay 3 code", oth_pay_amt3: "Other pay 3", oth_pay_code4: "Other pay 4 code", oth_pay_amt4: "Other pay 4",
 };
-const AMOUNT_COLS = ["basic_sal", "npa", "da", "hra", "ta", "pat_care", "nursing", "annual", "grade_pay", "conv_alw"] as const;
+const AMOUNT_COLS = ["basic_cal", "basic_sal", "npa", "da", "hra", "ta", "pat_care", "nursing", "annual", "grade_pay", "conv_alw"] as const;
 /** Gross, deductions and net */
 const MONEY_COLS: readonly string[] = [...AMOUNT_COLS, "gross_earn", "net_sal", "oth_pay_amt1", "oth_pay_amt2", "oth_pay_amt3", "oth_pay_amt4"];
 /** Deductions are not copied: gross − net */
@@ -246,7 +246,7 @@ function PaybillHistory() {
         Designation: desigName(x.desig_code), "Desig code": x.desig_code || "", Department: deptName(x.deptt), "Dept code": x.deptt || "",
         "D.Ast": x.d_ast || "", Register: x.sal_no || "", Category: CAT_NAME[x.emp_cat || ""] || x.emp_cat || "", "Cat code": x.cat_code || "",
         "Full pay from": fmtDate(x.full_pay_fdate), "Full pay to": fmtDate(x.full_pay_tdate),
-        Basic: x.basic_sal, NPA: x.npa, DA: x.da, HRA: x.hra, TA: x.ta, "PCA (patient care)": x.pat_care, Nursing: x.nursing,
+        Basic: x.basic_cal, "Basic (rate)": x.basic_sal, NPA: x.npa, DA: x.da, HRA: x.hra, TA: x.ta, "PCA (patient care)": x.pat_care, Nursing: x.nursing,
         Annual: x.annual, "Grade pay": x.grade_pay, Conveyance: x.conv_alw,
         "Other pay 1 code": x.oth_pay_code1 || "", "Other pay 1": x.oth_pay_amt1, "Other pay 2 code": x.oth_pay_code2 || "", "Other pay 2": x.oth_pay_amt2,
         "Other pay 3 code": x.oth_pay_code3 || "", "Other pay 3": x.oth_pay_amt3, "Other pay 4 code": x.oth_pay_code4 || "", "Other pay 4": x.oth_pay_amt4,
@@ -389,7 +389,7 @@ function PaybillHistory() {
                     <span key={k}>{FIELD_LABELS[k]} ₹{money(result.totals[k])}</span>
                   ) : null)}
                   {result.totals.ded ? <span>Deductions ₹{money(result.totals.ded)}</span> : null}
-                  {(["basic_sal", "da", "hra", "ta", "npa", "conv_alw"] as const).map((k) => result.totals[k] ? (
+                  {(["basic_cal", "da", "hra", "ta", "npa", "conv_alw"] as const).map((k) => result.totals[k] ? (
                     <span key={k}>{FIELD_LABELS[k]} ₹{money(result.totals[k])}</span>
                   ) : null)}
                   {search.isFetching && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -431,7 +431,12 @@ function PaybillHistory() {
                         </td>
                         <td className="p-2 text-xs whitespace-nowrap"><div>{r.d_ast}</div><div className="text-muted-foreground">{r.sal_no}</div></td>
                         <td className="p-2 text-xs whitespace-nowrap">{fmtDate(r.full_pay_fdate)}{r.full_pay_tdate ? ` – ${fmtDate(r.full_pay_tdate)}` : ""}</td>
-                        <td className="p-2 text-right tabular-nums">{money(r.basic_sal)}</td>
+                        <td className="p-2 text-right tabular-nums">
+                          {money(r.basic_cal ?? r.basic_sal)}
+                          {r.basic_cal !== null && r.basic_sal !== null && r.basic_cal !== r.basic_sal && (
+                            <div className="text-[10px] text-muted-foreground" title="Monthly basic rate">rate {money(r.basic_sal)}</div>
+                          )}
+                        </td>
                         <td className="p-2 text-right tabular-nums">{money(r.npa)}</td>
                         <td className="p-2 text-right tabular-nums">{money(r.da)}</td>
                         <td className="p-2 text-right tabular-nums">{money(r.hra)}</td>
@@ -652,7 +657,7 @@ function EmployeeDialog({ ecode, onClose, desigName, deptName, salType }: {
                 <tr>
                   <th className="p-1.5">Month</th><th className="p-1.5">Designation</th><th className="p-1.5">Department</th>
                   <th className="p-1.5">D.Ast</th><th className="p-1.5">Register</th><th className="p-1.5">Full pay</th>
-                  <th className="p-1.5 text-right">Basic</th><th className="p-1.5 text-right">NPA</th><th className="p-1.5 text-right">DA</th>
+                  <th className="p-1.5 text-right">Basic</th><th className="p-1.5 text-right">Rate</th><th className="p-1.5 text-right">NPA</th><th className="p-1.5 text-right">DA</th>
                   <th className="p-1.5 text-right">HRA</th><th className="p-1.5 text-right">TA</th><th className="p-1.5 text-right">PCA</th>
                   <th className="p-1.5 text-right">Nurs</th><th className="p-1.5 text-right">Ann</th><th className="p-1.5 text-right">GP</th><th className="p-1.5 text-right">Conv</th>
                   <th className="p-1.5 text-right">Other pay</th><th className="p-1.5 text-right">Gross</th><th className="p-1.5 text-right">Ded.</th><th className="p-1.5 text-right">Net</th>

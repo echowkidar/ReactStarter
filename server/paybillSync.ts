@@ -1,5 +1,5 @@
 // Paybill History — a copy of Oracle T_PAYBILL_HIST + T_PAYBILL_HIST_ARCHIVE
-// (33 columns) in table paybill_history, with search, and two jobs:
+// (34 columns) in table paybill_history, with search, and two jobs:
 //
 //   "Add new months"  copies every month Oracle has that is not here yet
 //                     (the first time: all ~200 months, year by year).
@@ -28,23 +28,24 @@ import { callService, isoTime } from "./oracleSync";
 
 // ── Columns ──────────────────────────────────────────────────────────────────
 const KEY_COLS = ["src", "yr_no", "mth_no", "sal_code", "ecode", "line_no"] as const;
-/** The compared / stored data columns (the 33 Oracle columns minus the 4 in the key) */
+/** The compared / stored data columns (the 34 Oracle columns minus the 4 in the key) */
 export const DATA_COLS = [
   "cat_code", "emp_cat", "desig_code", "deptt", "basic_sal", "npa", "da", "hra", "ta", "pat_care",
   "nursing", "annual", "d_ast", "full_pay_fdate", "full_pay_tdate", "sal_no", "grade_pay", "sal_flag",
   "gross_earn", "net_sal", "conv_alw", "oth_pay_code1", "oth_pay_amt1", "oth_pay_code2", "oth_pay_amt2",
-  "oth_pay_code3", "oth_pay_amt3", "oth_pay_code4", "oth_pay_amt4",
+  "oth_pay_code3", "oth_pay_amt3", "oth_pay_code4", "oth_pay_amt4", "basic_cal",
 ] as const;
 const NUM_COLS = new Set(["basic_sal", "npa", "da", "hra", "ta", "pat_care", "nursing", "annual", "grade_pay",
-  "gross_earn", "net_sal", "conv_alw", "oth_pay_amt1", "oth_pay_amt2", "oth_pay_amt3", "oth_pay_amt4"]);
+  "gross_earn", "net_sal", "conv_alw", "oth_pay_amt1", "oth_pay_amt2", "oth_pay_amt3", "oth_pay_amt4", "basic_cal"]);
 /**
  * The column set months are copied with now (paybill_months.cols_version; NULL = 1).
  * 1 = the first 22 columns, 2 = + gross / net / conveyance / other pay (4 code + amount pairs),
- * 3 = net taken from Oracle's net payable column (the other net column is mostly empty).
+ * 3 = net taken from Oracle's net payable column (the other net column is mostly empty),
+ * 4 = + basic actually paid (basic_sal is the monthly rate).
  * A month copied with an older set has a different fingerprint, so "Check changes"
  * skips it and "Add new months" copies it again.
  */
-const COLS_VERSION = 3;
+const COLS_VERSION = 4;
 const DATE_COLS = new Set(["full_pay_fdate", "full_pay_tdate"]);
 const INSERT_COLS = [...KEY_COLS, ...DATA_COLS];
 
@@ -125,7 +126,8 @@ async function loadMonth(src: string, y: number, m: number): Promise<PbRow[]> {
            sal_no, grade_pay::text AS grade_pay, sal_flag,
            gross_earn::text AS gross_earn, net_sal::text AS net_sal, conv_alw::text AS conv_alw,
            oth_pay_code1, oth_pay_amt1::text AS oth_pay_amt1, oth_pay_code2, oth_pay_amt2::text AS oth_pay_amt2,
-           oth_pay_code3, oth_pay_amt3::text AS oth_pay_amt3, oth_pay_code4, oth_pay_amt4::text AS oth_pay_amt4
+           oth_pay_code3, oth_pay_amt3::text AS oth_pay_amt3, oth_pay_code4, oth_pay_amt4::text AS oth_pay_amt4,
+           basic_cal::text AS basic_cal
     FROM paybill_history WHERE yr_no = ${y} AND mth_no = ${m} AND src = ${src}`);
   return (r.rows as any[]).map((x) => {
     const o: any = {
@@ -371,7 +373,7 @@ const SORTS: Record<string, string> = {
   period_asc: "p.yr_no, p.mth_no, p.ecode, p.sal_code, p.line_no",
   ecode: "p.ecode, p.yr_no DESC, p.mth_no DESC, p.sal_code, p.line_no",
   dast: "p.d_ast, p.yr_no DESC, p.mth_no DESC, p.ecode, p.sal_code, p.line_no",
-  basic_desc: "p.basic_sal DESC NULLS LAST, p.yr_no DESC, p.mth_no DESC, p.ecode",
+  basic_desc: "COALESCE(p.basic_cal, p.basic_sal) DESC NULLS LAST, p.yr_no DESC, p.mth_no DESC, p.ecode",
   gross_desc: "p.gross_earn DESC NULLS LAST, p.yr_no DESC, p.mth_no DESC, p.ecode",
   net_desc: "p.net_sal DESC NULLS LAST, p.yr_no DESC, p.mth_no DESC, p.ecode",
 };
@@ -405,7 +407,7 @@ const ROW_SELECT = sql`
   p.sal_no, p.grade_pay::float8 AS grade_pay, p.sal_flag,
   p.gross_earn::float8 AS gross_earn, p.net_sal::float8 AS net_sal, p.conv_alw::float8 AS conv_alw,
   p.oth_pay_code1, p.oth_pay_amt1::float8 AS oth_pay_amt1, p.oth_pay_code2, p.oth_pay_amt2::float8 AS oth_pay_amt2,
-  p.oth_pay_code3, p.oth_pay_amt3::float8 AS oth_pay_amt3, p.oth_pay_code4, p.oth_pay_amt4::float8 AS oth_pay_amt4,
+  p.oth_pay_code3, p.oth_pay_amt3::float8 AS oth_pay_amt3, p.oth_pay_code4, p.oth_pay_amt4::float8 AS oth_pay_amt4, p.basic_cal::float8 AS basic_cal,
   (SELECT e.name FROM employees e WHERE e.epid = p.ecode LIMIT 1) AS name`;
 
 const adminEmail = (req: Request) => String((req as any).adminUser?.email || "unknown");
@@ -567,7 +569,7 @@ export function registerPaybillRoutes(app: Express, verifyAdminSession: any) {
           SELECT COUNT(*)::int AS n, COUNT(DISTINCT p.ecode)::int AS employees,
                  SUM(p.basic_sal)::float8 AS basic_sal, SUM(p.da)::float8 AS da, SUM(p.hra)::float8 AS hra,
                  SUM(p.ta)::float8 AS ta, SUM(p.npa)::float8 AS npa, SUM(p.gross_earn)::float8 AS gross_earn,
-                 SUM(p.net_sal)::float8 AS net_sal, SUM(p.conv_alw)::float8 AS conv_alw,
+                 SUM(p.net_sal)::float8 AS net_sal, SUM(p.basic_cal)::float8 AS basic_cal, SUM(p.conv_alw)::float8 AS conv_alw,
                  SUM(p.gross_earn - p.net_sal)::float8 AS ded -- only rows that have both
           FROM paybill_history p ${where}`)).rows[0] as any;
         if (totalsCache.size > 200) totalsCache.clear();
