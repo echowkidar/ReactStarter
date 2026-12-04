@@ -1,6 +1,6 @@
 // Wages payroll for Revolving Funds or Other Similar Funds staff — Accounts, Bill and Students sections (and the Super Admin
 // looking at one of them). Month view → roll editor. Rules: shared/wagePayroll.ts.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import AdminHeader from "@/components/layout/admin-header";
@@ -188,15 +188,22 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(search.trim()), 300); return () => clearTimeout(t); }, [search]);
   const [onlyDisabled, setOnlyDisabled] = useState(false);
+  // Clicking a status card shows only the departments at that stage ("none" = roll not prepared)
+  const [stage, setStage] = useState<null | "none" | "draft" | "finalised" | "passed">(null);
+  const pickStage = (s: "none" | "draft" | "finalised" | "passed") => {
+    setStage((cur) => (cur === s ? null : s));
+    setTimeout(() => document.getElementById("payroll-dept-list")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+  };
   const disabledRows = allDepts.filter((d) => (d.disabled?.length || 0) > 0);
   const disabledCount = disabledRows.reduce((n, d) => n + (d.disabled?.length || 0), 0);
   const depts = useMemo(() => {
     const t = term.toLowerCase();
-    const base = onlyDisabled ? allDepts.filter((d) => (d.disabled?.length || 0) > 0) : allDepts;
+    let base = onlyDisabled ? allDepts.filter((d) => (d.disabled?.length || 0) > 0) : allDepts;
+    if (stage) base = base.filter((d) => (d.roll ? d.roll.status : "none") === stage);
     if (!t) return base;
     return base.filter((d) => [d.departmentName, d.fundName, d.paymentCode, d.fundCode]
       .some((v) => String(v || "").toLowerCase().includes(t)));
-  }, [allDepts, term, onlyDisabled]);
+  }, [allDepts, term, onlyDisabled, stage]);
   const { data: found, isFetching: finding } = useQuery<{ results: FoundEmployee[] }>({
     queryKey: [`${API}/find`, section, ym.month, ym.year, term],
     enabled: term.length >= 2,
@@ -220,7 +227,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   };
 
   const summary = useMemo(() => {
-    const s = { passed: 0, finalised: 0, draft: 0, none: 0, gross: 0, net: 0, employer: 0 };
+    const s = { passed: 0, finalised: 0, draft: 0, none: 0, gross: 0, net: 0, employer: 0, pGross: 0, pNet: 0, pEmployer: 0 };
     for (const d of allDepts) {
       if (!d.roll) { s.none++; continue; }
       s[d.roll.status]++;
@@ -228,6 +235,11 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       s.gross += Number(t.gross) || 0;
       s.net += Number(t.net) || 0;
       s.employer += (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
+      if (d.roll.status === "passed") {
+        s.pGross += Number(t.gross) || 0;
+        s.pNet += Number(t.net) || 0;
+        s.pEmployer += (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
+      }
     }
     return s;
   }, [allDepts]);
@@ -260,21 +272,26 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       {importOpen && <PaperImportDialog open={importOpen} onOpenChange={setImportOpen} section={section} ym={ym} />}
 
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2">
-        <Stat label="Passed" value={summary.passed} />
-        <Stat label="Finalised" value={summary.finalised} />
-        <Stat label="Draft" value={summary.draft} />
-        <Stat label="Not prepared" value={summary.none} />
-        <Stat label="Total gross" value={inr(summary.gross)} />
-        <Stat label="Total net" value={inr(summary.net)} />
-        <Stat label="Employer EPF + ESI" value={inr(summary.employer)} />
-        <Stat label="Total expenditure" hint="Total gross + employer EPF + employer ESI" value={inr(summary.gross + summary.employer)} strong />
+        {/* Work order, left to right: not prepared -> draft -> finalised -> passed. Click a card to list only those departments. */}
+        <Stat label="Not prepared" value={summary.none} tone="red" active={stage === "none"} onClick={() => pickStage("none")} />
+        <Stat label="Draft" value={summary.draft} tone="amber" active={stage === "draft"} onClick={() => pickStage("draft")} />
+        <Stat label="Finalised" value={summary.finalised} tone="blue" active={stage === "finalised"} onClick={() => pickStage("finalised")} />
+        <Stat label="Passed" value={summary.passed} tone="green" active={stage === "passed"} onClick={() => pickStage("passed")} />
+        <Stat label="Total gross" value={inr(summary.gross)} hint="All prepared rolls (draft, finalised and passed)"
+          sub={splitLine(summary.pGross, summary.gross)} />
+        <Stat label="Total net" value={inr(summary.net)} hint="All prepared rolls (draft, finalised and passed)"
+          sub={splitLine(summary.pNet, summary.net)} />
+        <Stat label="Employer EPF + ESI" value={inr(summary.employer)} hint="All prepared rolls (draft, finalised and passed)"
+          sub={splitLine(summary.pEmployer, summary.employer)} />
+        <Stat label="Total expenditure" hint="Total gross + employer EPF + employer ESI, all prepared rolls" value={inr(summary.gross + summary.employer)} strong
+          sub={splitLine(summary.pGross + summary.pEmployer, summary.gross + summary.employer)} />
       </div>
 
       {/* Month-end work first, so it is reached without scrolling past every department */}
       <MonthlyFiles section={section} ym={ym} onOpen={onOpen} />
       <ChequesAndRelease section={section} ym={ym} />
 
-      <Card>
+      <Card id="payroll-dept-list" className="scroll-mt-4">
         <CardContent className="p-3 space-y-2">
           <div className="flex flex-wrap items-center gap-3">
           <div className="relative max-w-xl flex-1 min-w-[16rem]">
@@ -283,6 +300,12 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
               placeholder="Search department, fund, Payment Code, Emp ID or employee name" />
             {search && <button type="button" className="absolute right-2 top-2.5 text-slate-400 hover:text-slate-600" aria-label="Clear search" onClick={() => setSearch("")}><X className="h-4 w-4" /></button>}
           </div>
+          {stage && (
+            <button type="button" onClick={() => setStage(null)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-400 bg-slate-800 px-2 py-1.5 text-xs font-medium text-white dark:border-slate-500 dark:bg-slate-200 dark:text-slate-900">
+              Showing: {STAGE_LABEL[stage]} ({depts.length}) <X className="h-3.5 w-3.5" /> show all
+            </button>
+          )}
           {disabledCount > 0 && (
             <button type="button" aria-pressed={onlyDisabled} onClick={() => setOnlyDisabled((v) => !v)}
               title="Disabled employees still in a roll or in the received attendance of this month"
@@ -723,12 +746,36 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
   );
 }
 
-function Stat({ label, value, strong, hint }: { label: string; value: string | number; strong?: boolean; hint?: string }) {
-  return (
-    <Card className={strong ? "border-blue-300 bg-blue-50 dark:border-blue-500/40 dark:bg-blue-500/10" : undefined}><CardContent className="px-3 py-2">
-      <div className={`truncate text-[11px] ${strong ? "font-medium text-blue-700 dark:text-blue-300" : "text-slate-500"}`} title={hint ?? label}>{label}</div>
+const STAGE_LABEL = { none: "Not prepared", draft: "Draft", finalised: "Finalised", passed: "Passed" } as const;
+
+// Small line under a money card: how much of it is in passed rolls (the part the bank / EPF / ESI files use)
+function splitLine(passed: number, total: number) {
+  return <>Passed {inr(passed)}<br />Draft / Finalised {inr(total - passed)}</>;
+}
+
+const STAT_TONES = {
+  red: "border-red-300 bg-red-50 text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300",
+  amber: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300",
+  blue: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-500/40 dark:bg-sky-500/10 dark:text-sky-300",
+  green: "border-green-300 bg-green-50 text-green-800 dark:border-green-500/40 dark:bg-green-500/10 dark:text-green-300",
+} as const;
+
+function Stat({ label, value, strong, hint, tone, sub, onClick, active }: {
+  label: string; value: string | number; strong?: boolean; hint?: string;
+  tone?: keyof typeof STAT_TONES; sub?: ReactNode; onClick?: () => void; active?: boolean;
+}) {
+  const cls = tone ? STAT_TONES[tone] : strong ? "border-blue-300 bg-blue-50 dark:border-blue-500/40 dark:bg-blue-500/10" : "";
+  const body = (
+    <Card className={`h-full ${cls} ${active ? "ring-2 ring-offset-1 ring-current dark:ring-offset-slate-900" : ""}`}><CardContent className="px-3 py-2">
+      <div className={`truncate text-[11px] ${tone ? "font-medium" : strong ? "font-medium text-blue-700 dark:text-blue-300" : "text-slate-500"}`} title={hint ?? label}>{label}</div>
       <div className="text-base font-semibold leading-tight tabular-nums">{value}</div>
+      {sub && <div className="mt-0.5 text-[10px] leading-tight text-slate-500 dark:text-slate-400 tabular-nums">{sub}</div>}
     </CardContent></Card>
+  );
+  if (!onClick) return body;
+  return (
+    <button type="button" onClick={onClick} aria-pressed={!!active} className="text-left"
+      title={active ? "Show all departments" : `Show only departments: ${label}`}>{body}</button>
   );
 }
 
