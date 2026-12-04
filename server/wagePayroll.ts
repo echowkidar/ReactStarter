@@ -308,6 +308,32 @@ async function alsoInOtherRolls(roll: { id: number; section: string; month: numb
 const dupWarning = (where: string) => ({ code: "in_other_roll", block: true,
   text: `Also in the roll of ${where} — an employee is paid in one roll only. Rebuild this roll (or the other one) after fixing the Payment Code.` });
 
+/** Lines of this roll whose employee is no longer active: employee id → the check for that line.
+ *  Disabled with effect from a date in this month: only the days before that date may be paid;
+ *  disabled from the 1st of the month or earlier (or with no date): the employee must not be in the roll. */
+async function inactiveInRoll(roll: { id: number; month: number; year: number }) {
+  const r = await db.execute(sql`
+    SELECT l.employee_id, l.days, e.is_active, e.disable_wef_date::text AS wef
+    FROM wage_roll_lines l JOIN employees e ON e.id = l.employee_id
+    WHERE l.roll_id = ${roll.id} AND LOWER(COALESCE(e.is_active, 'active')) <> 'active'`);
+  const first = `${roll.year}-${String(roll.month).padStart(2, "0")}-01`;
+  const out = new Map<number, { code: string; text: string; block?: boolean }>();
+  for (const x of r.rows as any[]) {
+    const wef = x.wef ? String(x.wef).slice(0, 10) : "";
+    const shown = wef ? wef.split("-").reverse().join("-") : "";
+    const inMonth = wef > first && wef.slice(0, 7) === first.slice(0, 7);
+    const payable = inMonth ? Number(wef.slice(8, 10)) - 1 : wef > first ? Infinity : 0;
+    if (Number(x.days) <= payable) {
+      out.set(Number(x.employee_id), { code: "inactive", text: `Employee disabled w.e.f. ${shown} — check that only the days before that date are paid` });
+    } else {
+      out.set(Number(x.employee_id), { code: "inactive", block: true, text: payable > 0
+        ? `Employee disabled w.e.f. ${shown} — at most ${payable} day(s) can be paid this month. Fix the days, or remove the employee from the attendance and rebuild.`
+        : `Employee is disabled${shown ? ` w.e.f. ${shown}` : ""} — remove the employee from the attendance and rebuild the roll, or make the employee active again if this is a mistake.` });
+    }
+  }
+  return out;
+}
+
 /** Checks shown on the roll. `block` ones stop Finalise. */
 function lineWarnings(l: LineRow, month: number, year: number, rates: RatesSnapshot) {
   const w: { code: string; text: string; block?: boolean }[] = [];
@@ -681,8 +707,10 @@ export function registerWagePayrollRoutes(app: Express) {
       .filter((e) => !withAttendance.has(Number(e.id)))
       .map((e) => ({ epid: e.epid, name: e.name })) };
     const dup = await alsoInOtherRolls(roll);
+    const off = await inactiveInRoll(roll);
     const withChecks = lines.map((l) => ({ ...l, warnings: [
       ...(dup.has(Number(l.employee_id)) ? [dupWarning(dup.get(Number(l.employee_id))!)] : []),
+      ...(off.has(Number(l.employee_id)) ? [off.get(Number(l.employee_id))!] : []),
       ...lineWarnings(l, roll.month, roll.year, rates)] }));
     res.json({
       roll: { ...roll, sectionLabel: sectionLabel(roll.section), slipsReleased: await slipsReleased(roll.section, Number(roll.month), Number(roll.year)) },
@@ -784,7 +812,8 @@ export function registerWagePayrollRoutes(app: Express) {
     const lines = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[];
     if (!lines.length) return res.status(400).json({ message: "The roll has no employees." });
     const dup = await alsoInOtherRolls(roll);
-    const bad = lines.filter((l) => dup.has(Number(l.employee_id)) || lineWarnings(l, roll.month, roll.year, roll.rates).some((w) => w.block));
+    const off = await inactiveInRoll(roll);
+    const bad = lines.filter((l) => dup.has(Number(l.employee_id)) || off.get(Number(l.employee_id))?.block || lineWarnings(l, roll.month, roll.year, roll.rates).some((w) => w.block));
     if (bad.length) return res.status(400).json({ message: `Fix the marked rows first: ${bad.map((l) => l.epid).join(", ")}` });
     await db.transaction(async (tx) => {
       await tx.execute(sql`UPDATE wage_rolls SET status = 'finalised', finalised_by = ${who.name}, finalised_at = NOW() WHERE id = ${roll.id} AND status = 'draft'`);
@@ -849,6 +878,12 @@ export function registerWagePayrollRoutes(app: Express) {
         AND entry_source = 'paper' AND entered_section = ${roll.section} AND status <> 'cancelled'
         AND COALESCE(file_url, '') = '' LIMIT 1`)).rows[0];
     if (noScan) return res.status(409).json({ message: "Upload the scanned copy of this department's paper attendance before passing the roll." });
+    // An employee disabled after the roll was finalised: reopen and fix before payment
+    const offNow = [...(await inactiveInRoll(roll)).entries()].filter(([, w]) => w.block).map(([id]) => id);
+    if (offNow.length) {
+      const ep = (await db.execute(sql`SELECT epid FROM wage_roll_lines WHERE roll_id = ${roll.id} AND employee_id IN (${sql.join(offNow.map((i) => sql`${i}`), sql`, `)})`)).rows.map((x: any) => x.epid);
+      return res.status(409).json({ message: `These employees are disabled: ${ep.join(", ")}. Reopen the roll, fix them, then finalise and pass again.` });
+    }
     await db.transaction(async (tx) => {
       await tx.execute(sql`
         UPDATE wage_rolls SET status = 'passed', page_no = ${pageNo}, passed_on = ${passedOn}, passed_by = ${who.name}, passed_at = NOW()
