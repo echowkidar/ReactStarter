@@ -494,7 +494,7 @@ function sectionTopics(): HelpTopic[] {
           t("Press **Finalise**. The roll is now **Finalised** and cannot be edited.", "**Finalise** दबाएँ। roll अब **Finalised** है और बदला नहीं जा सकता।"),
           t("Press **Pass for payment**. Enter the **Page No.** and the **Date of passing**. The roll is now **Passed**.", "**Pass for payment** दबाएँ। **Page No.** और **Date of passing** भरें। roll अब **Passed** है।"),
         ] },
-        { kind: "warn", text: t("Wrong days after **Finalise**? Press **Reopen** and type the **Reason for reopening**. Then correct and finalise again. A passed roll must be reopened first.", "**Finalise** के बाद दिन गलत निकले? **Reopen** दबाएँ और **Reason for reopening** लिखें। फिर सुधारकर दोबारा Finalise करें। passed roll को पहले reopen करना पड़ता है।") },
+        { kind: "warn", text: t("Wrong days after **Finalise**? Press **Reopen** and type the **Reason for reopening**. Then correct and finalise again. A passed roll can also be reopened, until the month's pay slips are released.", "**Finalise** के बाद दिन गलत निकले? **Reopen** दबाएँ और **Reason for reopening** लिखें। फिर सुधारकर दोबारा Finalise करें। passed roll भी reopen हो सकता है, जब तक उस महीने की pay slip release न हुई हो।") },
         { kind: "list", items: [
           t("**Print Muster Roll** and **Download** give the Muster Roll.", "**Print Muster Roll** और **Download** से Muster Roll मिलता है।"),
           t("**Pay slips (PDF)** gives all slips of the roll.", "**Pay slips (PDF)** roll की सारी पर्चियाँ देता है।"),
@@ -583,7 +583,7 @@ function sectionTopics(): HelpTopic[] {
           { term: t("Muster Roll", "Muster Roll"), text: t("The attendance sheet of a department for the month.", "विभाग की महीने की हाज़िरी शीट।") },
           { term: t("Draft", "Draft"), text: t("Roll is made but can still be changed.", "roll बन गया है पर अभी बदला जा सकता है।") },
           { term: t("Finalised", "Finalised"), text: t("Roll is checked and locked. It can be reopened with a reason.", "roll जाँचकर बंद कर दिया गया। कारण लिखकर फिर खोल सकते हैं।") },
-          { term: t("Passed", "Passed"), text: t("Roll is passed for payment with page no. and date. It goes into the bank, EPF and ESI files.", "roll भुगतान के लिए पास हो गया, पेज नंबर और तारीख के साथ। यह बैंक, EPF और ESI फ़ाइलों में जाता है।") },
+          { term: t("Passed", "Passed"), text: t("Roll is passed for payment with page no. and date. It goes into the bank, EPF and ESI files. Until the pay slips are released it can be reopened (back to draft) to change or rebuild it. A wrong page no. or date is corrected with **Edit Page No. / date**.", "roll भुगतान के लिए पास हो गया, पेज नंबर और तारीख के साथ। यह बैंक, EPF और ESI फ़ाइलों में जाता है। pay slip release होने तक इसे reopen (वापस draft) करके बदला या rebuild किया जा सकता है। गलत पेज नंबर या तारीख **Edit Page No. / date** से ठीक करें।") },
         ] },
       ],
     },

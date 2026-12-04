@@ -332,6 +332,12 @@ async function loadRoll(id: number) {
 }
 
 /** The roll, if this actor may see it (sends 403/404 otherwise) */
+/** Pay slips of the section's month released to employees (then passed rolls are locked) */
+async function slipsReleased(section: string, month: number, year: number): Promise<boolean> {
+  const r = await db.execute(sql`SELECT 1 FROM wage_slip_release WHERE section = ${section} AND month = ${month} AND year = ${year} LIMIT 1`);
+  return r.rows.length > 0;
+}
+
 async function rollFor(req: Request, res: Response): Promise<{ roll: any; who: Actor } | null> {
   const id = int(req.params.id);
   const roll = Number.isInteger(id) ? await loadRoll(id) : null;
@@ -679,7 +685,7 @@ export function registerWagePayrollRoutes(app: Express) {
       ...(dup.has(Number(l.employee_id)) ? [dupWarning(dup.get(Number(l.employee_id))!)] : []),
       ...lineWarnings(l, roll.month, roll.year, rates)] }));
     res.json({
-      roll: { ...roll, sectionLabel: sectionLabel(roll.section) },
+      roll: { ...roll, sectionLabel: sectionLabel(roll.section), slipsReleased: await slipsReleased(roll.section, Number(roll.month), Number(roll.year)) },
       lines: withChecks,
       blocking: withChecks.some((l) => l.warnings.some((w: any) => w.block)),
       noAttendance: noAttendance.rows,
@@ -787,19 +793,44 @@ export function registerWagePayrollRoutes(app: Express) {
     res.json({ id: roll.id, status: "finalised" });
   }));
 
-  // Reopen (finalised → draft) with a reason
+  // Reopen with a reason: finalised → draft; passed → draft too, while the month's pay slips are not released
+  // (the page number and date stay, to be confirmed when it is passed again)
   app.post(`${base}/rolls/:id/reopen`, wrap(async (req, res) => {
     const got = await rollFor(req, res);
     if (!got) return;
     const { roll, who } = got;
-    if (roll.status !== "finalised") return res.status(409).json({ message: "Only a finalised (not yet passed) roll can be reopened." });
+    if (roll.status !== "finalised" && roll.status !== "passed") return res.status(409).json({ message: "Only a finalised or passed roll can be reopened." });
+    if (roll.status === "passed" && await slipsReleased(roll.section, Number(roll.month), Number(roll.year))) {
+      return res.status(409).json({ message: "The pay slips of this month are released. Withdraw them first (Payroll → Cheques & pay slip release), then reopen." });
+    }
     const reason = String(req.body?.reason ?? "").trim().slice(0, 200);
     if (!reason) return res.status(400).json({ message: "Give the reason for reopening." });
     await db.transaction(async (tx) => {
-      await tx.execute(sql`UPDATE wage_rolls SET status = 'draft', finalised_by = NULL, finalised_at = NULL WHERE id = ${roll.id} AND status = 'finalised'`);
-      await log(tx, roll.id, "reopened", who.name, reason);
+      await tx.execute(sql`
+        UPDATE wage_rolls SET status = 'draft', finalised_by = NULL, finalised_at = NULL, passed_by = NULL, passed_at = NULL
+        WHERE id = ${roll.id} AND status = ${roll.status}`);
+      await log(tx, roll.id, "reopened", who.name, roll.status === "passed" ? `from passed (Page ${roll.page_no || "-"}): ${reason}` : reason);
     });
     res.json({ id: roll.id, status: "draft" });
+  }));
+
+  // Correct the page number / date of passing of a passed roll (logged)
+  app.patch(`${base}/rolls/:id/pass`, wrap(async (req, res) => {
+    const got = await rollFor(req, res);
+    if (!got) return;
+    const { roll, who } = got;
+    if (roll.status !== "passed") return res.status(409).json({ message: "Only a passed roll has a page number." });
+    const pageNo = String(req.body?.pageNo ?? "").trim().slice(0, 30);
+    const passedOn = String(req.body?.passedOn ?? "").trim();
+    if (!pageNo) return res.status(400).json({ message: "Enter the page number." });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(passedOn)) return res.status(400).json({ message: "Enter the date of passing." });
+    const oldDate = String(((await db.execute(sql`SELECT passed_on::text AS d FROM wage_rolls WHERE id = ${roll.id}`)).rows[0] as any)?.d ?? "");
+    if (pageNo === String(roll.page_no ?? "") && passedOn === oldDate) return res.json({ id: roll.id, pageNo, passedOn });
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE wage_rolls SET page_no = ${pageNo}, passed_on = ${passedOn} WHERE id = ${roll.id} AND status = 'passed'`);
+      await log(tx, roll.id, "pass_corrected", who.name, `Page ${roll.page_no || "-"} → ${pageNo}, ${oldDate || "-"} → ${passedOn}`);
+    });
+    res.json({ id: roll.id, pageNo, passedOn });
   }));
 
   // Passed for payment (finalised → passed): page number + date. Final.

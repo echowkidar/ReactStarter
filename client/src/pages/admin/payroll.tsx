@@ -669,6 +669,7 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
   const [confirm, setConfirm] = useState<"rebuild" | "delete" | null>(null);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [passOpen, setPassOpen] = useState(false);
+  const [passEditOpen, setPassEditOpen] = useState(false);
   const [headOpen, setHeadOpen] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -733,9 +734,15 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
         </CardContent></Card>
 
         {roll.status === "passed" && (
-          <p className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
-            Passed for payment on {longDate(roll.passed_on)}, Page No. {roll.page_no}
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300">
+            <span>Passed for payment on {longDate(roll.passed_on)}, Page No. {roll.page_no}</span>
+            <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => setPassEditOpen(true)}>
+              <Pencil className="h-3.5 w-3.5 mr-1" /> Edit Page No. / date
+            </Button>
+            {roll.slipsReleased
+              ? <span className="text-xs text-slate-600 dark:text-slate-400">Pay slips of this month are released, so the roll is locked. To change it, withdraw the pay slips first.</span>
+              : <span className="text-xs text-slate-600 dark:text-slate-400">Pay slips not released yet: the roll can still be reopened to change or rebuild it.</span>}
+          </div>
         )}
 
         <Card><CardContent className="p-0 overflow-x-auto">
@@ -788,6 +795,9 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
               )}
             </>
           )}
+          {roll.status === "passed" && !roll.slipsReleased && (
+            <Button variant="outline" onClick={() => setReopenOpen(true)}>Reopen (back to draft)</Button>
+          )}
           {roll.status === "finalised" && (
             <>
               <Button variant="outline" onClick={() => setReopenOpen(true)}>Reopen</Button>
@@ -833,8 +843,11 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
         <RollHeadDialog rollUrl={url} section={section} headName={roll.head_name || ""} paymentCode={roll.payment_code || ""}
           onClose={() => setHeadOpen(false)} onSaved={reload} />
       )}
-      {reopenOpen && <ReasonDialog onClose={() => setReopenOpen(false)} onSubmit={(reason) => act("reopen", () => apiRequest("POST", `${url}/reopen`, body({ reason })), "Roll reopened").then(() => setReopenOpen(false))} />}
-      {passOpen && <PassDialog onClose={() => setPassOpen(false)} onSubmit={(pageNo, passedOn) => act("pass", () => apiRequest("POST", `${url}/pass`, body({ pageNo, passedOn })), "Roll passed for payment").then(() => setPassOpen(false))} />}
+      {reopenOpen && <ReasonDialog note={roll.status === "passed" ? "The roll goes back to draft and leaves the month's bank, EPF and ESI files until it is passed again. The page number and date are kept for passing again." : undefined} onClose={() => setReopenOpen(false)} onSubmit={(reason) => act("reopen", () => apiRequest("POST", `${url}/reopen`, body({ reason })), "Roll reopened").then(() => setReopenOpen(false))} />}
+      {passEditOpen && <PassDialog edit initialPageNo={roll.page_no || ""} initialDate={String(roll.passed_on || "").slice(0, 10)}
+        onClose={() => setPassEditOpen(false)}
+        onSubmit={(pageNo, passedOn) => act("passEdit", () => apiRequest("PATCH", `${url}/pass`, body({ pageNo, passedOn })), "Page No. / date corrected").then(() => setPassEditOpen(false))} />}
+      {passOpen && <PassDialog initialPageNo={roll.page_no || ""} initialDate={roll.passed_on ? String(roll.passed_on).slice(0, 10) : undefined} onClose={() => setPassOpen(false)} onSubmit={(pageNo, passedOn) => act("pass", () => apiRequest("POST", `${url}/pass`, body({ pageNo, passedOn })), "Roll passed for payment").then(() => setPassOpen(false))} />}
 
       <AlertDialog open={confirm !== null} onOpenChange={(o) => { if (!o) setConfirm(null); }}>
         <AlertDialogContent>
@@ -1050,13 +1063,14 @@ function RollHeadDialog({ rollUrl, section, headName, paymentCode, onClose, onSa
   );
 }
 
-function ReasonDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (reason: string) => void }) {
+function ReasonDialog({ onClose, onSubmit, note }: { onClose: () => void; onSubmit: (reason: string) => void; note?: string }) {
   const [reason, setReason] = useState("");
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-md">
         <DialogHeader><DialogTitle>Reopen the roll</DialogTitle></DialogHeader>
         <div className="space-y-3 text-sm">
+          {note && <p className="text-slate-600 dark:text-slate-400">{note}</p>}
           <div><Label>Reason for reopening</Label><Input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} /></div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
@@ -1068,20 +1082,24 @@ function ReasonDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (r
   );
 }
 
-function PassDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (pageNo: string, passedOn: string) => void }) {
-  const [pageNo, setPageNo] = useState("");
-  const [date, setDate] = useState(todayIso());
+function PassDialog({ onClose, onSubmit, edit, initialPageNo = "", initialDate }: {
+  onClose: () => void; onSubmit: (pageNo: string, passedOn: string) => void; edit?: boolean; initialPageNo?: string; initialDate?: string;
+}) {
+  const [pageNo, setPageNo] = useState(initialPageNo);
+  const [date, setDate] = useState(initialDate || todayIso());
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="max-w-md">
-        <DialogHeader><DialogTitle>Pass for payment</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{edit ? "Correct Page No. / date of passing" : "Pass for payment"}</DialogTitle></DialogHeader>
         <div className="space-y-3 text-sm">
-          <p className="text-slate-600">After this the roll cannot be changed.</p>
+          <p className="text-slate-600 dark:text-slate-400">{edit
+            ? "Only the page number and date change; the amounts stay as passed. The change is kept in the roll's history."
+            : "After this the roll goes into the month's bank, EPF and ESI files. It can be reopened until the pay slips are released."}</p>
           <div><Label>Page No.</Label><Input value={pageNo} maxLength={30} onChange={(e) => setPageNo(e.target.value)} /></div>
           <div><Label>Date of passing</Label><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button disabled={!pageNo.trim() || !date} onClick={() => onSubmit(pageNo.trim(), date)}>Pass for payment</Button>
+            <Button disabled={!pageNo.trim() || !date} onClick={() => onSubmit(pageNo.trim(), date)}>{edit ? "Save" : "Pass for payment"}</Button>
           </div>
         </div>
       </DialogContent>
