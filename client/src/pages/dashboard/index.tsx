@@ -6,7 +6,7 @@ import { Employee, AttendanceReport, Ticket } from "@shared/schema";
 import Sidebar from "@/components/layout/sidebar";
 import Header from "@/components/layout/header";
 import Loading from "@/components/layout/loading";
-import { Users, ClipboardCheck, Ticket as TicketIcon, AlertCircle, Clock, CheckCircle, ArrowRightLeft, Bell, Send, Inbox } from "lucide-react";
+import { Users, ClipboardCheck, Ticket as TicketIcon, AlertCircle, Clock, CheckCircle, ArrowRightLeft, Bell, Send, Inbox, FileSignature } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { useVisitorTracking } from "@/hooks/useVisitorTracking";
@@ -194,6 +194,20 @@ export default function Dashboard() {
     refetchInterval: 60000,
   });
 
+  // Claim forms waiting for the department (same query as the sidebar badge)
+  const { data: claimFormData } = useQuery<{ pending: number; returned?: number; enabled: boolean }>({
+    queryKey: [`/api/departments/${department?.id}/claim-forms/count`],
+    queryFn: async () => {
+      const res = await fetch(`/api/departments/${department?.id}/claim-forms/count`);
+      if (!res.ok) throw new Error("Network error");
+      return res.json();
+    },
+    enabled: !!department?.id,
+    refetchInterval: 60000,
+  });
+  const pendingClaimForms = claimFormData?.pending || 0;
+  const returnedClaimForms = claimFormData?.returned || 0;
+
   // Check attendance status for deadline alert
   const { data: attendanceStatus, isLoading: loadingStatus } = useQuery<{
     permitted: boolean; isPastDeadline: boolean; allowReportingEmployees?: boolean;
@@ -332,6 +346,31 @@ export default function Dashboard() {
                 )}
               </CardContent>
             </Card>
+
+            {/* Claim forms waiting for the department: shown while the forms are open or one is waiting */}
+            {(claimFormData?.enabled || pendingClaimForms > 0) && (
+              <Card
+                className={`cursor-pointer hover:shadow-md transition-shadow ${pendingClaimForms > 0 ? 'border-amber-300 bg-amber-50' : ''}`}
+                onClick={() => setLocation("/dashboard/forms")}
+              >
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-sm font-medium">
+                    Claim Forms
+                  </CardTitle>
+                  <FileSignature className={`h-4 w-4 ${pendingClaimForms > 0 ? 'text-amber-600' : 'text-muted-foreground'}`} />
+                </CardHeader>
+                <CardContent>
+                  <div className={`text-2xl font-bold ${pendingClaimForms > 0 ? 'text-amber-700' : ''}`}>
+                    {pendingClaimForms}
+                  </div>
+                  <p className={`text-xs mt-1 ${pendingClaimForms > 0 ? 'text-amber-700' : 'text-muted-foreground'}`}>
+                    {pendingClaimForms === 0
+                      ? "No form waiting for you"
+                      : `Waiting for the signed form${returnedClaimForms > 0 ? ` (${returnedClaimForms} returned by the Salary Section)` : ""}`}
+                  </p>
+                </CardContent>
+              </Card>
+            )}
 
             {/* Support Tickets Status Card */}
             <Card

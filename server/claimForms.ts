@@ -1070,9 +1070,11 @@ export function registerClaimFormRoutes(app: Express) {
 
   app.get("/api/departments/:departmentId/claim-forms/count", wrap(async (req, res) => {
     const r = await db.execute(sql`
-      SELECT COUNT(*)::int AS n FROM claim_forms
+      SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE status = 'returned_department')::int AS returned
+      FROM claim_forms
       WHERE department_id = ${Number(req.params.departmentId)} AND status IN ('submitted', 'returned_department')`);
-    res.json({ pending: Number((r.rows[0] as any).n), enabled: await claimFormsEnabled() });
+    const row = r.rows[0] as any;
+    res.json({ pending: Number(row.n), returned: Number(row.returned), enabled: await claimFormsEnabled() });
   }));
 
   // Fill a form for an employee (who cannot fill it online): first find the employee.
