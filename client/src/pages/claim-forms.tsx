@@ -2,7 +2,7 @@
 // The employee proves who they are with the Permanent ID and date of joining,
 // fills a form, prints it, signs it and hands it to the department.
 import { retryImage } from "@/lib/retry-image";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -909,6 +909,81 @@ const CEA_STATEMENTS = [
 
 const selectClass = "h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
 
+type SchoolOption = { id: number; name: string; location: string; recognised: boolean };
+
+/** Lower case, letters and digits only, "saint" written as "st" */
+const schoolWords = (s: string) =>
+  s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean).map((w) => (w === "saint" ? "st" : w));
+
+/** Every typed word is found in the name, in any order; "hms" also finds "H.M.S." */
+function schoolMatches(name: string, query: string): boolean {
+  const typed = schoolWords(query);
+  if (!typed.length) return true;
+  const words = schoolWords(name);
+  const spaced = words.join(" ");
+  const joined = words.join("");
+  return typed.every((t) => spaced.includes(t) || joined.includes(t));
+}
+
+/** Search box with the matching schools listed under it; a click chooses one */
+function SchoolPicker({ id, childName, schools, chosen, query, onQuery, onChoose }: {
+  id: string; childName: string; schools: SchoolOption[]; chosen: SchoolOption | undefined;
+  query: string; onQuery: (q: string) => void; onChoose: (id: number | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const matches = useMemo(() => schools.filter((s) => schoolMatches(s.name, query)), [schools, query]);
+  const label = (s: SchoolOption) => `${s.name}${s.location === "outside" ? " (outside Aligarh)" : ""}`;
+
+  if (chosen && !open) {
+    return (
+      <div className="flex items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm">
+        <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+        <span id={id} className="flex-1">{label(chosen)}</span>
+        <Button type="button" variant="outline" size="sm" onClick={() => { onQuery(""); setActive(0); setOpen(true); }}>Change</Button>
+      </div>
+    );
+  }
+  const pick = (s: SchoolOption) => { onChoose(s.id); setOpen(false); };
+  return (
+    <div className="relative">
+      <div className="relative">
+        <Search className="h-4 w-4 absolute left-3 top-3 text-slate-400" />
+        <Input id={id} aria-label={`Search the school of ${childName}`} className="pl-9" autoComplete="off"
+          placeholder="Type part of the school's name, e.g. aligarh public"
+          role="combobox" aria-expanded={open} aria-controls={`${id}-list`}
+          value={query}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onChange={(ev) => { onQuery(ev.target.value); setActive(0); setOpen(true); }}
+          onKeyDown={(ev) => {
+            if (ev.key === "ArrowDown") { ev.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, matches.length - 1)); }
+            else if (ev.key === "ArrowUp") { ev.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+            else if (ev.key === "Enter" && open && matches[active]) { ev.preventDefault(); pick(matches[active]); }
+            else if (ev.key === "Escape") setOpen(false);
+          }} />
+      </div>
+      {open && (
+        <div id={`${id}-list`} role="listbox" className="absolute z-20 mt-1 w-full max-h-72 overflow-y-auto rounded-md border border-input bg-background shadow-lg">
+          <p className="px-3 py-1.5 text-xs text-slate-500 border-b">
+            {matches.length ? `${matches.length} school${matches.length === 1 ? "" : "s"} found — click to choose` : "No school found."}
+          </p>
+          {matches.map((s, i) => (
+            <button key={s.id} type="button" role="option" aria-selected={i === active}
+              onMouseDown={(ev) => ev.preventDefault()} onClick={() => pick(s)} onMouseEnter={() => setActive(i)}
+              className={`block w-full text-left px-3 py-2 text-sm ${i === active ? "bg-blue-100 text-blue-900" : ""}`}>
+              {label(s)}
+            </button>
+          ))}
+          {!matches.length && (
+            <p className="px-3 py-2 text-xs text-slate-600">If the school is not in the list, please contact the Salary Section.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError }: {
   employee: Employee; initial?: Record<string, any>; fixedSession?: string;
   onSave: (data: Record<string, any>) => Promise<void>; onCancel: () => void; onError: (e: any) => void;
@@ -1042,8 +1117,6 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
             const on = chosen.includes(c.key);
             const e = entry(c.key);
             const school = schoolOf(c.key);
-            const filter = (filters[c.key] || "").trim().toLowerCase();
-            const shown = schools.filter((s) => s.id === e.schoolId || !filter || s.name.toLowerCase().includes(filter)).slice(0, 150);
             return (
               <div key={c.key} className={`rounded border ${on ? "border-blue-500 bg-blue-50/40" : "bg-white"} ${c.eligible ? "" : "opacity-60 bg-slate-50"}`}>
                 <label className={`flex flex-wrap items-center gap-2 px-3 py-2 text-sm ${c.eligible ? "cursor-pointer" : "text-slate-500"}`}>
@@ -1072,15 +1145,10 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
                       </div>
                       <div className="space-y-1.5 sm:col-span-2">
                         <Label htmlFor={`cea-school-${c.key}`}>School</Label>
-                        <Input aria-label={`Search the school of ${c.name}`} placeholder="Type part of the school's name to search" value={filters[c.key] || ""}
-                          onChange={(ev) => setFilters((f) => ({ ...f, [c.key]: ev.target.value }))} />
-                        <select id={`cea-school-${c.key}`} value={e.schoolId ?? ""} onChange={(ev) => setEntry(c.key, { schoolId: ev.target.value ? Number(ev.target.value) : null })} className={selectClass}>
-                          <option value="">Choose…</option>
-                          {shown.map((s) => <option key={s.id} value={s.id}>{s.name}{s.location === "outside" ? " (outside Aligarh)" : ""}</option>)}
-                        </select>
-                        {filter && shown.filter((s) => s.id !== e.schoolId).length === 0 && (
-                          <p className="text-xs text-slate-600">If the school is not in the list, please contact the Salary Section.</p>
-                        )}
+                        <SchoolPicker
+                          id={`cea-school-${c.key}`} childName={c.name} schools={schools} chosen={school}
+                          query={filters[c.key] || ""} onQuery={(q) => setFilters((f) => ({ ...f, [c.key]: q }))}
+                          onChoose={(id) => { setEntry(c.key, { schoolId: id }); setFilters((f) => ({ ...f, [c.key]: "" })); }} />
                         {school && !school.recognised && (
                           <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
                             {info.notRecognisedMessage || "As per the Directorate of School Education (DSE), this school is not recognised. Please contact the school or the DSE."}
