@@ -277,10 +277,71 @@ const cleanDay = (v: unknown) => {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) && year >= 1950 && year <= 2100 ? s : null;
 };
 
-/** Copy of the sons and daughters in the family details (table payroll_children). Replaced as a whole. */
-export async function refreshFamilyChildren(): Promise<number> {
+type ChildRow = { epid: string; name: string; dob: string | null; relation: string; sex: string | null };
+type ChildChange = {
+  kind: "added" | "updated" | "removed";
+  epid: string;
+  employee: string | null;
+  before: Omit<ChildRow, "epid"> | null;
+  after: Omit<ChildRow, "epid"> | null;
+};
+export type ChildrenChanges = {
+  /** The copy was empty before this fetch: everything is new, no list is given */
+  firstLoad: boolean;
+  added: number;
+  updated: number;
+  removed: number;
+  /** At most CHILD_CHANGES_SHOWN of them */
+  items: ChildChange[];
+};
+const CHILD_CHANGES_SHOWN = 1000;
+
+const childKey = (s: string) => s.toUpperCase().replace(/\s+/g, " ").trim();
+const childPart = (r: ChildRow): Omit<ChildRow, "epid"> => ({ name: r.name, dob: r.dob, relation: r.relation, sex: r.sex });
+const sameChild = (a: ChildRow, b: ChildRow) =>
+  childKey(a.name) === childKey(b.name) && a.dob === b.dob && a.relation === b.relation && (a.sex || "") === (b.sex || "");
+
+/**
+ * Children added, changed or removed between the old copy and the new one, per employee.
+ * Paired first by name, then (for a corrected name) by date of birth.
+ */
+export function diffChildren(before: ChildRow[], after: ChildRow[]): Omit<ChildChange, "employee">[] {
+  const group = (rows: ChildRow[]) => {
+    const m = new Map<string, ChildRow[]>();
+    for (const r of rows) (m.get(r.epid) || m.set(r.epid, []).get(r.epid)!).push(r);
+    return m;
+  };
+  const oldBy = group(before);
+  const newBy = group(after);
+  const out: Omit<ChildChange, "employee">[] = [];
+  for (const epid of new Set([...oldBy.keys(), ...newBy.keys()])) {
+    const olds = [...(oldBy.get(epid) || [])];
+    const news = [...(newBy.get(epid) || [])];
+    const pair = (match: (o: ChildRow, n: ChildRow) => boolean) => {
+      for (let i = olds.length - 1; i >= 0; i--) {
+        const j = news.findIndex((n) => match(olds[i], n));
+        if (j < 0) continue;
+        const [o] = olds.splice(i, 1);
+        const [n] = news.splice(j, 1);
+        if (!sameChild(o, n)) out.push({ kind: "updated", epid, before: childPart(o), after: childPart(n) });
+      }
+    };
+    pair((o, n) => sameChild(o, n));
+    pair((o, n) => childKey(o.name) === childKey(n.name));
+    pair((o, n) => !!o.dob && o.dob === n.dob && o.relation === n.relation);
+    for (const o of olds) out.push({ kind: "removed", epid, before: childPart(o), after: null });
+    for (const n of news) out.push({ kind: "added", epid, before: null, after: childPart(n) });
+  }
+  return out;
+}
+
+/**
+ * Copy of the sons and daughters in the family details (table payroll_children). Replaced as a
+ * whole; the children added, changed or removed since the last copy are worked out and returned.
+ */
+export async function refreshFamilyChildren(): Promise<{ count: number; changes: ChildrenChanges }> {
   const reply = await callService("/family-children", 120_000);
-  const list = (Array.isArray(reply?.rows) ? reply.rows : [])
+  const list: ChildRow[] = (Array.isArray(reply?.rows) ? reply.rows : [])
     .map((r: any) => ({
       epid: String(r.ecode || "").trim(),
       name: cleanText(r.person_name),
@@ -289,7 +350,34 @@ export async function refreshFamilyChildren(): Promise<number> {
       sex: cleanText(r.sex),
     }))
     .filter((r: any) => r.epid && r.name && r.relation);
+  let changes: ChildrenChanges = { firstLoad: false, added: 0, updated: 0, removed: 0, items: [] };
   await db.transaction(async (tx) => {
+    const old = (await tx.execute(sql`
+      SELECT epid, name, dob::text AS dob, relation, sex FROM payroll_children`)).rows as any[];
+    if (!old.length) {
+      changes = { ...changes, firstLoad: true, added: list.length };
+    } else {
+      const found = diffChildren(old.map((r) => ({
+        epid: String(r.epid).trim(), name: String(r.name), dob: r.dob ? String(r.dob).slice(0, 10) : null,
+        relation: String(r.relation), sex: r.sex ?? null,
+      })), list);
+      const count = (k: ChildChange["kind"]) => found.filter((c) => c.kind === k).length;
+      const shown = found
+        .sort((a, b) => a.epid.localeCompare(b.epid) || a.kind.localeCompare(b.kind))
+        .slice(0, CHILD_CHANGES_SHOWN);
+      const epids = [...new Set(shown.map((c) => c.epid))];
+      const names = new Map<string, string>();
+      if (epids.length) {
+        const rows = (await tx.execute(sql`
+          SELECT TRIM(epid) AS epid, name FROM employees
+          WHERE TRIM(epid) IN (SELECT jsonb_array_elements_text(${JSON.stringify(epids)}::jsonb))`)).rows as any[];
+        for (const r of rows) names.set(String(r.epid), String(r.name));
+      }
+      changes = {
+        firstLoad: false, added: count("added"), updated: count("updated"), removed: count("removed"),
+        items: shown.map((c) => ({ ...c, employee: names.get(c.epid) ?? null })),
+      };
+    }
     await tx.execute(sql`DELETE FROM payroll_children`);
     for (let i = 0; i < list.length; i += 2000) {
       await tx.execute(sql`
@@ -299,7 +387,7 @@ export async function refreshFamilyChildren(): Promise<number> {
           AS x(epid text, name text, dob text, relation text, sex text)`);
     }
   });
-  return list.length;
+  return { count: list.length, changes };
 }
 
 /** Copy of the Children Education Allowance already paid (table cea_paid). Replaced as a whole. */
@@ -402,12 +490,17 @@ export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) 
       }
       // Children, CEA payments and spouse details for the Children Education Allowance form
       let familyChildren: number | null = null;
+      let childrenChanges: ChildrenChanges | null = null;
+      let childrenError: string | null = null;
       let ceaPaid: number | null = null;
       let spouse: number | null = null;
       try {
-        familyChildren = await refreshFamilyChildren();
+        const kids = await refreshFamilyChildren();
+        familyChildren = kids.count;
+        childrenChanges = kids.changes;
       } catch (e2: any) {
         console.warn("[OracleSync] family details of children not refreshed:", e2?.message || e2);
+        childrenError = "The family details of children could not be refreshed; the earlier copy is kept.";
       }
       try {
         ceaPaid = await refreshCeaPaid();
@@ -419,7 +512,7 @@ export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) 
       } catch (e4: any) {
         console.warn("[OracleSync] spouse details not refreshed:", e4?.message || e4);
       }
-      res.json({ ok: true, id: Number((ins.rows[0] as any).id), oracleRows: rows.length, kept: kept.length, payrollFlags, conveyancePaid, familyChildren, ceaPaid, spouse });
+      res.json({ ok: true, id: Number((ins.rows[0] as any).id), oracleRows: rows.length, kept: kept.length, payrollFlags, conveyancePaid, familyChildren, childrenChanges, childrenError, ceaPaid, spouse });
     } catch (e: any) {
       console.error("[OracleSync] fetch failed:", e);
       res.status(e instanceof ServiceError ? 503 : 500).json({ message: e.message || "Fetch failed" });

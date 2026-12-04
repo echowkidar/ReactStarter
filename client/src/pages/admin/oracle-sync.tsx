@@ -210,6 +210,7 @@ function OracleSync() {
   const [busy, setBusy] = useState<"" | "fetch" | "apply" | "undo">("");
   const [confirm, setConfirm] = useState<{ title: string; text: string; run: () => Promise<void> } | null>(null);
   const [configOpen, setConfigOpen] = useState(false);
+  const [childChanges, setChildChanges] = useState<ChildrenChanges | null>(null);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES.includes(v0.pageSize) ? v0.pageSize : 50);
   // Filters from the badges under each employee
   const [statusF, setStatusF] = useState(str("statusF"));
@@ -367,8 +368,22 @@ function OracleSync() {
       const forForms = r.payrollFlags > 0
         ? ` Claim-form details refreshed for ${Number(r.payrollFlags).toLocaleString()} employees.`
         : " Claim-form details were NOT received: the sync container is an older version.";
-      const forChildren = typeof r.familyChildren === "number" ? " Family details of children and CEA payments refreshed." : "";
-      toast({ title: "Oracle data fetched", description: `${r.kept.toLocaleString()} of ${r.oracleRows.toLocaleString()} payroll rows kept.${forForms}${forChildren} You can stop the container now.` });
+      const cc: ChildrenChanges | null = r.childrenChanges || null;
+      const forChildren = r.childrenError
+        ? ` ${r.childrenError}`
+        : !cc
+        ? ""
+        : cc.firstLoad
+        ? ` Family details of ${Number(r.familyChildren).toLocaleString()} children copied for the first time.`
+        : cc.added + cc.updated + cc.removed === 0
+        ? " Family details of children: no change."
+        : ` Family details of children: ${cc.added} added, ${cc.updated} changed, ${cc.removed} removed.`;
+      toast({
+        variant: r.childrenError ? "destructive" : undefined,
+        title: "Oracle data fetched",
+        description: `${r.kept.toLocaleString()} of ${r.oracleRows.toLocaleString()} payroll rows kept.${forForms}${forChildren} You can stop the container now.`,
+      });
+      if (cc && !cc.firstLoad && cc.items.length) setChildChanges(cc);
       setFieldChoice({}); setNewChoice({});
       await refreshAll();
     } catch (e: any) {
@@ -871,6 +886,8 @@ function OracleSync() {
       <ConfigDialog open={configOpen} onClose={() => setConfigOpen(false)}
         onSaved={async () => { setFieldChoice({}); await queryClient.invalidateQueries({ queryKey: ["/api/admin/oracle-sync/diff"] }); }} />
 
+      <ChildChangesDialog changes={childChanges} onClose={() => setChildChanges(null)} />
+
       <AlertDialog open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -934,6 +951,69 @@ function RunDetails({ runId, labels, sensitive, showSensitive }: {
 }
 
 // ── Configuration dialog ────────────────────────────────────────────────────
+type ChildPart = { name: string; dob: string | null; relation: string; sex: string | null };
+type ChildrenChanges = {
+  firstLoad: boolean; added: number; updated: number; removed: number;
+  items: { kind: "added" | "updated" | "removed"; epid: string; employee: string | null; before: ChildPart | null; after: ChildPart | null }[];
+};
+
+const relationLabel = (r?: string | null) => (r === "S" ? "Son" : r === "D" ? "Daughter" : r || "");
+const childDay = (d?: string | null) => (d ? d.split("-").reverse().join("-") : "no date of birth");
+const childText = (c: ChildPart | null) => (c ? `${c.name} (${relationLabel(c.relation)}, ${childDay(c.dob)})` : "");
+
+/** Children added, changed or removed in the family details by the last fetch */
+function ChildChangesDialog({ changes, onClose }: { changes: ChildrenChanges | null; onClose: () => void }) {
+  const total = changes ? changes.added + changes.updated + changes.removed : 0;
+  const download = () => {
+    if (!changes) return;
+    const rows = changes.items.map((c) => ({
+      "Employee ID": c.epid, Employee: c.employee || "", Change: c.kind,
+      "Before": childText(c.before), "After": childText(c.after),
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Children changes");
+    XLSX.writeFile(wb, `children-changes-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+  const tone = { added: "bg-green-100 text-green-800", updated: "bg-amber-100 text-amber-800", removed: "bg-red-100 text-red-800" } as const;
+  const word = { added: "Added", updated: "Changed", removed: "Removed" } as const;
+  return (
+    <Dialog open={!!changes} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Family details of children: what changed</DialogTitle>
+          <DialogDescription>
+            {changes?.added} added, {changes?.updated} changed, {changes?.removed} removed since the last fetch.
+            The Children Education Allowance form uses this list from now on; forms already filled are not changed.
+            {changes && changes.items.length < total ? ` Only the first ${changes.items.length} are listed.` : ""}
+          </DialogDescription>
+        </DialogHeader>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-muted-foreground border-b">
+              <th className="py-1 pr-2">Employee</th><th className="py-1 pr-2">Change</th>
+              <th className="py-1 pr-2">Before</th><th className="py-1">After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {changes?.items.map((c, i) => (
+              <tr key={i} className="border-b align-top">
+                <td className="py-1 pr-2"><div className="font-mono text-xs">{c.epid}</div>{c.employee || ""}</td>
+                <td className="py-1 pr-2"><span className={`px-1.5 py-0.5 rounded text-xs ${tone[c.kind]}`}>{word[c.kind]}</span></td>
+                <td className="py-1 pr-2">{childText(c.before)}</td>
+                <td className="py-1">{childText(c.after)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <DialogFooter>
+          <Button variant="outline" onClick={download}>Download Excel</Button>
+          <Button onClick={onClose}>Close</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ConfigDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
   const { toast } = useToast();
   const q = useQuery<ConfigResponse>({ queryKey: ["/api/admin/oracle-sync/config"], enabled: open, staleTime: 0 });
