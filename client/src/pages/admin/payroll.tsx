@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pencil, Printer, ReceiptText, Scale, Settings, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pencil, Printer, ReceiptText, Scale, Search, Settings, ShieldCheck, X } from "lucide-react";
 import { getAdminAccess, useAdminSection } from "@/lib/admin-access";
 import { sectionLabel, fundWorkMonth } from "@shared/sections";
 import { calculateLine, WAGE_CATEGORY_LABELS, type StatutorySet, type WageCategory } from "@shared/wagePayroll";
@@ -167,6 +167,9 @@ export default function AdminPayroll() {
 
 const deptKey = (d: { departmentId: number; fundCode: string }) => `${d.departmentId}|${d.fundCode}`;
 
+type FoundEmployee = { epid: string; name: string; departmentName: string; rollId: number | null; status: string | null;
+  code: string; days?: number; net?: number; inactive?: boolean };
+
 function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   section: string; ym: { month: number; year: number }; setYm: (v: { month: number; year: number }) => void; onOpen: (id: number) => void;
   onFunds: () => void;
@@ -178,7 +181,22 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
     queryKey: key,
     queryFn: async () => (await apiRequest("GET", `${API}/month?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
   });
-  const depts = data?.departments || [];
+  const allDepts = data?.departments || [];
+  // Search: departments / funds / Payment Codes on this page, and employees (EPID or name) from the server
+  const [search, setSearch] = useState("");
+  const [term, setTerm] = useState("");
+  useEffect(() => { const t = setTimeout(() => setTerm(search.trim()), 300); return () => clearTimeout(t); }, [search]);
+  const depts = useMemo(() => {
+    const t = term.toLowerCase();
+    if (!t) return allDepts;
+    return allDepts.filter((d) => [d.departmentName, d.fundName, d.paymentCode, d.fundCode]
+      .some((v) => String(v || "").toLowerCase().includes(t)));
+  }, [allDepts, term]);
+  const { data: found, isFetching: finding } = useQuery<{ results: FoundEmployee[] }>({
+    queryKey: [`${API}/find`, section, ym.month, ym.year, term],
+    enabled: term.length >= 2,
+    queryFn: async () => (await apiRequest("GET", `${API}/find?month=${ym.month}&year=${ym.year}&q=${encodeURIComponent(term)}&${sectionQuery(section)}`)).json(),
+  });
   const [importOpen, setImportOpen] = useState(false);
   const { data: paperData } = usePaperList(section, ym);
   const paperByDept = useMemo(() => new Map((paperData?.reports || []).map((r) => [r.departmentId, r])), [paperData]);
@@ -198,7 +216,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
 
   const summary = useMemo(() => {
     const s = { passed: 0, finalised: 0, draft: 0, none: 0, gross: 0, net: 0, employer: 0 };
-    for (const d of depts) {
+    for (const d of allDepts) {
       if (!d.roll) { s.none++; continue; }
       s[d.roll.status]++;
       const t = d.roll.totals || {};
@@ -207,7 +225,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       s.employer += (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
     }
     return s;
-  }, [depts]);
+  }, [allDepts]);
 
   const years = [ym.year - 1, ym.year, ym.year + 1];
 
@@ -252,6 +270,41 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       <ChequesAndRelease section={section} ym={ym} />
 
       <Card>
+        <CardContent className="p-3 space-y-2">
+          <div className="relative max-w-xl">
+            <Search className="h-4 w-4 absolute left-2.5 top-2.5 text-slate-400" />
+            <Input className="pl-8 pr-8" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search payroll"
+              placeholder="Search department, fund, Payment Code, Emp ID or employee name" />
+            {search && <button type="button" className="absolute right-2 top-2.5 text-slate-400 hover:text-slate-600" aria-label="Clear search" onClick={() => setSearch("")}><X className="h-4 w-4" /></button>}
+          </div>
+          {term.length >= 2 && (
+            <div className="text-sm">
+              {finding && !found ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : (found?.results.length || 0) > 0 ? (
+                <div className="rounded border divide-y dark:divide-slate-700">
+                  <div className="px-3 py-1 text-xs font-medium text-slate-500 bg-slate-50 dark:bg-slate-800/60">Employees</div>
+                  {found!.results.map((r) => (
+                    <div key={`${r.epid}-${r.rollId ?? "none"}`} className="px-3 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="font-mono w-16">{r.epid}</span>
+                      <span className="font-medium">{r.name}</span>
+                      {r.inactive && <Badge variant="outline" className="text-red-700 border-red-300">Disabled</Badge>}
+                      <span className="text-slate-500">{r.departmentName}{r.code ? <> · <span className="font-mono">{r.code}</span></> : null}</span>
+                      <span className="ml-auto flex items-center gap-2">
+                        {r.rollId ? <>
+                          <span className="tabular-nums text-slate-600">{r.days} days · {inr(r.net || 0)}</span>
+                          <StatusBadge status={r.status as any} />
+                          <Button size="sm" variant="outline" className="h-7" onClick={() => onOpen(r.rollId!)}>Open roll</Button>
+                        </> : <span className="text-xs text-slate-500">Not in any roll this month</span>}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : depts.length === 0 ? <span className="text-slate-500">Nothing found for “{term}”.</span> : null}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardContent className="p-0 overflow-x-auto">
           <Table>
             <TableHeader>
@@ -268,7 +321,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
             </TableHeader>
             <TableBody>
               {isLoading && <TableRow><TableCell colSpan={8} className="text-center py-8"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></TableCell></TableRow>}
-              {!isLoading && depts.length === 0 && <TableRow><TableCell colSpan={8} className="text-center py-8 text-slate-500">No departments with wage staff in this section.</TableCell></TableRow>}
+              {!isLoading && depts.length === 0 && <TableRow><TableCell colSpan={8} className="text-center py-8 text-slate-500">{term ? `No department or fund matches “${term}”.` : "No departments with wage staff in this section."}</TableCell></TableRow>}
               {depts.map((d) => (
                 <TableRow key={deptKey(d)}>
                   <TableCell>

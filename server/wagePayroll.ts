@@ -586,6 +586,37 @@ export function registerWagePayrollRoutes(app: Express) {
   }));
 
   // Month overview: departments with this section's wage staff or attendance, and their roll
+  // Find an employee of the section in this month's payroll: the roll they are in, or their department if in none
+  app.get(`${base}/find`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.query.section);
+    if (!who) return;
+    const month = int(req.query.month), year = int(req.query.year);
+    if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
+    const q = String(req.query.q ?? "").trim().slice(0, 40);
+    if (q.length < 2) return res.json({ results: [] });
+    const like = `%${q.replace(/[\\%_]/g, (m) => "\\" + m)}%`;
+    const inRolls = (await db.execute(sql`
+      SELECT l.employee_id, l.epid, l.name, l.days, l.net, w.id AS roll_id, w.status,
+             COALESCE(NULLIF(w.payment_code, ''), NULLIF(w.fund_code, ''), '') AS code, d.name AS department_name
+      FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id LEFT JOIN departments d ON d.id = w.department_id
+      WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year}
+        AND (l.epid ILIKE ${like} OR l.name ILIKE ${like})
+      ORDER BY l.epid LIMIT 30`)).rows as any[];
+    const seen = new Set(inRolls.map((x) => Number(x.employee_id)));
+    const notIn = (await db.execute(sql`
+      SELECT e.id, e.epid, e.name, e.is_active, d.name AS department_name
+      FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+      WHERE ${LETTER} AND UPPER(TRIM(COALESCE(e.salary_asstt, ''))) IN (${codesSql(who.section)})
+        AND (e.epid ILIKE ${like} OR e.name ILIKE ${like})
+      ORDER BY e.epid LIMIT 30`)).rows as any[];
+    res.json({ results: [
+      ...inRolls.map((x) => ({ epid: x.epid, name: x.name, departmentName: x.department_name || "", rollId: Number(x.roll_id),
+        status: x.status, code: x.code, days: Number(x.days), net: Number(x.net) })),
+      ...notIn.filter((e) => !seen.has(Number(e.id))).map((e) => ({ epid: e.epid, name: e.name, departmentName: e.department_name || "",
+        rollId: null, status: null, code: "", inactive: String(e.is_active || "active").toLowerCase() !== "active" })),
+    ].slice(0, 30) });
+  }));
+
   app.get(`${base}/month`, wrap(async (req, res) => {
     const who = await actor(req, res, req.query.section);
     if (!who) return;
