@@ -1039,7 +1039,11 @@ export default function AdminDashboard() {
       const candidateDepts = section === "salary"
         ? departments
         : (fundStatus?.open
-          ? (fundStatus.departments || []).map(d => ({ id: d.id, name: d.name, employeeCount: d.fundStaffCount }))
+          // only departments with active staff of THIS section (its dealing-assistant codes), as in the counts above
+          ? (fundStatus.departments || []).map(d => ({
+              id: d.id, name: d.name,
+              employeeCount: deptStats.find(s => s.departmentId === d.id)?.totalActive || 0,
+            }))
           : []);
       const missingDepts = candidateDepts.filter(dept => {
         if (!dept.employeeCount || dept.employeeCount === 0) return false;
@@ -1123,7 +1127,7 @@ export default function AdminDashboard() {
     });
 
     return filtered;
-  }, [reports, searchTerm, statusFilter, monthFilter, departmentFilter, sortConfig, departments, section, fundStatus]);
+  }, [reports, searchTerm, statusFilter, monthFilter, departmentFilter, sortConfig, departments, section, fundStatus, deptStats]);
 
   const handleLogout = () => {
     // Send logout signal to remove from active users
