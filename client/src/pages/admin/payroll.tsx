@@ -73,7 +73,13 @@ type RollDetail = {
 };
 
 /** The month being paid: previous month until the last days of the month (see fundWorkMonth) */
-const defaultMonth = () => fundWorkMonth();
+// ?month=&year= (link from the dashboard donut), else the month being paid
+const defaultMonth = () => {
+  const q = new URLSearchParams(window.location.search);
+  const month = Number(q.get("month")), year = Number(q.get("year"));
+  if (Number.isInteger(month) && month >= 1 && month <= 12 && Number.isInteger(year) && year >= 2000 && year <= 2100) return { month, year };
+  return fundWorkMonth();
+};
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   draft: { label: "Draft", cls: "bg-amber-100 text-amber-800 border-amber-200" },

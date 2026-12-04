@@ -36,6 +36,7 @@ import { ReportingEmployeesDialog, useAdminReportingEmployees } from "@/componen
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Label, BarChart, Bar, Legend } from 'recharts';
 
 import { useState, useMemo, useEffect, useRef } from "react";
+import PayrollAmountDonut from "@/components/admin/payroll-amount-donut";
 import {
   Dialog,
   DialogContent,
@@ -1387,6 +1388,12 @@ export default function AdminDashboard() {
                     </div>
                   </div>
                 </div>
+
+                {/* Wages Payroll amount of the month (Accounts / Bill / Students sections only) */}
+                {section !== "salary" && (() => {
+                  const [y, mIdx] = primaryMonthKey.split('-').map(Number);
+                  return <PayrollAmountDonut section={section} month={mIdx + 1} year={y} />;
+                })()}
               </div>
             </div>
 
