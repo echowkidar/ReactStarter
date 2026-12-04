@@ -187,6 +187,7 @@ export default function ClaimFormsPage() {
                     <div className="flex-1 min-w-[200px]">
                       <p className="font-medium">{forms.find((f) => f.type === c.formType)?.title || c.formType}</p>
                       <p className="text-xs text-slate-500">{c.refNo} · {c.periodLabel}</p>
+                      {c.filledBy && <p className="text-xs text-blue-600">Filled by department</p>}
                     </div>
                     <ClaimStatusBadge status={c.status} />
                   </button>
