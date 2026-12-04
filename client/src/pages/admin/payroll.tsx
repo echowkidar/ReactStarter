@@ -375,6 +375,7 @@ type ExportSummary = {
   missingUan: Array<{ epid: string; name: string; rollId?: number }>;
   missingEsiNo: Array<{ epid: string; name: string; rollId?: number }>;
   missingBank: Array<{ epid: string; name: string; rollId?: number }>;
+  idsChanged?: Array<{ epid: string; name: string; rollId?: number; note?: string }>;
 };
 
 function MonthlyFiles({ section, ym, onOpen }: { section: string; ym: { month: number; year: number }; onOpen: (id: number) => void }) {
@@ -422,6 +423,7 @@ function MonthlyFiles({ section, ym, onOpen }: { section: string; ym: { month: n
     { key: "uan", title: "Missing UAN", rows: data?.missingUan || [] },
     { key: "esi", title: "Missing ESI number", rows: data?.missingEsiNo || [] },
     { key: "bank", title: "Missing bank account / branch", rows: data?.missingBank || [] },
+    { key: "changed", title: "UAN / ESI no. changed", rows: data?.idsChanged || [] },
   ];
 
   return (
@@ -475,6 +477,7 @@ function MonthlyFiles({ section, ym, onOpen }: { section: string; ym: { month: n
                           href={`/admin/employees?edit=${encodeURIComponent(e.epid)}`} target="_blank" rel="noopener noreferrer">
                           <span className="font-mono">{e.epid}</span> {e.name}
                         </a>
+                        {"note" in e && e.note ? <span className="text-xs text-slate-600 dark:text-slate-400 font-mono">{e.note as string}</span> : null}
                         {e.rollId ? <button type="button" className="text-xs text-slate-500 hover:underline" onClick={() => onOpen(e.rollId!)}>(open roll)</button> : null}
                       </li>
                     ))}

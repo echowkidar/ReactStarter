@@ -255,8 +255,8 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
            w.section, w.department_id AS roll_department_id, d.name AS department_name,
            e.salary_asstt, e.pan_number, e.salary_register_no, e.pay_level, e.bank_branch AS employee_bank_branch,
            c.cheque_no, c.cheque_date::text AS cheque_date,
-           COALESCE(NULLIF(TRIM(l.uan_no), ''), NULLIF(TRIM(e.uan_no), '')) AS uan_no,
-           COALESCE(NULLIF(TRIM(l.esi_no), ''), NULLIF(TRIM(e.esi_no), '')) AS esi_no
+           COALESCE(NULLIF(TRIM(e.uan_no), ''), NULLIF(TRIM(l.uan_no), '')) AS uan_no,
+           COALESCE(NULLIF(TRIM(e.esi_no), ''), NULLIF(TRIM(l.esi_no), '')) AS esi_no
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id

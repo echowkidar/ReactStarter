@@ -334,10 +334,17 @@ async function inactiveInRoll(roll: { id: number; month: number; year: number })
   return out;
 }
 
-/** A roll line keeps the UAN / ESI number it was built with; when that is empty, the one filled in the
- *  employee record since then is used (so a passed roll need not be rebuilt for it). Use with LINE_IDS_JOIN. */
-export const LINE_IDS = sql`COALESCE(NULLIF(TRIM(l.uan_no), ''), NULLIF(TRIM(ue.uan_no), '')) AS uan_no,
-  COALESCE(NULLIF(TRIM(l.esi_no), ''), NULLIF(TRIM(ue.esi_no), '')) AS esi_no`;
+/** UAN / ESI number of a roll line: the employee record's current one (filled in or corrected after the roll
+ *  was built — no rebuild needed), else the one the line was built with. roll_uan_no / roll_esi_no keep the
+ *  line's own number, to warn when the record's differs. Use with LINE_IDS_JOIN. */
+export const LINE_IDS = sql`COALESCE(NULLIF(TRIM(ue.uan_no), ''), NULLIF(TRIM(l.uan_no), '')) AS uan_no,
+  COALESCE(NULLIF(TRIM(ue.esi_no), ''), NULLIF(TRIM(l.esi_no), '')) AS esi_no,
+  NULLIF(TRIM(l.uan_no), '') AS roll_uan_no, NULLIF(TRIM(l.esi_no), '') AS roll_esi_no`;
+/** The line's UAN / ESI number differs from the employee record's (corrected after the roll was built) */
+export const idsChanged = (l: LineRow) => ({
+  uan: !!l.roll_uan_no && !!l.uan_no && l.roll_uan_no !== l.uan_no,
+  esi: !!l.roll_esi_no && !!l.esi_no && l.roll_esi_no !== l.esi_no,
+});
 export const LINE_IDS_JOIN = sql`LEFT JOIN employees ue ON ue.id = l.employee_id`;
 
 /** Checks shown on the roll. `block` ones stop Finalise. */
@@ -349,6 +356,9 @@ function lineWarnings(l: LineRow, month: number, year: number, rates: RatesSnaps
     w.push({ code: "no_reason", text: "Days differ from the attendance — give a reason", block: true });
   if (l.epf_on && !l.uan_no) w.push({ code: "no_uan", text: "EPF applies but the UAN is missing" });
   if (l.esi_on && !l.esi_no) w.push({ code: "no_esi_no", text: "ESI applies but the ESI number is missing" });
+  const ch = idsChanged(l);
+  if (ch.uan) w.push({ code: "uan_changed", text: `UAN changed in the employee record: ${l.roll_uan_no} → ${l.uan_no}. The new UAN is used in the files and pay slip — check it is right.` });
+  if (ch.esi) w.push({ code: "esi_no_changed", text: `ESI number changed in the employee record: ${l.roll_esi_no} → ${l.esi_no}. The new number is used in the files and pay slip — check it is right.` });
   if (l.esi_on && !l.esi_covered && Number(l.gross) > rates.statutory.esiCeiling)
     w.push({ code: "esi_above_ceiling", text: `Gross above ₹${rates.statutory.esiCeiling} — ESI not deducted (tick "covered" if still covered)` });
   if (!l.bank_account) w.push({ code: "no_bank", text: "Bank account missing" });
@@ -1132,6 +1142,11 @@ export function registerWagePayrollRoutes(app: Express) {
       missingUan: lines.filter((l) => l.epf_on && l.epf > 0 && !l.uan_no).map((l) => ({ epid: l.epid, name: l.name, rollId: Number(l.roll_id) })),
       missingEsiNo: lines.filter((l) => l.esi_on && l.esi > 0 && !l.esi_no).map((l) => ({ epid: l.epid, name: l.name, rollId: Number(l.roll_id) })),
       missingBank: lines.filter((l) => !l.bank_account || !branchKeyOf(l)).map((l) => ({ epid: l.epid, name: l.name, rollId: Number(l.roll_id) })),
+      idsChanged: lines.filter((l) => { const c = idsChanged(l); return c.uan || c.esi; }).map((l) => {
+        const c = idsChanged(l);
+        return { epid: l.epid, name: l.name, rollId: Number(l.roll_id),
+          note: [c.uan && `UAN ${l.roll_uan_no} → ${l.uan_no}`, c.esi && `ESI no. ${l.roll_esi_no} → ${l.esi_no}`].filter(Boolean).join(", ") };
+      }),
     });
   }));
 
