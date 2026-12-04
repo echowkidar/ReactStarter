@@ -279,7 +279,7 @@ function FundsList({ section }: { section: string }) {
 // ── Banks (bank + branch spellings for wage staff) ───────────────────────────
 
 type BankRow = { id: number; bankName: string; branchName: string; ifsc: string | null; isActive: boolean; employees: number };
-type BankNotInList = { bankName: string; branchName: string; ifsc: string; employees: number };
+type BankNotInList = { bankName: string; branchName: string; ifsc: string; employees: number; rollLines?: number };
 type BankDraft = { id?: number; bankName: string; branchName: string; ifsc: string; isActive: boolean };
 
 const BANKS_URL = "/api/admin/payroll/banks";
@@ -359,9 +359,9 @@ function BanksList({ section }: { section: string }) {
 
       {notInList.length > 0 && (
         <div className="space-y-2 pt-2">
-          <h3 className="font-semibold">Spellings on staff records not in the list</h3>
+          <h3 className="font-semibold">Spellings on staff records or rolls not in the list</h3>
           <p className="rounded-md border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200 px-3 py-2 text-xs">
-            Correct each to a row of the list, or add it to the list if it is right.
+            Correct each to a row of the list, or add it to the list if it is right. A spelling only on rolls (staff 0) is from a roll made before the staff record was corrected; Correct fixes those rolls of months not released yet.
           </p>
           <div className="max-h-[40vh] overflow-x-auto overflow-y-auto border rounded-md">
             <Table>
@@ -379,7 +379,7 @@ function BanksList({ section }: { section: string }) {
                       <TableCell>{n.bankName}</TableCell>
                       <TableCell>{n.branchName}</TableCell>
                       <TableCell className="font-mono">{n.ifsc || "—"}</TableCell>
-                      <TableCell className="text-right">{n.employees}</TableCell>
+                      <TableCell className="text-right">{n.employees}{n.rollLines ? <div className="text-[11px] text-slate-500 whitespace-nowrap">{n.rollLines} on rolls</div> : null}</TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-2 min-w-[28rem]">
                           <Select value={target[key] || ""} onValueChange={(v) => setTarget((t) => ({ ...t, [key]: v }))}>

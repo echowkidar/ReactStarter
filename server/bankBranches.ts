@@ -18,6 +18,32 @@ export const normBank = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").tri
 const normSql = (col: any) => sql`UPPER(BTRIM(REGEXP_REPLACE(COALESCE(${col}, ''), '[[:space:]]+', ' ', 'g')))`;
 const LETTER_EPID = sql`e.epid ~ '^[A-Za-z]'`;
 
+/** Roll lines keep the bank details they were built with. A corrected spelling (or IFSC) also goes to the
+ *  lines of months whose pay slips are not released yet, and a cheque already entered for the old spelling
+ *  moves to the new one — so the cheque list and bank letters show the right branch without a rebuild.
+ *  Released months stay as they were paid. */
+async function fixRollLines(tx: any, fromBank: string, fromBranch: string, to: { bank_name: string; branch_name: string; ifsc: string | null }) {
+  if (!fromBranch) return 0;
+  const r = await tx.execute(sql`
+    UPDATE wage_roll_lines l SET bank_name = ${to.bank_name}, bank_branch = ${to.branch_name}, ifsc = COALESCE(${to.ifsc}, l.ifsc)
+    FROM wage_rolls w
+    WHERE w.id = l.roll_id
+      AND NOT EXISTS (SELECT 1 FROM wage_slip_release s WHERE s.section = w.section AND s.month = w.month AND s.year = w.year)
+      AND ${normSql(sql`l.bank_name`)} = ${fromBank} AND ${normSql(sql`l.bank_branch`)} = ${fromBranch}
+      AND (l.bank_name IS DISTINCT FROM ${to.bank_name} OR l.bank_branch IS DISTINCT FROM ${to.branch_name}
+           OR (${to.ifsc}::text IS NOT NULL AND l.ifsc IS DISTINCT FROM ${to.ifsc}))`);
+  const oldKey = `BR:${fromBank}|${fromBranch}`, newKey = `BR:${normBank(to.bank_name)}|${normBank(to.branch_name)}`;
+  if (oldKey !== newKey) {
+    await tx.execute(sql`
+      UPDATE wage_cheques c SET ifsc = ${newKey}, bank_name = ${to.bank_name}, branch = ${to.branch_name}
+      WHERE c.ifsc = ${oldKey}
+        AND NOT EXISTS (SELECT 1 FROM wage_slip_release s WHERE s.section = c.section AND s.month = c.month AND s.year = c.year)
+        AND NOT EXISTS (SELECT 1 FROM wage_cheques d WHERE d.section = c.section AND d.month = c.month AND d.year = c.year
+                          AND d.payment_code = c.payment_code AND d.ifsc = ${newKey})`);
+  }
+  return r.rowCount ?? 0;
+}
+
 export type BankBranch = { id: number; bankName: string; branchName: string; ifsc: string | null; isActive: boolean };
 
 const rowOf = (r: any): BankBranch => ({
@@ -111,6 +137,21 @@ export function registerBankBranchRoutes(app: Express) {
       if (hit) used.set(key, (used.get(key) || 0) + r.employees);
       else notInList.push({ bankName: r.bank_name || "", branchName: r.bank_branch || "", ifsc: r.ifsc || "", employees: r.employees });
     }
+    // Old spellings still on roll lines of months not released yet (the staff record was corrected after the roll was built)
+    const onRolls = await db.execute(sql`
+      SELECT ${normSql(sql`l.bank_name`)} AS bank, ${normSql(sql`l.bank_branch`)} AS branch,
+             MIN(l.bank_name) AS bank_name, MIN(l.bank_branch) AS bank_branch, COUNT(*)::int AS lines
+      FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
+      WHERE COALESCE(TRIM(l.bank_branch), '') <> ''
+        AND NOT EXISTS (SELECT 1 FROM wage_slip_release s WHERE s.section = w.section AND s.month = w.month AND s.year = w.year)
+      GROUP BY 1, 2`);
+    for (const r of onRolls.rows as any[]) {
+      const key = `${r.bank}|${r.branch}`;
+      if (list.some((b) => `${normBank(b.bankName)}|${normBank(b.branchName)}` === key)) continue;
+      const same = notInList.find((x) => `${normBank(x.bankName)}|${normBank(x.branchName)}` === key);
+      if (same) same.rollLines = r.lines;
+      else notInList.push({ bankName: r.bank_name || "", branchName: r.bank_branch || "", ifsc: "", employees: 0, rollLines: r.lines });
+    }
     res.json({
       list: list.map((b) => ({ ...b, employees: used.get(`${normBank(b.bankName)}|${normBank(b.branchName)}`) || 0 })),
       notInList,
@@ -143,6 +184,7 @@ export function registerBankBranchRoutes(app: Express) {
             AND (e.bank_name IS DISTINCT FROM ${v.bankName} OR e.bank_branch IS DISTINCT FROM ${v.branchName}
                  OR (${v.ifsc}::text IS NOT NULL AND e.ifsc IS DISTINCT FROM ${v.ifsc}))`);
         updatedEmployees = r.rowCount ?? 0;
+        await fixRollLines(tx, normBank(old.bank_name), normBank(old.branch_name), { bank_name: v.bankName, branch_name: v.branchName, ifsc: v.ifsc });
       } else {
         await tx.execute(sql`
           INSERT INTO bank_branches (bank_name, branch_name, ifsc, is_active, updated_by, updated_at)
@@ -154,6 +196,7 @@ export function registerBankBranchRoutes(app: Express) {
             AND (e.bank_name IS DISTINCT FROM ${v.bankName} OR e.bank_branch IS DISTINCT FROM ${v.branchName}
                  OR (${v.ifsc}::text IS NOT NULL AND e.ifsc IS DISTINCT FROM ${v.ifsc}))`);
         updatedEmployees = r.rowCount ?? 0;
+        await fixRollLines(tx, v.bankName, v.branchName, { bank_name: v.bankName, branch_name: v.branchName, ifsc: v.ifsc });
       }
     }).catch((e) => { if (e?.status === 404) return res.status(404).json({ message: "Not found" }); throw e; });
     if (res.headersSent) return;
@@ -168,10 +211,14 @@ export function registerBankBranchRoutes(app: Express) {
     if (!to) return res.status(400).json({ message: "Choose the bank and branch to correct to." });
     const fromBank = normBank(req.body?.bankName), fromBranch = normBank(req.body?.branchName);
     if (!fromBank && !fromBranch) return res.status(400).json({ message: "Nothing to correct." });
-    const r = await db.execute(sql`
-      UPDATE employees e SET bank_name = ${to.bank_name}, bank_branch = ${to.branch_name},
-        ifsc = COALESCE(${to.ifsc}, e.ifsc)
-      WHERE ${LETTER_EPID} AND ${normSql(sql`e.bank_name`)} = ${fromBank} AND ${normSql(sql`e.bank_branch`)} = ${fromBranch}`);
-    res.json({ ok: true, updatedEmployees: r.rowCount ?? 0 });
+    const n = await db.transaction(async (tx) => {
+      const r = await tx.execute(sql`
+        UPDATE employees e SET bank_name = ${to.bank_name}, bank_branch = ${to.branch_name},
+          ifsc = COALESCE(${to.ifsc}, e.ifsc)
+        WHERE ${LETTER_EPID} AND ${normSql(sql`e.bank_name`)} = ${fromBank} AND ${normSql(sql`e.bank_branch`)} = ${fromBranch}`);
+      await fixRollLines(tx, fromBank, fromBranch, to);
+      return r.rowCount ?? 0;
+    });
+    res.json({ ok: true, updatedEmployees: n });
   }));
 }
