@@ -1005,6 +1005,15 @@ export function registerClaimFormRoutes(app: Express) {
     if (def.needsUndertaking && !(await withDetail(claim)).hasUndertaking) {
       return res.status(400).json({ message: "Please upload the undertaking signed by you and counter-signed by the Chairman before submitting." });
     }
+    // The payroll may have paid a month since the draft was saved (copied in on a later Oracle fetch)
+    if (claim.formType === "conveyance") {
+      const months = (Array.isArray((claim.data as any)?.months) ? (claim.data as any).months : [])
+        .filter((m: any) => Number(m?.amount) > 0).map((m: any) => String(m.month));
+      const paid = await conveyancePaidMonths(e.epid, months);
+      if (paid.length) {
+        return res.status(409).json({ message: `Conveyance allowance for ${paid.map(monthLabel).join(", ")} has already been paid, so this form cannot be submitted. If this is not correct, please contact the Salary Section.` });
+      }
+    }
     const moved = await move(claim.id, EMPLOYEE_EDITABLE, "submitted", [sql`submitted_at = NOW()`, sql`return_reason = NULL`, sql`returned_by = NULL`]);
     if (!moved) return res.status(409).json({ message: "This form has already been submitted." });
     await logEvent(req, claim.id, "submitted", claim.status, "submitted", employeeActor(e, req));
