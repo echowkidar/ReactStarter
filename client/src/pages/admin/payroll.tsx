@@ -340,7 +340,8 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
               {depts.map((d) => (
                 <TableRow key={deptKey(d)}>
                   <TableCell>
-                    <div className="font-medium">{d.departmentName}</div>
+                    <a className="font-medium hover:underline" href={`/admin/employees?department=${d.departmentId}&status=all`} target="_blank" rel="noopener noreferrer"
+                      title="Open this department's employees (active and disabled) in a new tab">{d.departmentName}</a>
                     {d.fundCode ? (
                       <div className="text-xs text-slate-500">{d.fundName} <span className="font-mono">{d.paymentCode || d.fundCode}</span></div>
                     ) : (

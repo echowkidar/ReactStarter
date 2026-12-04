@@ -169,10 +169,21 @@ export default function AdminEmployees() {
 
   // Search and filter state
   const [searchTerm, setSearchTerm] = useState("");
-  const [departmentFilter, setDepartmentFilter] = useState<string[]>([]);
+  // Opened from a link such as Payroll → department name: /admin/employees?department=<id>&status=all
+  const [linkParams] = useState(() => {
+    const url = new URL(window.location.href);
+    const department = url.searchParams.get("department") || "";
+    const status = url.searchParams.get("status") || "";
+    if (department || status) {
+      url.searchParams.delete("department"); url.searchParams.delete("status");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
+    return { department: /^\d+$/.test(department) ? department : "", status };
+  });
+  const [departmentFilter, setDepartmentFilter] = useState<string[]>(linkParams.department ? [linkParams.department] : []);
   const [dealingAssistantFilter, setDealingAssistantFilter] = useState<string[]>([]);
   const [regNoFilter, setRegNoFilter] = useState<string[]>([]);
-  const [statusFilter, setStatusFilter] = useState<string[]>(["active"]);
+  const [statusFilter, setStatusFilter] = useState<string[]>(linkParams.status === "all" ? ["active", "inactive"] : ["active"]);
 
   // Sorting state
   type SortKey = "epid" | "name" | "departmentName" | "designation" | "salary_asstt" | "salaryRegisterNo" | "employmentStatus" | "isActive" | "termExpiry" | "";
@@ -1224,6 +1235,8 @@ export default function AdminEmployees() {
 
   // Ensure filter values remain valid when options change
   useEffect(() => {
+    // not before the lists are loaded (a department filter from a link would be dropped)
+    if (isDepartmentsLoading || isEmployeesLoading) return;
     // Check if selected department is still in filtered options
     if (departmentFilter.length > 0) {
       const validDepartmentIds = filteredDepartments.map(dept => dept.id.toString());
@@ -1256,7 +1269,7 @@ export default function AdminEmployees() {
         ));
       }
     }
-  }, [filteredDepartments, filteredDealingAssistants, filteredRegNos, departmentFilter, dealingAssistantFilter, regNoFilter]);
+  }, [filteredDepartments, filteredDealingAssistants, filteredRegNos, departmentFilter, dealingAssistantFilter, regNoFilter, isDepartmentsLoading, isEmployeesLoading]);
 
   return (
     <div className="min-h-screen flex flex-col">
