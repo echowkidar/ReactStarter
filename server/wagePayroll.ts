@@ -334,6 +334,12 @@ async function inactiveInRoll(roll: { id: number; month: number; year: number })
   return out;
 }
 
+/** A roll line keeps the UAN / ESI number it was built with; when that is empty, the one filled in the
+ *  employee record since then is used (so a passed roll need not be rebuilt for it). Use with LINE_IDS_JOIN. */
+export const LINE_IDS = sql`COALESCE(NULLIF(TRIM(l.uan_no), ''), NULLIF(TRIM(ue.uan_no), '')) AS uan_no,
+  COALESCE(NULLIF(TRIM(l.esi_no), ''), NULLIF(TRIM(ue.esi_no), '')) AS esi_no`;
+export const LINE_IDS_JOIN = sql`LEFT JOIN employees ue ON ue.id = l.employee_id`;
+
 /** Checks shown on the roll. `block` ones stop Finalise. */
 function lineWarnings(l: LineRow, month: number, year: number, rates: RatesSnapshot) {
   const w: { code: string; text: string; block?: boolean }[] = [];
@@ -720,7 +726,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const got = await rollFor(req, res);
     if (!got) return;
     const { roll } = got;
-    const lines = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id} ORDER BY sno, id`)).rows as any[];
+    const lines = (await db.execute(sql`SELECT l.*, ${LINE_IDS} FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
     const history = (await db.execute(sql`SELECT action, detail, by_user, at FROM wage_roll_log WHERE roll_id = ${roll.id} ORDER BY id`)).rows;
     const rates: RatesSnapshot = roll.rates;
     // Section staff of this roll's fund with no attendance this month (information only);
@@ -840,7 +846,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const { roll, who } = got;
     if (roll.status !== "draft") return res.status(409).json({ message: "Only a draft roll can be finalised." });
     if (!roll.head_name || !roll.payment_code) return res.status(400).json({ message: "Enter the payment head and payment code first." });
-    const lines = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[];
+    const lines = (await db.execute(sql`SELECT l.*, ${LINE_IDS} FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id}`)).rows as any[];
     if (!lines.length) return res.status(400).json({ message: "The roll has no employees." });
     const dup = await alsoInOtherRolls(roll);
     const off = await inactiveInRoll(roll);
@@ -930,7 +936,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const got = await rollFor(req, res);
     if (!got) return;
     const { roll } = got;
-    const lines = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id} ORDER BY sno, id`)).rows as any[];
+    const lines = (await db.execute(sql`SELECT l.*, ${LINE_IDS} FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
     const bytes = await buildMusterRollPdf({
       departmentName: roll.department_name || "", sectionLabel: sectionLabel(roll.section),
       month: roll.month, year: roll.year, headName: roll.head_name || "", paymentCode: roll.payment_code || "",
@@ -965,12 +971,13 @@ export function registerWagePayrollRoutes(app: Express) {
 
   // ── Monthly section files (passed rolls of the month) ────────────────────
   const monthLines = async (section: FundSection, month: number, year: number) => (await db.execute(sql`
-    SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name,
+    SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name, ${LINE_IDS},
            w.head_name, w.payment_code, w.status, w.page_no, d.name AS department_name
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id
     LEFT JOIN employees e ON e.id = l.employee_id
+    ${LINE_IDS_JOIN}
     WHERE w.section = ${section} AND w.month = ${month} AND w.year = ${year} AND w.status = 'passed'
     ORDER BY d.name, l.sno, l.id`)).rows as any[];
 
@@ -1096,8 +1103,8 @@ export function registerWagePayrollRoutes(app: Express) {
     const { roll } = got;
     const lines = (await db.execute(sql`
       SELECT l.*, ${roll.head_name} AS head_name, ${roll.payment_code} AS payment_code, ${roll.status} AS status,
-             ${roll.department_name} AS department_name
-      FROM wage_roll_lines l WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
+             ${roll.department_name} AS department_name, ${LINE_IDS}
+      FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
     sendXlsx(res, registerSheets(lines), `pay-register-${roll.payment_code || roll.id}-${roll.year}-${String(roll.month).padStart(2, "0")}.xlsx`);
   }));
 
@@ -1386,10 +1393,11 @@ export function registerWagePayrollRoutes(app: Express) {
     const a = await monthArgs(req, res);
     if (!a) return;
     const lines = (await db.execute(sql`
-      SELECT l.*, w.head_name, w.payment_code, w.status, d.name AS department_name
+      SELECT l.*, w.head_name, w.payment_code, w.status, d.name AS department_name, ${LINE_IDS}
       FROM wage_roll_lines l
       JOIN wage_rolls w ON w.id = l.roll_id
       LEFT JOIN departments d ON d.id = w.department_id
+      ${LINE_IDS_JOIN}
       WHERE w.section = ${a.who.section} AND w.month = ${a.month} AND w.year = ${a.year}
       ORDER BY d.name, w.payment_code NULLS LAST, l.sno, l.id`)).rows as any[];
     sendXlsx(res, registerSheets(lines), `pay-register-${a.tag}.xlsx`);
@@ -1457,12 +1465,13 @@ export function registerWagePayrollRoutes(app: Express) {
   const historySelect = (where: any, limit: number, offset: number) => sql`
     SELECT l.id AS line_id, w.id AS roll_id, w.month, w.year, w.status, w.page_no, w.passed_on, w.head_name, w.payment_code,
            d.name AS department_name, l.epid, l.name, l.designation, l.category, l.days, l.basic, l.vda, l.monthly_fixed,
-           l.gross, l.epf, l.esi, l.mas, l.net, l.er_epf_total, l.er_esi, l.uan_no, l.esi_no,
+           l.gross, l.epf, l.esi, l.mas, l.net, l.er_epf_total, l.er_esi, ${LINE_IDS},
            l.bank_account, l.bank_name, l.ifsc, c.cheque_no, c.cheque_date,
            EXISTS (SELECT 1 FROM wage_slip_release r WHERE r.section = w.section AND r.month = w.month AND r.year = w.year) AS released
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id
+    ${LINE_IDS_JOIN}
     ${chequeJoinSql()}
     WHERE ${where}
     ORDER BY w.year DESC, w.month DESC, d.name, w.payment_code NULLS LAST, l.sno, l.id
