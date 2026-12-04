@@ -772,7 +772,6 @@ function SlipDocument({ slip }: { slip: Slip }) {
           {Number(slip.monthlyFixed) > 0
             ? <Field label="Monthly Rate" value={`₹${amt(slip.monthlyFixed)}`} mono />
             : <Field label="Rate per Day" value={`₹${amt(rate)}`} mono />}
-          <Field label="Salary Register" value={dash(slip.salaryRegisterNo)} />
           <Field label="PAN" value={dash(slip.panNumber)} />
           <Field label="UAN" value={dash(slip.uanNo)} mono />
           <Field label="ESI No." value={dash(slip.esiNo)} mono />

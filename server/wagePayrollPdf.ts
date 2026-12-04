@@ -407,9 +407,9 @@ export async function buildWageSlipPdf(s: WageSlip): Promise<Uint8Array> {
     [{ label: "Employee ID", lines: [s.epid], span: 1 }, { label: "Pay Period", lines: periodLines, span: 2 }],
     [Number(s.monthlyFixed) > 0
       ? { label: "Monthly Rate (Rs.)", lines: [amt(Number(s.monthlyFixed))], span: 1 }
-      : { label: "Rate per Day (Rs.)", lines: [amt(rate)], span: 1 }, { label: "Salary Register", lines: [s.salaryRegisterNo || "-"], span: 1 },
-     { label: "PAN", lines: [s.panNumber || "-"], span: 1 }],
-    [{ label: "UAN", lines: [s.uanNo || "-"], span: 1 }, { label: "ESI No.", lines: [s.esiNo || "-"], span: 1 }],
+      : { label: "Rate per Day (Rs.)", lines: [amt(rate)], span: 1 }, { label: "PAN", lines: [s.panNumber || "-"], span: 1 },
+     { label: "UAN", lines: [s.uanNo || "-"], span: 1 }],
+    [{ label: "ESI No.", lines: [s.esiNo || "-"], span: 1 }],
   ];
   const PAD = 14, CELL_H = 32, LINE_H = 12.5, colW = (CW - 2 * PAD) / 3;
   const rowH = rows.map((r) => CELL_H + (Math.max(...r.map((x) => x.lines.length)) - 1) * LINE_H);
