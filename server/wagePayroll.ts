@@ -275,6 +275,39 @@ async function log(tx: any, rollId: number, action: string, by: string, detail?:
   await tx.execute(sql`INSERT INTO wage_roll_log (roll_id, action, detail, by_user) VALUES (${rollId}, ${action}, ${detail ?? null}, ${by})`);
 }
 
+/**
+ * An employee is paid in one roll a month. After a fund (Payment Code) change, a new / rebuilt roll takes the
+ * employee: they are taken out of the section's other DRAFT rolls of that month (logged there).
+ */
+async function takeFromOtherDrafts(tx: any, roll: { id: number; section: string; month: number; year: number }, employeeIds: number[], by: string) {
+  if (!employeeIds.length) return;
+  const r = await tx.execute(sql`
+    DELETE FROM wage_roll_lines l USING wage_rolls w
+    WHERE l.roll_id = w.id AND w.id <> ${roll.id} AND w.status = 'draft' AND w.kind = 'main'
+      AND w.section = ${roll.section} AND w.month = ${roll.month} AND w.year = ${roll.year}
+      AND l.employee_id IN (${sql.join(employeeIds.map((i) => sql`${i}`), sql`, `)})
+    RETURNING l.roll_id, l.epid`);
+  const byRoll = new Map<number, string[]>();
+  for (const x of r.rows as any[]) byRoll.set(Number(x.roll_id), [...(byRoll.get(Number(x.roll_id)) || []), x.epid]);
+  const to = (await tx.execute(sql`SELECT COALESCE(payment_code, fund_code, '') AS code FROM wage_rolls WHERE id = ${roll.id}`)).rows[0] as any;
+  for (const [id, epids] of byRoll) {
+    await saveTotals(tx, id);
+    await log(tx, id, "moved", by, `${epids.join(", ")} moved to the roll of ${to?.code || "fund not set"} (Payment Code changed)`);
+  }
+}
+
+/** Lines of this roll whose employee is also in another roll of the section and month: employee id → that roll */
+async function alsoInOtherRolls(roll: { id: number; section: string; month: number; year: number }) {
+  const r = await db.execute(sql`
+    SELECT l.employee_id, w.status, COALESCE(NULLIF(w.payment_code, ''), NULLIF(w.fund_code, ''), 'fund not set') AS code
+    FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
+    WHERE w.id <> ${roll.id} AND w.kind = 'main' AND w.section = ${roll.section} AND w.month = ${roll.month} AND w.year = ${roll.year}
+      AND l.employee_id IN (SELECT employee_id FROM wage_roll_lines WHERE roll_id = ${roll.id})`);
+  return new Map((r.rows as any[]).map((x) => [Number(x.employee_id), `${x.code} (${x.status})`]));
+}
+const dupWarning = (where: string) => ({ code: "in_other_roll", block: true,
+  text: `Also in the roll of ${where} — an employee is paid in one roll only. Rebuild this roll (or the other one) after fixing the Payment Code.` });
+
 /** Checks shown on the roll. `block` ones stop Finalise. */
 function lineWarnings(l: LineRow, month: number, year: number, rates: RatesSnapshot) {
   const w: { code: string; text: string; block?: boolean }[] = [];
@@ -614,6 +647,7 @@ export function registerWagePayrollRoutes(app: Express) {
       await insertLines(tx, id, lines);
       await saveTotals(tx, id);
       await log(tx, id, "created", who.name, `${lines.length} employee(s)`);
+      await takeFromOtherDrafts(tx, { id, section: who.section, month, year }, lines.map((l) => Number(l.employee_id)), who.name);
     });
     res.status(201).json({ id });
   }));
@@ -640,7 +674,10 @@ export function registerWagePayrollRoutes(app: Express) {
       .filter((e) => fundKey(effectiveFund(e, deptFunds)) === String(roll.fund_code ?? ""))
       .filter((e) => !withAttendance.has(Number(e.id)))
       .map((e) => ({ epid: e.epid, name: e.name })) };
-    const withChecks = lines.map((l) => ({ ...l, warnings: lineWarnings(l, roll.month, roll.year, rates) }));
+    const dup = await alsoInOtherRolls(roll);
+    const withChecks = lines.map((l) => ({ ...l, warnings: [
+      ...(dup.has(Number(l.employee_id)) ? [dupWarning(dup.get(Number(l.employee_id))!)] : []),
+      ...lineWarnings(l, roll.month, roll.year, rates)] }));
     res.json({
       roll: { ...roll, sectionLabel: sectionLabel(roll.section) },
       lines: withChecks,
@@ -726,6 +763,7 @@ export function registerWagePayrollRoutes(app: Express) {
       await insertLines(tx, roll.id, lines);
       await saveTotals(tx, roll.id);
       await log(tx, roll.id, "rebuilt", who.name, `${lines.length} employee(s)`);
+      await takeFromOtherDrafts(tx, roll, lines.map((l) => Number(l.employee_id)), who.name);
     });
     res.json({ id: roll.id, employees: lines.length });
   }));
@@ -739,7 +777,8 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!roll.head_name || !roll.payment_code) return res.status(400).json({ message: "Enter the payment head and payment code first." });
     const lines = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[];
     if (!lines.length) return res.status(400).json({ message: "The roll has no employees." });
-    const bad = lines.filter((l) => lineWarnings(l, roll.month, roll.year, roll.rates).some((w) => w.block));
+    const dup = await alsoInOtherRolls(roll);
+    const bad = lines.filter((l) => dup.has(Number(l.employee_id)) || lineWarnings(l, roll.month, roll.year, roll.rates).some((w) => w.block));
     if (bad.length) return res.status(400).json({ message: `Fix the marked rows first: ${bad.map((l) => l.epid).join(", ")}` });
     await db.transaction(async (tx) => {
       await tx.execute(sql`UPDATE wage_rolls SET status = 'finalised', finalised_by = ${who.name}, finalised_at = NOW() WHERE id = ${roll.id} AND status = 'draft'`);
