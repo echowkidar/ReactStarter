@@ -1122,9 +1122,9 @@ export function registerWagePayrollRoutes(app: Express) {
       employees: lines.length, totals: totalsOf(lines),
       epfMembers: lines.filter((l) => l.epf_on && l.epf > 0).length,
       esiMembers: lines.filter((l) => l.esi_on && l.esi > 0).length,
-      missingUan: lines.filter((l) => l.epf_on && l.epf > 0 && !l.uan_no).map((l) => ({ epid: l.epid, name: l.name })),
-      missingEsiNo: lines.filter((l) => l.esi_on && l.esi > 0 && !l.esi_no).map((l) => ({ epid: l.epid, name: l.name })),
-      missingBank: lines.filter((l) => !l.bank_account || !branchKeyOf(l)).map((l) => ({ epid: l.epid, name: l.name })),
+      missingUan: lines.filter((l) => l.epf_on && l.epf > 0 && !l.uan_no).map((l) => ({ epid: l.epid, name: l.name, rollId: Number(l.roll_id) })),
+      missingEsiNo: lines.filter((l) => l.esi_on && l.esi > 0 && !l.esi_no).map((l) => ({ epid: l.epid, name: l.name, rollId: Number(l.roll_id) })),
+      missingBank: lines.filter((l) => !l.bank_account || !branchKeyOf(l)).map((l) => ({ epid: l.epid, name: l.name, rollId: Number(l.roll_id) })),
     });
   }));
 

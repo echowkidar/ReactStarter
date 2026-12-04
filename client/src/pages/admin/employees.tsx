@@ -232,6 +232,24 @@ export default function AdminEmployees() {
     return allEmployees.filter(e => isLetterEpid(e.epid) && codes.includes(String(e.salary_asstt || "").toUpperCase()));
   }, [allEmployees, section]);
 
+  // Opened from a link such as Payroll → "Missing UAN": /admin/employees?edit=EPID opens that employee's edit form
+  const editParamDone = useRef(false);
+  useEffect(() => {
+    if (editParamDone.current || !allEmployees.length) return;
+    const url = new URL(window.location.href);
+    const epid = (url.searchParams.get("edit") || "").trim().toUpperCase();
+    if (!epid) return;
+    editParamDone.current = true;
+    url.searchParams.delete("edit");
+    window.history.replaceState(null, "", url.pathname + url.search);
+    const employee = allEmployees.find((e) => String(e.epid).toUpperCase() === epid);
+    if (!employee) return;
+    setSearchTerm(employee.epid);
+    setSelectedEmployee(employee);
+    setEmploymentStatus(statusesForEpid(employee.epid).includes(employee.employmentStatus) ? employee.employmentStatus : "");
+    setIsDialogOpen(true);
+  }, [allEmployees]);
+
   const { data: departments = [], isLoading: isDepartmentsLoading } = useQuery<Department[]>({
     queryKey: ['/api/departments'],
     queryFn: async () => {

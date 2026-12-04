@@ -266,7 +266,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
       </div>
 
       {/* Month-end work first, so it is reached without scrolling past every department */}
-      <MonthlyFiles section={section} ym={ym} />
+      <MonthlyFiles section={section} ym={ym} onOpen={onOpen} />
       <ChequesAndRelease section={section} ym={ym} />
 
       <Card>
@@ -372,12 +372,12 @@ type ExportSummary = {
   totals: Totals;
   epfMembers: number;
   esiMembers: number;
-  missingUan: Array<{ epid: string; name: string }>;
-  missingEsiNo: Array<{ epid: string; name: string }>;
-  missingBank: Array<{ epid: string; name: string }>;
+  missingUan: Array<{ epid: string; name: string; rollId?: number }>;
+  missingEsiNo: Array<{ epid: string; name: string; rollId?: number }>;
+  missingBank: Array<{ epid: string; name: string; rollId?: number }>;
 };
 
-function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; year: number } }) {
+function MonthlyFiles({ section, ym, onOpen }: { section: string; ym: { month: number; year: number }; onOpen: (id: number) => void }) {
   const [openList, setOpenList] = useState<string | null>(null);
   const { data, isLoading } = useQuery<ExportSummary>({
     queryKey: [`${API}/exports/summary`, section, ym.month, ym.year],
@@ -469,7 +469,15 @@ function MonthlyFiles({ section, ym }: { section: string; ym: { month: number; y
                 </div>
                 {lists.filter((l) => l.key === openList && l.rows.length > 0).map((l) => (
                   <ul key={l.key} className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm columns-1 md:columns-3">
-                    {l.rows.map((e) => <li key={e.epid}><span className="font-mono">{e.epid}</span> {e.name}</li>)}
+                    {l.rows.map((e) => (
+                      <li key={e.epid} className="flex flex-wrap items-center gap-x-2">
+                        <a className="text-blue-700 dark:text-blue-400 hover:underline" title="Open the employee record to fill it in"
+                          href={`/admin/employees?edit=${encodeURIComponent(e.epid)}`} target="_blank" rel="noopener noreferrer">
+                          <span className="font-mono">{e.epid}</span> {e.name}
+                        </a>
+                        {e.rollId ? <button type="button" className="text-xs text-slate-500 hover:underline" onClick={() => onOpen(e.rollId!)}>(open roll)</button> : null}
+                      </li>
+                    ))}
                   </ul>
                 ))}
               </div>
