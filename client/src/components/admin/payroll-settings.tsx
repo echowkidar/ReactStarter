@@ -308,7 +308,9 @@ function BanksList({ section }: { section: string }) {
     const key = `${n.bankName}|${n.branchName}`;
     const to = list.find((b) => String(b.id) === target[key]);
     if (!to) return;
-    if (!window.confirm(`Change ${n.employees} staff from "${n.bankName} / ${n.branchName}" to "${to.bankName} / ${to.branchName}"?`)) return;
+    const what = [n.employees > 0 && `${n.employees} staff record(s)`, n.rollLines && `${n.rollLines} roll line(s) of months not released`]
+      .filter(Boolean).join(" and ");
+    if (!window.confirm(`Correct ${what} from "${n.bankName} / ${n.branchName}" to "${to.bankName} / ${to.branchName}"?`)) return;
     setBusyKey(key);
     try {
       const r = await (await apiRequest("POST", `${BANKS_URL}/correct`, { section, bankName: n.bankName, branchName: n.branchName, toId: to.id })).json();
