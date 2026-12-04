@@ -60,6 +60,7 @@ type MonthDept = {
   roll: { id: number; status: "draft" | "finalised" | "passed"; totals: Totals | null; pageNo: string | null } | null;
   paper?: { id: number; scan: boolean } | null;
   online?: boolean;
+  disabled?: Array<{ epid: string; name: string; wef: string | null }>;
 };
 type RollDetail = {
   roll: Record<string, any>;
@@ -186,12 +187,16 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(search.trim()), 300); return () => clearTimeout(t); }, [search]);
+  const [onlyDisabled, setOnlyDisabled] = useState(false);
+  const disabledRows = allDepts.filter((d) => (d.disabled?.length || 0) > 0);
+  const disabledCount = disabledRows.reduce((n, d) => n + (d.disabled?.length || 0), 0);
   const depts = useMemo(() => {
     const t = term.toLowerCase();
-    if (!t) return allDepts;
-    return allDepts.filter((d) => [d.departmentName, d.fundName, d.paymentCode, d.fundCode]
+    const base = onlyDisabled ? allDepts.filter((d) => (d.disabled?.length || 0) > 0) : allDepts;
+    if (!t) return base;
+    return base.filter((d) => [d.departmentName, d.fundName, d.paymentCode, d.fundCode]
       .some((v) => String(v || "").toLowerCase().includes(t)));
-  }, [allDepts, term]);
+  }, [allDepts, term, onlyDisabled]);
   const { data: found, isFetching: finding } = useQuery<{ results: FoundEmployee[] }>({
     queryKey: [`${API}/find`, section, ym.month, ym.year, term],
     enabled: term.length >= 2,
@@ -271,11 +276,21 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
 
       <Card>
         <CardContent className="p-3 space-y-2">
-          <div className="relative max-w-xl">
+          <div className="flex flex-wrap items-center gap-3">
+          <div className="relative max-w-xl flex-1 min-w-[16rem]">
             <Search className="h-4 w-4 absolute left-2.5 top-2.5 text-slate-400" />
             <Input className="pl-8 pr-8" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search payroll"
               placeholder="Search department, fund, Payment Code, Emp ID or employee name" />
             {search && <button type="button" className="absolute right-2 top-2.5 text-slate-400 hover:text-slate-600" aria-label="Clear search" onClick={() => setSearch("")}><X className="h-4 w-4" /></button>}
+          </div>
+          {disabledCount > 0 && (
+            <button type="button" aria-pressed={onlyDisabled} onClick={() => setOnlyDisabled((v) => !v)}
+              title="Disabled employees still in a roll or in the received attendance of this month"
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium ${onlyDisabled
+                ? "border-red-600 bg-red-600 text-white" : "border-red-300 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200"}`}>
+              <AlertTriangle className="h-3.5 w-3.5" /> Disabled employees ({disabledCount}){onlyDisabled ? " — show all" : ""}
+            </button>
+          )}
           </div>
           {term.length >= 2 && (
             <div className="text-sm">
@@ -330,6 +345,17 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
                       <div className="text-xs text-slate-500">{d.fundName} <span className="font-mono">{d.paymentCode || d.fundCode}</span></div>
                     ) : (
                       <div className="text-xs text-amber-700 dark:text-amber-400">Fund not set <span className="text-slate-500">— set the Payment Code in the employee record</span></div>
+                    )}
+                    {(d.disabled?.length || 0) > 0 && (
+                      <div className="mt-1 text-xs text-red-700 dark:text-red-400" title={d.roll ? "Open the roll: the line shows what to do" : "Prepare the roll: a disabled employee's line is checked there"}>
+                        <AlertTriangle className="inline h-3.5 w-3.5 mr-1 -mt-0.5" />Disabled: {d.disabled!.map((e, i) => (
+                          <span key={e.epid}>{i > 0 && ", "}
+                            <a className="hover:underline" href={`/admin/employees?edit=${encodeURIComponent(e.epid)}`} target="_blank" rel="noopener noreferrer">
+                              <span className="font-mono">{e.epid}</span> {e.name}</a>
+                            {e.wef ? ` (w.e.f. ${e.wef.split("-").reverse().join("-")})` : ""}
+                          </span>
+                        ))}
+                      </div>
                     )}
                   </TableCell>
                   <TableCell className="text-right">{d.staff}</TableCell>

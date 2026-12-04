@@ -683,6 +683,39 @@ export function registerWagePayrollRoutes(app: Express) {
       if (!groups.has(k)) groups.set(k, { departmentId: Number(r.department_id), departmentName: r.department_name || "",
         fund: r.fund_code ? { id: 0, deptCode: "", fundName: r.head_name || r.fund_code, paymentCode: r.fund_code, headName: r.head_name || "" } : null, staff: 0 });
     }
+    // Disabled employees: in a roll of the month (any stage), or — where no roll is made yet — in the received attendance
+    type Off = { epid: string; name: string; wef: string | null };
+    const offBy = new Map<string, Off[]>();
+    const addOff = (k: string, x: any) => {
+      const list = offBy.get(k) || [];
+      if (!list.some((o) => o.epid === x.epid)) list.push({ epid: x.epid, name: x.name, wef: x.wef ? String(x.wef).slice(0, 10) : null });
+      offBy.set(k, list);
+    };
+    if (rolls.length) {
+      const offLines = (await db.execute(sql`
+        SELECT l.roll_id, l.epid, l.name, e.disable_wef_date::text AS wef
+        FROM wage_roll_lines l JOIN employees e ON e.id = l.employee_id
+        WHERE l.roll_id IN (${sql.join(rolls.map((r) => sql`${r.id}`), sql`, `)})
+          AND LOWER(COALESCE(e.is_active, 'active')) <> 'active'`)).rows as any[];
+      const rollKey = new Map(rolls.map((r) => [Number(r.id), `${r.department_id}|${r.fund_code}`]));
+      for (const x of offLines) addOff(rollKey.get(Number(x.roll_id))!, x);
+    }
+    const offAtt = (await db.execute(sql`
+      SELECT DISTINCT ar.department_id, e.id, e.epid, e.name, e.fund_code, e.disable_wef_date::text AS wef
+      FROM attendance_entries ae JOIN attendance_reports ar ON ar.id = ae.report_id JOIN employees e ON e.id = ae.employee_id
+      WHERE COALESCE(ar.report_type, 'regular') = 'fund' AND ar.month = ${month} AND ar.year = ${year}
+        AND ar.status IN ('sent', 'cancel_requested') AND ${LETTER}
+        AND UPPER(TRIM(COALESCE(e.salary_asstt, ''))) IN (${codesSql(who.section)})
+        AND LOWER(COALESCE(e.is_active, 'active')) <> 'active'`)).rows as any[];
+    for (const x of offAtt) {
+      const deptId = Number(x.department_id);
+      if (!fundsBy.has(deptId)) fundsBy.set(deptId, await fundsOfDepartment(deptId));
+      const k = `${deptId}|${fundKey(effectiveFund(x, fundsBy.get(deptId) || []))}`;
+      if (rollBy.has(k)) continue; // the roll's own lines decide
+      if (!groups.has(k)) continue;
+      addOff(k, x);
+    }
+
     const out = [...groups.entries()].map(([k, g]) => {
       const rep: any = repBy.get(g.departmentId);
       const roll: any = rollBy.get(k);
@@ -695,6 +728,7 @@ export function registerWagePayrollRoutes(app: Express) {
         paper: rep?.paper_id ? { id: Number(rep.paper_id), scan: !!rep.paper_scan } : null,
         online: !!rep?.online,
         roll: roll ? { id: Number(roll.id), status: roll.status, totals: roll.totals, pageNo: roll.page_no } : null,
+        disabled: offBy.get(k) || [],
       };
     }).sort((a, b) => a.departmentName.localeCompare(b.departmentName) || a.fundName.localeCompare(b.fundName));
     res.json({ section: who.section, month, year, departments: out });
