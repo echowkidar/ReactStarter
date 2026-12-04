@@ -220,7 +220,8 @@ export function effectiveFund(e: { fund_code?: string | null }, funds: Fund[]): 
 const fundKey = (f: Fund | null) => (f ? f.paymentCode : "");
 
 /** Lines for a roll from the current attendance and employee records (one fund: fundCode, "" = fund not set) */
-async function buildLines(departmentId: number, section: FundSection, fundCode: string, month: number, year: number, rates: RatesSnapshot) {
+// assumeEpf: for the "not prepared" estimate only — counts EPF for everyone
+async function buildLines(departmentId: number, section: FundSection, fundCode: string, month: number, year: number, rates: RatesSnapshot, assumeEpf = false) {
   const days = await attendanceDays(departmentId, month, year);
   const ids = [...days.keys()];
   if (!ids.length) return [];
@@ -236,7 +237,7 @@ async function buildLines(departmentId: number, section: FundSection, fundCode: 
     return computeLine({
       employee_id: Number(e.id), sno: i + 1, epid: e.epid, name: e.name, designation: e.designation,
       ...rateColumns(e, rates, month, year), days: d, attendance_days: d, adjust_reason: null,
-      epf_on: e.epf_applicable === true, esi_on: e.esi_applicable === true, esi_covered: e.esi_covered === true,
+      epf_on: assumeEpf || e.epf_applicable === true, esi_on: e.esi_applicable === true, esi_covered: e.esi_covered === true,
       mas_on: e.mas_applicable === true,
       uan_no: e.uan_no || null, esi_no: e.esi_no || null,
       bank_account: e.bank_account || null, bank_name: e.bank_name || null, ifsc: e.ifsc || null,
@@ -716,6 +717,18 @@ export function registerWagePayrollRoutes(app: Express) {
       addOff(k, x);
     }
 
+    // Estimate for groups with received attendance but no roll yet: the attendance days x the rates,
+    // EPF counted for everyone, ESI as in the employee record. Not saved; only an estimate.
+    const estBy = new Map<string, { employees: number; gross: number; employer: number }>();
+    const estRates = await ratesFor(month, year);
+    for (const [k, g] of groups) {
+      if (rollBy.has(k) || !repBy.get(g.departmentId)?.received) continue;
+      const lines = await buildLines(g.departmentId, who.section, fundKey(g.fund), month, year, estRates, true);
+      if (!lines.length) continue;
+      const t = totalsOf(lines);
+      estBy.set(k, { employees: lines.length, gross: Math.round(t.gross), employer: Math.round(t.er_epf_total + t.er_esi) });
+    }
+
     const out = [...groups.entries()].map(([k, g]) => {
       const rep: any = repBy.get(g.departmentId);
       const roll: any = rollBy.get(k);
@@ -729,6 +742,7 @@ export function registerWagePayrollRoutes(app: Express) {
         online: !!rep?.online,
         roll: roll ? { id: Number(roll.id), status: roll.status, totals: roll.totals, pageNo: roll.page_no } : null,
         disabled: offBy.get(k) || [],
+        estimate: estBy.get(k) || null,
       };
     }).sort((a, b) => a.departmentName.localeCompare(b.departmentName) || a.fundName.localeCompare(b.fundName));
     res.json({ section: who.section, month, year, departments: out });

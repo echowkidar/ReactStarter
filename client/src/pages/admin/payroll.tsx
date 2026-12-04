@@ -61,6 +61,8 @@ type MonthDept = {
   paper?: { id: number; scan: boolean } | null;
   online?: boolean;
   disabled?: Array<{ epid: string; name: string; wef: string | null }>;
+  // no roll yet, attendance received: estimated gross + employer EPF/ESI (EPF counted for everyone)
+  estimate?: { employees: number; gross: number; employer: number } | null;
 };
 type RollDetail = {
   roll: Record<string, any>;
@@ -227,9 +229,13 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   };
 
   const summary = useMemo(() => {
-    const s = { passed: 0, finalised: 0, draft: 0, none: 0, gross: 0, net: 0, employer: 0, pGross: 0, pNet: 0, pEmployer: 0 };
+    const s = { passed: 0, finalised: 0, draft: 0, none: 0, gross: 0, net: 0, employer: 0, pGross: 0, pNet: 0, pEmployer: 0, est: 0, estDepts: 0 };
     for (const d of allDepts) {
-      if (!d.roll) { s.none++; continue; }
+      if (!d.roll) {
+        s.none++;
+        if (d.estimate) { s.est += d.estimate.gross + d.estimate.employer; s.estDepts++; }
+        continue;
+      }
       s[d.roll.status]++;
       const t = d.roll.totals || {};
       s.gross += Number(t.gross) || 0;
@@ -273,7 +279,8 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
 
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2">
         {/* Work order, left to right: not prepared -> draft -> finalised -> passed. Click a card to list only those departments. */}
-        <Stat label="Not prepared" value={summary.none} tone="red" active={stage === "none"} onClick={() => pickStage("none")} />
+        <Stat label="Not prepared" value={summary.none} tone="red" active={stage === "none"} onClick={() => pickStage("none")}
+          sub={summary.estDepts > 0 ? <span title="Estimate from the received attendance: days x rates, EPF counted for everyone, employer EPF + ESI added">Est. {inr(summary.est)}</span> : undefined} />
         <Stat label="Draft" value={summary.draft} tone="amber" active={stage === "draft"} onClick={() => pickStage("draft")} />
         <Stat label="Finalised" value={summary.finalised} tone="blue" active={stage === "finalised"} onClick={() => pickStage("finalised")} />
         <Stat label="Passed" value={summary.passed} tone="green" active={stage === "passed"} onClick={() => pickStage("passed")} />
