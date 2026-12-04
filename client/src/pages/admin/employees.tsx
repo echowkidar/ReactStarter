@@ -94,6 +94,9 @@ export default function AdminEmployees() {
   const [selectedSalaryAsstt, setSelectedSalaryAsstt] = useState<string>("");
   // Wages payroll (letter EPIDs only)
   const [payroll, setPayroll] = useState<PayrollValue>(EMPTY_PAYROLL);
+  // The payroll values as loaded for editing: only fields changed from these are sent, so a page opened
+  // earlier cannot wipe a change someone else saved since (e.g. the Payment Code)
+  const [payrollBase, setPayrollBase] = useState<PayrollValue | null>(null);
   const [payrollErrors, setPayrollErrors] = useState<Partial<Record<keyof PayrollValue, string>>>({});
   const [uploads, setUploads] = useState<UploadState>({});
   const [, setLocation] = useLocation();
@@ -470,11 +473,13 @@ export default function AdminEmployees() {
       setSelectedSalaryRegisterNo(selectedEmployee.salaryRegisterNo || "");
       setSelectedSalaryAsstt(dealingAssistantAllowed(selectedEmployee.epid, selectedEmployee.salary_asstt) ? (selectedEmployee.salary_asstt || "") : "");
       const pv = payrollFromEmployee(selectedEmployee);
+      setPayrollBase(payrollFromEmployee(selectedEmployee));
       if (!pv.wageCategory) pv.wageCategory = categoryFromDesignation(selectedEmployee.designation) ?? "";
       setPayroll(pv);
       setPayrollErrors({});
     } else if (!selectedEmployee) {
       setPayroll(EMPTY_PAYROLL);
+      setPayrollBase(null);
       setPayrollErrors({});
       setSelectedDepartmentId("");
       setSelectedDesignation("");
@@ -804,7 +809,12 @@ export default function AdminEmployees() {
         toast({ variant: "destructive", title: "Error", description: Object.values(pe)[0] as string });
         return;
       }
-      Object.assign(data, payrollPayload(payroll));
+      const pp: Record<string, any> = payrollPayload(payroll);
+      if (selectedEmployee && payrollBase) {
+        const base: Record<string, any> = payrollPayload(payrollBase);
+        for (const k of Object.keys(pp)) if (pp[k] === base[k]) delete pp[k];
+      }
+      Object.assign(data, pp);
     }
 
     // Create a new FormData for the API request
