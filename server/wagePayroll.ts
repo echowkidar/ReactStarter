@@ -719,14 +719,46 @@ export function registerWagePayrollRoutes(app: Express) {
 
     // Estimate for groups with received attendance but no roll yet: the attendance days x the rates,
     // EPF counted for everyone, ESI as in the employee record. Not saved; only an estimate.
-    const estBy = new Map<string, { employees: number; gross: number; employer: number }>();
+    type Est = { employees: number; gross: number; employer: number; missing: number; missingAmount: number };
+    const estBy = new Map<string, Est>();
     const estRates = await ratesFor(month, year);
     for (const [k, g] of groups) {
       if (rollBy.has(k) || !repBy.get(g.departmentId)?.received) continue;
       const lines = await buildLines(g.departmentId, who.section, fundKey(g.fund), month, year, estRates, true);
       if (!lines.length) continue;
       const t = totalsOf(lines);
-      estBy.set(k, { employees: lines.length, gross: Math.round(t.gross), employer: Math.round(t.er_epf_total + t.er_esi) });
+      estBy.set(k, { employees: lines.length, gross: Math.round(t.gross), employer: Math.round(t.er_epf_total + t.er_esi), missing: 0, missingAmount: 0 });
+    }
+    // ...plus this section's active staff whose attendance has not come yet (not in a received report, not on a roll
+    // of the month): counted for the full month, EPF for everyone — their report is expected to come.
+    const seenIds = new Set<number>();
+    for (const r of (await db.execute(sql`
+      SELECT DISTINCT ae.employee_id FROM attendance_entries ae JOIN attendance_reports ar ON ar.id = ae.report_id
+      WHERE COALESCE(ar.report_type, 'regular') = 'fund' AND ar.month = ${month} AND ar.year = ${year}
+        AND ar.status IN ('sent', 'cancel_requested')
+      UNION
+      SELECT DISTINCT l.employee_id FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
+      WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year}`)).rows as any[]) seenIds.add(Number(r.employee_id));
+    const awaitedIds = staff.map((x) => Number(x.id)).filter((id) => !seenIds.has(id));
+    if (awaitedIds.length) {
+      const emps = (await db.execute(sql`SELECT e.* FROM employees e WHERE e.id IN (${sql.join(awaitedIds.map((i) => sql`${i}`), sql`, `)})`)).rows as any[];
+      const full = daysInMonth(month, year);
+      for (const e of emps) {
+        const deptId = Number(e.department_id);
+        const k = `${deptId}|${fundKey(effectiveFund(e, fundsBy.get(deptId) || []))}`;
+        if (!groups.has(k)) continue;
+        const l = computeLine({
+          employee_id: Number(e.id), sno: 0, epid: e.epid, name: e.name, designation: e.designation,
+          ...rateColumns(e, estRates, month, year), days: full, attendance_days: full, adjust_reason: null,
+          epf_on: true, esi_on: e.esi_applicable === true, esi_covered: e.esi_covered === true, mas_on: e.mas_applicable === true,
+          uan_no: null, esi_no: null, bank_account: null, bank_name: null, ifsc: null, bank_branch: null,
+        }, estRates);
+        const amt = Math.round((Number(l.gross) || 0) + (Number(l.er_epf_total) || 0) + (Number(l.er_esi) || 0));
+        const est = estBy.get(k) || { employees: 0, gross: 0, employer: 0, missing: 0, missingAmount: 0 };
+        est.missing++;
+        est.missingAmount += amt;
+        estBy.set(k, est);
+      }
     }
 
     const out = [...groups.entries()].map(([k, g]) => {

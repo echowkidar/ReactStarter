@@ -5,10 +5,10 @@ import { apiRequest } from "@/lib/queryClient";
 
 // Dashboard donut: the month's Wages Payroll amount by stage (Accounts / Bill / Students sections).
 // Same figures as the cards on the Payroll page: gross + employer EPF + ESI of the rolls,
-// and the estimate from the received attendance for departments whose roll is not prepared yet.
+// and the estimate: received attendance not on a roll yet, plus staff whose attendance has not come (full month).
 type MonthDept = {
   roll: { status: "draft" | "finalised" | "passed"; totals: Record<string, number> | null } | null;
-  estimate?: { gross: number; employer: number } | null;
+  estimate?: { gross: number; employer: number; missing?: number; missingAmount?: number } | null;
 };
 
 const API = "/api/admin/payroll";
@@ -35,6 +35,8 @@ export default function PayrollAmountDonut({ section, month, year }: { section: 
 
   let passed = 0, inProgress = 0, est = 0;
   for (const d of data.departments || []) {
+    // estimate: received attendance not on a roll yet + staff whose attendance has not come (full month)
+    est += d.estimate?.missingAmount || 0;
     if (!d.roll) { if (d.estimate) est += (d.estimate.gross || 0) + (d.estimate.employer || 0); continue; }
     const t = d.roll.totals || {};
     const amt = (Number(t.gross) || 0) + (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
