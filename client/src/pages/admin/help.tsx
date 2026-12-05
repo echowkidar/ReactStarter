@@ -486,6 +486,7 @@ function sectionTopics(): HelpTopic[] {
       summary: t("Draft → Finalised → Passed.", "Draft → Finalised → Passed।"),
       blocks: [
         { kind: "para", text: t("The roll shows one line for each employee: category, rate, **Days**, **Gross**, **EPF**, **ESI**, **MAS**, **Net**, and **Checks**.", "roll में हर कर्मचारी की एक पंक्ति है: श्रेणी, दर, **Days**, **Gross**, **EPF**, **ESI**, **MAS**, **Net**, और **Checks**।") },
+        { kind: "para", text: t("The roll shows the employer's share (EPF ~13% and ESI 3.25%) and the total cost; the Muster Roll print has Employer EPF / ESI columns.", "roll में नियोक्ता का हिस्सा (EPF लगभग 13% और ESI 3.25%) और कुल लागत दिखती है; Muster Roll प्रिंट में Employer EPF / ESI कॉलम हैं।") },
         { kind: "steps", items: [
           t("Check the days of each person. If you change the days, the app asks for a reason.", "हर व्यक्ति के दिन जाँचें। दिन बदलें तो ऐप कारण पूछता है।"),
           t("Use the **EPF**, **ESI** and **MAS** switches if a person should not have one.", "अगर किसी पर EPF, ESI या MAS नहीं लगना हो, तो उनके स्विच इस्तेमाल करें।"),
@@ -501,6 +502,7 @@ function sectionTopics(): HelpTopic[] {
           t("**Pay Register (Excel)** gives the register.", "**Pay Register (Excel)** रजिस्टर देता है।"),
           t("**Delete roll** removes a draft roll that is not needed. The history at the bottom shows who did what.", "**Delete roll** बेकार draft roll हटाता है। नीचे का इतिहास बताता है कि किसने क्या किया।"),
         ] },
+        { kind: "para", text: t("Hold (draft roll): an employee with an issue can be held out of the roll with a reason. They move to the department's supplementary roll, so the rest of the roll can be passed and released now; the supplementary roll is finalised, passed and released later in the same month (or the employee can be moved back while both rolls are draft).", "Hold (draft roll): किसी समस्या वाले कर्मचारी को कारण लिखकर roll से बाहर रोका (Hold) जा सकता है। वह विभाग के supplementary roll में चला जाता है, ताकि बाकी roll अभी पास और release हो सके; supplementary roll उसी महीने में बाद में finalise, pass और release होता है (या दोनों roll draft हों तो कर्मचारी वापस लाया जा सकता है)।") },
       ],
     },
     {
@@ -551,6 +553,8 @@ function sectionTopics(): HelpTopic[] {
           t("To take them back, press **Withdraw pay slips**.", "वापस लेने के लिए **Withdraw pay slips** दबाएँ।"),
         ] },
         { kind: "note", text: t("The release button is off until every cheque is entered. The card tells you how many cheques are still to enter. A row with missing bank details cannot get a cheque.", "जब तक हर चेक न भरा जाए, release बटन बंद रहता है। कार्ड बताता है कि कितने चेक बाकी हैं। जिस पंक्ति में बैंक की जानकारी नहीं है, उसका चेक नहीं बन सकता।") },
+        { kind: "para", text: t("Revenue stamp switch (Payroll page, per section): when on, ₹1 is deducted from every employee whose payment is more than ₹5,000. It applies at once to that month's rolls whose pay slips are not released (draft, finalised and passed), and to every roll made or rebuilt later; released rolls never change. Cheques already entered for a changed amount must be saved again.", "रेवेन्यू स्टैम्प स्विच (Payroll पेज पर, हर सेक्शन के लिए): चालू होने पर ₹5,000 से ज़्यादा भुगतान वाले हर कर्मचारी से ₹1 काटा जाता है। यह उस महीने के उन roll पर तुरंत लागू होता है जिनकी pay slip अभी release नहीं हुई (draft, finalised और passed), और बाद में बने या rebuild हुए हर roll पर भी; released roll कभी नहीं बदलते। जिन चेक की रकम बदली हो, उन्हें दोबारा सेव करें।") },
+        { kind: "para", text: t("Pay slips are released in batches. The passed rolls released together are batch 1; rolls passed later (late attendance, supplementary rolls) wait in batch 2, with their own cheques per bank branch, files and release. Choose the batch in the Cheques panel; files can be downloaded for one batch or the whole month, and only the last released batch can be withdrawn.", "Pay slip batch में release होती हैं। एक साथ release हुए passed roll batch 1 हैं; उसके बाद पास हुए roll (देर से आई हाज़िरी, supplementary roll) batch 2 में जाते हैं, जिनके अपने चेक (हर बैंक ब्रांच के लिए), फ़ाइलें और release होते हैं। Cheques panel में batch चुनें; फ़ाइलें एक batch के लिए या पूरे महीने के लिए डाउनलोड हो सकती हैं, और सिर्फ़ आख़िरी release हुआ batch वापस लिया जा सकता है।") },
       ],
     },
     {

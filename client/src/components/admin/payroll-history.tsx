@@ -56,6 +56,7 @@ type Row = {
   gross: number; epf: number; esi: number; mas: number; deductions: number; net: number; employerEpf: number; employerEsi: number;
   uanNo: string | null; esiNo: string | null; bankAccount: string | null; bankName: string | null; ifsc: string | null;
   chequeNo: string | null; chequeDate: string | null;
+  revStamp: number; payBatch: number | null;
 };
 type HistoryResult = {
   page: number; pageSize: number;
@@ -273,7 +274,7 @@ export function PayrollHistory({ section, onOpenRoll }: { section: string; onOpe
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{r.days ?? "—"}</TableCell>
                   <TableCell className="text-right tabular-nums">{inr(r.gross)}</TableCell>
-                  <TableCell className="text-right tabular-nums" title={`EPF ${num(r.epf)} · ESI ${num(r.esi)} · MAS ${num(r.mas)}`}>{inr(r.deductions)}</TableCell>
+                  <TableCell className="text-right tabular-nums" title={`EPF ${num(r.epf)} · ESI ${num(r.esi)} · MAS ${num(r.mas)}${Number(r.revStamp) > 0 ? ` · Stamp ${num(r.revStamp)}` : ""}`}>{inr(r.deductions)}</TableCell>
                   <TableCell className="text-right tabular-nums font-semibold">{inr(r.net)}</TableCell>
                   <TableCell>
                     {r.bankAccount || r.bankName ? (
@@ -289,7 +290,7 @@ export function PayrollHistory({ section, onOpenRoll }: { section: string; onOpe
                   <TableCell>
                     <Badge variant="outline" className={STATUS_BADGE[r.status]?.cls}>{STATUS_BADGE[r.status]?.label || r.status}</Badge>
                     {r.status === "passed" && (r.released
-                      ? <div className="text-xs text-green-700">Slip released</div>
+                      ? <div className="text-xs text-green-700">{Number(r.payBatch) > 1 ? `Slip released (batch ${r.payBatch})` : "Slip released"}</div>
                       : <div className="text-xs text-amber-700">Slip not released</div>)}
                   </TableCell>
                   <TableCell className="text-right whitespace-nowrap">

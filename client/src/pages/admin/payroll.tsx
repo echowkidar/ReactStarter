@@ -1,6 +1,6 @@
 // Wages payroll for Revolving Funds or Other Similar Funds staff — Accounts, Bill and Students sections (and the Super Admin
 // looking at one of them). Month view → roll editor. Rules: shared/wagePayroll.ts.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import AdminHeader from "@/components/layout/admin-header";
@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pencil, Printer, ReceiptText, RefreshCw, Scale, Search, Settings, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pause, Pencil, Printer, ReceiptText, RefreshCw, Scale, Search, Settings, ShieldCheck, X } from "lucide-react";
 import { getAdminAccess, useAdminSection } from "@/lib/admin-access";
 import { sectionLabel, fundWorkMonth } from "@shared/sections";
 import { calculateLine, WAGE_CATEGORY_LABELS, type StatutorySet, type WageCategory } from "@shared/wagePayroll";
@@ -57,7 +57,9 @@ type Line = Record<string, any> & { id: number; warnings: Warning[] };
 type MonthDept = {
   departmentId: number; departmentName: string; staff: number; fundCode: string; fundName: string; headName: string; paymentCode: string;
   attendance: "received" | "pending" | "none";
-  roll: { id: number; status: "draft" | "finalised" | "passed"; totals: Totals | null; pageNo: string | null } | null;
+  roll: { id: number; status: "draft" | "finalised" | "passed"; totals: Totals | null; pageNo: string | null; payBatch?: number | null } | null;
+  // staff held from the main roll, paid later in the month (usually none)
+  supplementary?: Array<{ id: number; status: "draft" | "finalised" | "passed"; totals: Totals | null; pageNo: string | null; payBatch?: number | null }>;
   paper?: { id: number; scan: boolean } | null;
   online?: boolean;
   disabled?: Array<{ epid: string; name: string; wef: string | null }>;
@@ -65,6 +67,7 @@ type MonthDept = {
   // missing / missingAmount: staff whose attendance has not come yet, counted for the full month (also on groups with a roll)
   estimate?: { employees: number; gross: number; employer: number; missing?: number; missingAmount?: number } | null;
 };
+type RevenueStampState = { on: boolean; amount: number; above: number; by: string | null; at: string | null };
 type RollDetail = {
   roll: Record<string, any>;
   lines: Line[];
@@ -159,7 +162,7 @@ export default function AdminPayroll() {
         {section === "salary" ? (
           <Card><CardContent className="py-8 text-center text-slate-600">Choose Accounts, Bill or Students section from the header.</CardContent></Card>
         ) : rollId ? (
-          <RollEditor key={`${section}-${rollId}`} id={rollId} section={section} onBack={() => openRoll(null)} />
+          <RollEditor key={`${section}-${rollId}`} id={rollId} section={section} onBack={() => openRoll(null)} onOpen={openRoll} />
         ) : view === "history" ? (
           <PayrollHistory key={section} section={section} onOpenRoll={(id) => openRoll(id)} />
         ) : (
@@ -214,7 +217,11 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
     setRebuildAsk(false);
   };
   const key = [`${API}/month`, section, ym.month, ym.year];
-  const { data, isLoading } = useQuery<{ departments: MonthDept[] }>({
+  // payment batch picked in the cheque panel (null = the one the server suggests); the month files follow it
+  const [batch, setBatch] = useState<number | null>(null);
+  const [filesAll, setFilesAll] = useState(false);
+  useEffect(() => { setBatch(null); setFilesAll(false); }, [ym.month, ym.year]);
+  const { data, isLoading } = useQuery<{ departments: MonthDept[]; revenueStamp?: RevenueStampState }>({
     queryKey: key,
     queryFn: async () => (await apiRequest("GET", `${API}/month?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
   });
@@ -245,7 +252,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   const depts = useMemo(() => {
     const t = term.toLowerCase();
     let base = onlyDisabled ? allDepts.filter((d) => (d.disabled?.length || 0) > 0) : allDepts;
-    if (stage) base = base.filter((d) => (d.roll ? d.roll.status : "none") === stage);
+    if (stage) base = base.filter((d) => (d.roll ? d.roll.status : "none") === stage || (d.supplementary || []).some((x) => x.status === stage));
     if (onlyChanged) base = base.filter((d) => d.roll && changesBy.has(d.roll.id));
     if (!t) return base;
     return base.filter((d) => [d.departmentName, d.fundName, d.paymentCode, d.fundCode]
@@ -281,16 +288,18 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
         if (d.estimate) { s.estAtt += d.estimate.gross + d.estimate.employer; s.estDepts++; }
       }
       if (d.estimate?.missing) { s.estMissing += d.estimate.missingAmount || 0; s.missingStaff += d.estimate.missing; }
-      if (!d.roll) continue;
-      s[d.roll.status]++;
-      const t = d.roll.totals || {};
-      s.gross += Number(t.gross) || 0;
-      s.net += Number(t.net) || 0;
-      s.employer += (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
-      if (d.roll.status === "passed") {
-        s.pGross += Number(t.gross) || 0;
-        s.pNet += Number(t.net) || 0;
-        s.pEmployer += (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
+      // main roll and supplementary rolls (held staff) count alike, each in its own status
+      for (const r of [...(d.roll ? [d.roll] : []), ...(d.supplementary || [])]) {
+        s[r.status]++;
+        const t = r.totals || {};
+        s.gross += Number(t.gross) || 0;
+        s.net += Number(t.net) || 0;
+        s.employer += (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
+        if (r.status === "passed") {
+          s.pGross += Number(t.gross) || 0;
+          s.pNet += Number(t.net) || 0;
+          s.pEmployer += (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
+        }
       }
     }
     return s;
@@ -315,6 +324,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
             <SelectContent>{years.map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}</SelectContent>
           </Select>
         </div>
+        <RevenueStampControl section={section} ym={ym} stamp={data?.revenueStamp} />
         <div className="ml-auto">
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
             <FileSpreadsheet className="h-4 w-4 mr-2" /> Import paper attendance (Excel)
@@ -344,8 +354,8 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
       </div>
 
       {/* Month-end work first, so it is reached without scrolling past every department */}
-      <MonthlyFiles section={section} ym={ym} onOpen={onOpen} />
-      <ChequesAndRelease section={section} ym={ym} />
+      <MonthlyFiles section={section} ym={ym} onOpen={onOpen} batch={batch} setBatch={setBatch} filesAll={filesAll} setFilesAll={setFilesAll} />
+      <ChequesAndRelease section={section} ym={ym} batch={batch} setBatch={(n) => { setBatch(n); setFilesAll(false); }} />
 
       <Card id="payroll-dept-list" className="scroll-mt-4">
         <CardContent className="p-3 space-y-2">
@@ -450,7 +460,8 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
               {isLoading && <TableRow><TableCell colSpan={8} className="text-center py-8"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></TableCell></TableRow>}
               {!isLoading && depts.length === 0 && <TableRow><TableCell colSpan={8} className="text-center py-8 text-slate-500">{term ? `No department or fund matches “${term}”.` : "No departments with wage staff in this section."}</TableCell></TableRow>}
               {depts.map((d) => (
-                <TableRow key={deptKey(d)}>
+                <Fragment key={deptKey(d)}>
+                <TableRow>
                   <TableCell>
                     <a className="font-medium hover:underline" href={`/admin/employees?department=${d.departmentId}&status=all`} target="_blank" rel="noopener noreferrer"
                       title="Open this department's employees (active and disabled) in a new tab">{d.departmentName}</a>
@@ -517,11 +528,74 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
                     </div>
                   </TableCell>
                 </TableRow>
+                {(d.supplementary || []).map((sp) => (
+                  <TableRow key={`${deptKey(d)}-s${sp.id}`} className="bg-slate-50/70 cursor-pointer hover:bg-slate-100 dark:bg-slate-800/40" onClick={() => onOpen(sp.id)}>
+                    <TableCell colSpan={8} className="py-1.5 pl-8 text-sm">
+                      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-slate-600 dark:text-slate-400">Supplementary (held staff)</span> ·
+                        <StatusBadge status={sp.status} /> ·
+                        <span>{num(sp.totals?.employees)} employees</span> ·
+                        <span className="tabular-nums">Net {inr(sp.totals?.net)}</span>
+                        <span className="text-blue-700 dark:text-blue-400 underline text-xs">Open</span>
+                      </span>
+                    </TableCell>
+                  </TableRow>
+                ))}
+                </Fragment>
               ))}
             </TableBody>
           </Table>
         </CardContent>
       </Card>
+    </>
+  );
+}
+
+// ── Revenue stamp switch of the section ──────────────────────────────────────
+
+function RevenueStampControl({ section, ym, stamp }: { section: string; ym: { month: number; year: number }; stamp?: RevenueStampState }) {
+  const { toast } = useToast();
+  const [ask, setAsk] = useState<boolean | null>(null);
+  const [saving, setSaving] = useState(false);
+  if (!stamp) return null;
+  const apply = async (on: boolean) => {
+    setSaving(true);
+    try {
+      const r = await apiRequest("PUT", `${API}/revenue-stamp`, { section, on, month: ym.month, year: ym.year });
+      const j = await r.json() as { on: boolean; rolls: number; lines: number };
+      queryClient.invalidateQueries({ predicate: (q) => typeof q.queryKey[0] === "string" && (q.queryKey[0] as string).startsWith(API) });
+      toast({ title: `Revenue stamp ${j.on ? "on" : "off"}: ${j.rolls} roll(s), ${j.lines} employee(s) changed` });
+      setAsk(null);
+    } catch (e: any) { toast({ title: "Not changed", description: e.message, variant: "destructive" }); }
+    setSaving(false);
+  };
+  const since = stamp.at ? new Date(stamp.at).toLocaleDateString("en-IN", { day: "2-digit", month: "2-digit", year: "numeric" }).replace(/\//g, "-") : "";
+  return (
+    <>
+      <div className="flex items-center gap-2 rounded-md border bg-white px-3 py-1.5">
+        <Switch checked={stamp.on} disabled={saving} onCheckedChange={(v) => setAsk(v)} aria-label="Revenue stamp" />
+        <div className="leading-tight">
+          <div className="text-sm font-medium">Revenue stamp {inr(stamp.amount)} (payment above {inr(stamp.above)})</div>
+          <div className="text-[11px] text-slate-500">{stamp.on ? `On${since ? ` since ${since}` : ""}${stamp.by ? ` by ${stamp.by}` : ""}` : "Off"}</div>
+        </div>
+      </div>
+      <AlertDialog open={ask !== null} onOpenChange={(o) => { if (!o && !saving) setAsk(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Switch the revenue stamp {ask ? "ON" : "OFF"}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The {inr(stamp.amount)} will be {ask ? "added to" : "removed from"} every employee paid more than {inr(stamp.above)} in {MONTHS[ym.month - 1]} {ym.year} rolls
+              that are not released yet (draft, finalised and passed). Released rolls are not changed. Cheques already entered for changed amounts must be saved again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={saving}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={saving} onClick={(e) => { e.preventDefault(); if (ask !== null) apply(ask); }}>
+              {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Switch {ask ? "on" : "off"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
@@ -538,17 +612,27 @@ type ExportSummary = {
   missingEsiNo: Array<{ epid: string; name: string; rollId?: number }>;
   missingBank: Array<{ epid: string; name: string; rollId?: number }>;
   idsChanged?: Array<{ epid: string; name: string; rollId?: number; note?: string }>;
+  batch?: number | null;
+  batches?: { released: Array<{ no: number; releasedAt: string | null; releasedBy: string | null; rolls: number }>; next: number | null; pendingRolls: number };
 };
 
-function MonthlyFiles({ section, ym, onOpen }: { section: string; ym: { month: number; year: number }; onOpen: (id: number) => void }) {
+function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFilesAll }: {
+  section: string; ym: { month: number; year: number }; onOpen: (id: number) => void;
+  batch: number | null; setBatch: (n: number | null) => void; filesAll: boolean; setFilesAll: (v: boolean) => void;
+}) {
   const [openList, setOpenList] = useState<string | null>(null);
+  // the batch of the cheque panel (shared query), unless the whole month is chosen
+  const cheq = useChequeState(section, ym, batch);
+  const batches = cheq.data?.batches || [];
+  const fileBatch = filesAll ? null : (batch ?? cheq.data?.batch ?? null);
+  const batchQ = fileBatch ? `&batch=${fileBatch}` : "";
   const { data, isLoading } = useQuery<ExportSummary>({
-    queryKey: [`${API}/exports/summary`, section, ym.month, ym.year],
-    queryFn: async () => (await apiRequest("GET", `${API}/exports/summary?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
+    queryKey: [`${API}/exports/summary`, section, ym.month, ym.year, fileBatch],
+    queryFn: async () => (await apiRequest("GET", `${API}/exports/summary?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}${batchQ}`)).json(),
   });
   const passed = data?.rolls?.passed || 0;
   const t = data?.totals || {};
-  const fileUrl = (name: string) => `${API}/exports/${name}?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`;
+  const fileUrl = (name: string) => `${API}/exports/${name}?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}${name === "register.xlsx" ? "" : batchQ}`;
   // Rolls of any status this month (the Pay Register lists them all, with their status)
   const anyRoll = Object.values(data?.rolls || {}).reduce((s: number, n: any) => s + (Number(n) || 0), 0);
   const { toast } = useToast();
@@ -652,6 +736,20 @@ function MonthlyFiles({ section, ym, onOpen }: { section: string; ym: { month: n
 
         <TooltipProvider delayDuration={150}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {batches.length > 0 && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-slate-600">Files for:</span>
+                <Select value={filesAll ? "all" : String(fileBatch ?? "")} onValueChange={(v) => {
+                  if (v === "all") setFilesAll(true); else { setFilesAll(false); setBatch(Number(v)); }
+                }}>
+                  <SelectTrigger className="h-7 w-44 text-xs"><SelectValue placeholder="Batch" /></SelectTrigger>
+                  <SelectContent>
+                    {batches.map((b) => <SelectItem key={b.no} value={String(b.no)}>Batch {b.no}{b.released ? "" : " (waiting)"}</SelectItem>)}
+                    <SelectItem value="all">Whole month (all batches)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             {[{ title: "Register", tone: "sky" as Tone, files: [registerFile] }, ...groups].map((g) => (
               <div key={g.title} role="group" aria-label={g.title}
                 className={`flex flex-wrap items-stretch gap-1 rounded-lg border p-0.5 ${TONES[g.tone].box}`}>
@@ -718,26 +816,38 @@ type ChequeGroupRow = {
   funds: { paymentCode: string; headName: string; accounts: number; amount: number }[];
   missingBank: boolean; employees?: { epid: string; name: string }[];
   chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
+  chequeAmount?: number | null; amountChanged?: boolean;
 };
 type ChequeState = {
-  groups: ChequeGroupRow[]; passedEmployees: number; pendingCheques: number; canRelease: boolean;
+  batch: number | null;
+  batches: { no: number; released: boolean; releasedAt: string | null; releasedBy: string | null; rolls: number }[];
+  groups: ChequeGroupRow[]; passedEmployees: number; pendingCheques: number; changedCheques?: number; canRelease: boolean; canWithdraw?: boolean;
   release: { released: boolean; releasedAt: string | null; releasedBy: string | null };
 };
+const dmy = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB").replace(/\//g, "-") : "");
 
-function ChequesAndRelease({ section, ym }: { section: string; ym: { month: number; year: number } }) {
-  const { toast } = useToast();
-  const key = [`${API}/exports/cheques`, section, ym.month, ym.year];
-  const { data, isLoading } = useQuery<ChequeState>({
+// Shared by the cheque panel and the monthly files (same query key, so one request)
+function useChequeState(section: string, ym: { month: number; year: number }, batch: number | null) {
+  const key = [`${API}/exports/cheques`, section, ym.month, ym.year, batch];
+  const q = useQuery<ChequeState>({
     queryKey: key,
-    queryFn: async () => (await apiRequest("GET", `${API}/exports/cheques?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
+    queryFn: async () => (await apiRequest("GET", `${API}/exports/cheques?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}${batch ? `&batch=${batch}` : ""}`)).json(),
   });
+  return { ...q, key };
+}
+
+function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; ym: { month: number; year: number }; batch: number | null; setBatch: (n: number | null) => void }) {
+  const { toast } = useToast();
+  const { data, isLoading, key } = useChequeState(section, ym, batch);
   const [busy, setBusy] = useState("");
-  const put = (state: ChequeState) => queryClient.setQueryData(key, state);
+  const put = (state: ChequeState) => { if (state && Array.isArray(state.groups)) queryClient.setQueryData(key, state); };
+  const refresh = () => queryClient.invalidateQueries({ queryKey: [`${API}/exports`] });
   const save = async (g: ChequeGroupRow, chequeNo: string, chequeDate: string) => {
     setBusy(g.branchKey);
     try {
-      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, branchKey: g.branchKey, chequeNo, chequeDate });
+      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, batch: data?.batch ?? batch, branchKey: g.branchKey, chequeNo, chequeDate });
       put(await r.json());
+      refresh();
       toast({ title: "Cheque saved", description: `${chequeNo} — ${g.bankName} ${g.branch}` });
     } catch (e: any) { toast({ title: "Not saved", description: e.message, variant: "destructive" }); }
     setBusy("");
@@ -745,15 +855,21 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
   const release = async (on: boolean) => {
     setBusy("release");
     try {
-      const r = await apiRequest("POST", `${API}/exports/release`, { section, month: ym.month, year: ym.year, release: on });
+      const r = await apiRequest("POST", `${API}/exports/release`, on
+        ? { section, month: ym.month, year: ym.year, release: true }
+        : { section, month: ym.month, year: ym.year, release: false, batch: data?.batch });
       put(await r.json());
-      toast({ title: on ? "Pay slips released" : "Pay slips withdrawn", description: on ? "Employees can now see this month's pay slips." : "Employees no longer see this month's pay slips." });
+      refresh();
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+      toast({ title: on ? `Pay slips of batch ${data?.batch ?? ""} released` : `Batch ${data?.batch ?? ""} withdrawn`, description: on ? "Employees can now see these pay slips." : "Employees no longer see these pay slips." });
     } catch (e: any) { toast({ title: "Not done", description: e.message, variant: "destructive" }); }
     setBusy("");
   };
 
-  if (isLoading || !data || data.passedEmployees === 0) return null; // shown once a roll is passed
+  if (isLoading || !data || (data.passedEmployees === 0 && !(data.batches || []).length)) return null; // shown once a roll is passed
   const rel = data.release;
+  const changed = data.changedCheques || 0;
+  const no = data.batch ?? "";
   return (
     <Card>
       <CardContent className="p-4 space-y-3">
@@ -761,30 +877,45 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
           <div>
             <h2 className="font-semibold">Cheques &amp; pay slip release — {MONTHS[ym.month - 1]} {ym.year}</h2>
             <p className="text-xs text-slate-500">One cheque per bank branch (paid from the AMU Deposit account). Enter each cheque's number and date; pay slips become visible to employees only after you release them.</p>
+            <p className="text-xs text-slate-500">Rolls passed after a release go into the next batch with their own cheques and files; release it when its cheques are entered.</p>
           </div>
           <div className="text-right space-y-1">
             {rel.released ? (
               <>
-                <Badge className="bg-green-100 text-green-800">Released</Badge>
-                <p className="text-xs text-slate-500">by {rel.releasedBy} on {rel.releasedAt ? new Date(rel.releasedAt).toLocaleString("en-IN") : ""}</p>
-                <Button size="sm" variant="outline" disabled={!!busy} onClick={() => release(false)}>
-                  {busy === "release" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Withdraw pay slips
-                </Button>
+                <Badge className="bg-green-100 text-green-800">Batch {no} released</Badge>
+                <p className="text-xs text-slate-500">Batch {no} released on {rel.releasedAt ? new Date(rel.releasedAt).toLocaleString("en-IN") : ""} by {rel.releasedBy}</p>
+                {data.canWithdraw && (
+                  <Button size="sm" variant="outline" disabled={!!busy} onClick={() => release(false)}>
+                    {busy === "release" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Withdraw batch {no}
+                  </Button>
+                )}
               </>
             ) : (
               <>
-                <Badge className="bg-amber-100 text-amber-800">Not released</Badge>
+                <Badge className="bg-amber-100 text-amber-800">Batch {no} not released</Badge>
                 <div>
                   <Button size="sm" disabled={!!busy || !data.canRelease} onClick={() => release(true)}
-                    title={data.canRelease ? "Make this month's pay slips visible to the employees" : "Enter every cheque number and date first"}>
-                    {busy === "release" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Release pay slips
+                    title={data.canRelease ? "Make the pay slips of this batch visible to the employees"
+                      : changed > 0 ? "Some cheque amounts changed: check and save those cheques again" : "Enter every cheque number and date first"}>
+                    {busy === "release" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Release pay slips of batch {no}
                   </Button>
                 </div>
-                {!data.canRelease && <p className="text-xs text-amber-700">{data.pendingCheques} cheque(s) still to enter</p>}
+                {!data.canRelease && changed > 0 && <p className="text-xs text-amber-700">{changed} cheque amount(s) changed: check and Save again</p>}
+                {!data.canRelease && data.pendingCheques > 0 && <p className="text-xs text-amber-700">{data.pendingCheques} cheque(s) still to enter</p>}
               </>
             )}
           </div>
         </div>
+        {(data.batches || []).length > 0 && (
+          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Payment batches">
+            {data.batches.map((b) => (
+              <button key={b.no} type="button" role="tab" aria-selected={data.batch === b.no} onClick={() => setBatch(b.no)}
+                className={`rounded-md border px-3 py-1 text-xs font-medium ${data.batch === b.no ? "border-blue-600 bg-blue-600 text-white" : "bg-white text-slate-700 hover:bg-slate-100"}`}>
+                Batch {b.no} · {b.released ? `released ${dmy(b.releasedAt)}` : `waiting for release (${b.rolls} roll${b.rolls === 1 ? "" : "s"})`}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -812,9 +943,9 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
   const [no, setNo] = useState(g.chequeNo || "");
   const [date, setDate] = useState(g.chequeDate ? g.chequeDate.slice(0, 10) : "");
   useEffect(() => { setNo(g.chequeNo || ""); setDate(g.chequeDate ? g.chequeDate.slice(0, 10) : ""); }, [g.chequeNo, g.chequeDate]);
-  const changed = no.trim() !== (g.chequeNo || "") || date !== (g.chequeDate ? g.chequeDate.slice(0, 10) : "");
+  const changed = no.trim() !== (g.chequeNo || "") || date !== (g.chequeDate ? g.chequeDate.slice(0, 10) : "") || !!g.amountChanged;
   return (
-    <TableRow className={g.missingBank ? "bg-amber-50" : undefined}>
+    <TableRow className={g.missingBank || g.amountChanged ? "bg-amber-50" : undefined}>
       <TableCell>
         {g.missingBank ? (
           <div className="text-amber-800 text-sm">
@@ -846,7 +977,14 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
         </div>}
       </TableCell>
       <TableCell className="text-right">{num(g.accounts)}</TableCell>
-      <TableCell className="text-right tabular-nums">{inr(g.amount)}</TableCell>
+      <TableCell className="text-right tabular-nums">
+        {inr(g.amount)}
+        {g.amountChanged && (
+          <div className="mt-1 max-w-[16rem] text-left text-[11px] text-amber-800">
+            <AlertTriangle className="h-3 w-3 inline mr-0.5 -mt-0.5" />Amount changed after this cheque was entered (was {inr(g.chequeAmount)}) — check and Save again.
+          </div>
+        )}
+      </TableCell>
       <TableCell>
         {!g.missingBank && <Input className="h-8 w-36" value={no} maxLength={20} placeholder="Cheque No." onChange={(e) => setNo(e.target.value.toUpperCase())} />}
       </TableCell>
@@ -915,7 +1053,7 @@ const longDate = (iso: string | null | undefined) => {
   return isNaN(d.getTime()) ? String(iso) : d.toLocaleDateString("en-IN", { day: "2-digit", month: "long", year: "numeric" });
 };
 
-function RollEditor({ id, section, onBack }: { id: number; section: string; onBack: () => void }) {
+function RollEditor({ id, section, onBack, onOpen }: { id: number; section: string; onBack: () => void; onOpen: (id: number) => void }) {
   const { toast } = useToast();
   const url = `${API}/rolls/${id}`;
   const key = [url, section];
@@ -932,6 +1070,7 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
   const [headOpen, setHeadOpen] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [holdLine, setHoldLine] = useState<Line | null>(null);
 
   useEffect(() => { if (data) setLines(data.lines); }, [data]);
 
@@ -944,8 +1083,16 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
   );
 
   const roll = data.roll;
-  const rates = roll.rates as { statutory: StatutorySet };
+  const rates = roll.rates as { statutory: StatutorySet; stamp?: { amount: number; above: number } | null };
   const draft = roll.status === "draft";
+  const isSupp = roll.kind === "supplementary";
+  const related: Array<{ id: number; kind: string; status: string }> = roll.related || [];
+  const mainRel = related.find((r) => r.kind === "main");
+  const suppRels = related.filter((r) => r.kind === "supplementary");
+  const canHold = draft && !isSupp;
+  const canUnhold = draft && isSupp && mainRel?.status === "draft";
+  const showStamp = !!rates.stamp || lines.some((l) => Number(l.rev_stamp) > 0);
+  const colCount = 13 + (showStamp ? 1 : 0) + 1;
   const blocking = lines.some((l) => l.warnings?.some((w) => w.block));
   const headMissing = !roll.head_name || !roll.payment_code;
   const sum = (k: string) => lines.reduce((s, l) => s + (Number(l[k]) || 0), 0);
@@ -963,6 +1110,18 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
     setBusy("");
   };
 
+  const unhold = async (l: Line) => {
+    setBusy("unhold");
+    try {
+      const r = await apiRequest("POST", `${url}/lines/${l.id}/unhold`, body());
+      const j = await r.json() as { id: number; mainId: number; removed: boolean };
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); queryClient.invalidateQueries({ queryKey: [`${API}/changes`] });
+      toast({ title: "Moved back to the main roll", description: `${l.epid} ${l.name}` });
+      if (j.removed) onOpen(j.mainId); else await refetch();
+    } catch (e: any) { fail("Not done")(e); }
+    setBusy("");
+  };
+
   const musterUrl = `${API}/rolls/${id}/muster.pdf?${sectionQuery(section)}`;
   const slipsUrl = `${API}/rolls/${id}/slips.pdf?${sectionQuery(section)}`;
 
@@ -974,7 +1133,20 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
           <h2 className="text-lg font-semibold">{roll.department_name}{roll.fund_code ? <span className="text-sm font-normal text-slate-600 dark:text-slate-400"> · {roll.fund_code}</span> : null}</h2>
           <span className="text-slate-600">{MONTHS[roll.month - 1]} {roll.year} · {roll.sectionLabel}</span>
           <StatusBadge status={roll.status} />
+          {isSupp && <Badge className="bg-violet-100 text-violet-800 border-violet-200">Supplementary roll</Badge>}
+          {isSupp && mainRel && <button type="button" className="text-sm text-blue-700 underline" onClick={() => onOpen(mainRel.id)}>Open main roll</button>}
         </div>
+        {isSupp && (
+          <div className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+            Supplementary roll: staff held from the main roll of this department, paid later in the same month.
+            {canUnhold ? " Use “Move back to main roll” on a line to return the employee." : mainRel && mainRel.status !== "draft" ? " The main roll is no longer a draft, so staff cannot be moved back." : ""}
+          </div>
+        )}
+        {!isSupp && suppRels.map((r) => (
+          <div key={r.id} className="text-sm">
+            Held staff: <button type="button" className="text-blue-700 underline" onClick={() => onOpen(r.id)}>supplementary roll ({STATUS_BADGE[r.status]?.label || r.status}) →</button>
+          </div>
+        ))}
 
         <Card><CardContent className="p-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
           <div>
@@ -987,8 +1159,10 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
           <div className="flex flex-wrap gap-x-5 gap-y-1 ml-auto">
             <span>Employees <b>{lines.length}</b></span>
             <span>Gross <b>{inr(sum("gross"))}</b></span>
-            <span>Deductions <b>{inr(sum("epf") + sum("esi") + sum("mas"))}</b></span>
+            <span>Deductions <b>{inr(sum("epf") + sum("esi") + sum("mas") + sum("rev_stamp"))}</b></span>
             <span>Net <b>{inr(sum("net"))}</b></span>
+            <span title="Employer EPF + Employer ESI">Employer <b>{inr(sum("er_epf_total") + sum("er_esi"))}</b></span>
+            <span title="Gross + employer EPF + employer ESI">Total cost <b>{inr(sum("gross") + sum("er_epf_total") + sum("er_esi"))}</b></span>
           </div>
         </CardContent></Card>
 
@@ -1011,17 +1185,19 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
                 <TableHead>S.No.</TableHead><TableHead>EPID</TableHead><TableHead>Name</TableHead><TableHead>Designation</TableHead>
                 <TableHead>Category</TableHead><TableHead className="text-right">Rate</TableHead><TableHead>Days</TableHead>
                 <TableHead className="text-right">Gross</TableHead><TableHead>EPF</TableHead><TableHead>ESI</TableHead><TableHead>MAS</TableHead>
-                <TableHead className="text-right">Net</TableHead><TableHead>Checks</TableHead>
+                {showStamp && <TableHead>Stamp</TableHead>}
+                <TableHead className="text-right">Net</TableHead><TableHead className="text-right">Employer</TableHead><TableHead>Checks</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {lines.map((l) => (
-                <LineRow key={l.id} line={l} editable={draft} statutory={rates.statutory} rollId={id} section={section}
+                <LineRow key={l.id} line={l} editable={draft} statutory={rates.statutory} revenueStamp={rates.stamp || null} showStamp={showStamp} rollId={id} section={section}
+                  canHold={canHold} canUnhold={canUnhold} busy={!!busy} onHold={setHoldLine} onUnhold={unhold}
                   slipUrl={`${slipsUrl}&line=${l.id}`}
                   onSaved={(u) => setLines((all) => all.map((x) => (x.id === u.id ? { ...x, ...u } : x)))}
                   onError={fail("Not saved")} />
               ))}
-              {lines.length === 0 && <TableRow><TableCell colSpan={13} className="text-center py-6 text-slate-500">No employees on this roll.</TableCell></TableRow>}
+              {lines.length === 0 && <TableRow><TableCell colSpan={colCount} className="text-center py-6 text-slate-500">No employees on this roll.</TableCell></TableRow>}
             </TableBody>
             <TableFooter>
               <TableRow className="font-semibold">
@@ -1031,7 +1207,9 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
                 <TableCell className="tabular-nums">{inr(sum("epf"))}</TableCell>
                 <TableCell className="tabular-nums">{inr(sum("esi"))}</TableCell>
                 <TableCell className="tabular-nums">{inr(sum("mas"))}</TableCell>
+                {showStamp && <TableCell className="tabular-nums">{inr(sum("rev_stamp"))}</TableCell>}
                 <TableCell className="text-right tabular-nums">{inr(sum("net"))}</TableCell>
+                <TableCell className="text-right tabular-nums" title={`Employer EPF ${inr(sum("er_epf_total"))} + Employer ESI ${inr(sum("er_esi"))}`}>{inr(sum("er_epf_total") + sum("er_esi"))}</TableCell>
                 <TableCell />
               </TableRow>
             </TableFooter>
@@ -1098,6 +1276,17 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
         </Collapse>
       </div>
 
+      {holdLine && (
+        <HoldDialog line={holdLine} onClose={() => setHoldLine(null)}
+          onSubmit={async (reason) => {
+            try {
+              await apiRequest("POST", `${url}/lines/${holdLine.id}/hold`, body({ reason }));
+              toast({ title: "Employee held", description: `${holdLine.epid} ${holdLine.name} moved to the supplementary roll.` });
+              setHoldLine(null);
+              await reload();
+            } catch (e: any) { fail("Not held")(e); }
+          }} />
+      )}
       {headOpen && (
         <RollHeadDialog rollUrl={url} section={section} headName={roll.head_name || ""} paymentCode={roll.payment_code || ""}
           onClose={() => setHeadOpen(false)} onSaved={reload} />
@@ -1150,8 +1339,10 @@ function Collapse({ title, open, onToggle, children }: { title: string; open: bo
 
 // ── One line of the roll ─────────────────────────────────────────────────────
 
-function LineRow({ line, editable, statutory, rollId, section, slipUrl, onSaved, onError }: {
-  line: Line; editable: boolean; statutory: StatutorySet; rollId: number; section: string; slipUrl: string;
+function LineRow({ line, editable, statutory, revenueStamp, showStamp, rollId, section, slipUrl, canHold, canUnhold, busy: rollBusy, onHold, onUnhold, onSaved, onError }: {
+  line: Line; editable: boolean; statutory: StatutorySet; revenueStamp: { amount: number; above: number } | null; showStamp: boolean;
+  rollId: number; section: string; slipUrl: string;
+  canHold: boolean; canUnhold: boolean; busy: boolean; onHold: (l: Line) => void; onUnhold: (l: Line) => void;
   onSaved: (l: Line) => void; onError: (e: any) => void;
 }) {
   const [days, setDays] = useState(String(line.days));
@@ -1164,13 +1355,16 @@ function LineRow({ line, editable, statutory, rollId, section, slipUrl, onSaved,
   const rateIn = { basic: Number(line.basic), vda: Number(line.vda), monthlyFixed: fixedPm || null, daysInMonth: Number(line.days_in_month) || undefined };
   const flags = { epf: !!line.epf_on, esi: !!line.esi_on, esiCovered: !!line.esi_covered, mas: !!line.mas_on };
   const preview = (over: Partial<typeof flags> & { days?: number } = {}) =>
-    calculateLine({ ...rateIn, days: over.days ?? (Number(days) || 0), ...flags, ...over }, statutory);
+    calculateLine({ ...rateIn, days: over.days ?? (Number(days) || 0), ...flags, ...over, revenueStamp }, statutory);
   const shown = saving || Number(days) !== Number(line.days) ? preview() : null;
   const gross = shown ? shown.gross : Number(line.gross);
   const epf = shown ? shown.epf : Number(line.epf);
   const esi = shown ? shown.esi : Number(line.esi);
   const mas = shown ? shown.mas : Number(line.mas);
   const net = shown ? shown.net : Number(line.net);
+  const stamp = shown ? shown.stamp : Number(line.rev_stamp) || 0;
+  const erEpf = shown ? shown.erEpfTotal : Number(line.er_epf_total) || 0;
+  const erEsi = shown ? shown.erEsi : Number(line.er_esi) || 0;
 
   const differs = Number(days) !== Number(line.attendance_days ?? line.days);
 
@@ -1194,13 +1388,13 @@ function LineRow({ line, editable, statutory, rollId, section, slipUrl, onSaved,
     const d = Math.round(Number(days));
     if (!Number.isFinite(d) || d < 0) { setDays(String(line.days)); return; }
     if (d === Number(line.days) && reason.trim() === String(line.adjust_reason || "").trim()) return;
-    const p = calculateLine({ ...rateIn, days: d, ...flags }, statutory);
-    patch({ days: d, adjustReason: reason }, { days: d, adjust_reason: reason, gross: p.gross, epf: p.epf, esi: p.esi, mas: p.mas, net: p.net });
+    const p = calculateLine({ ...rateIn, days: d, ...flags, revenueStamp }, statutory);
+    patch({ days: d, adjustReason: reason }, { days: d, adjust_reason: reason, gross: p.gross, epf: p.epf, esi: p.esi, mas: p.mas, rev_stamp: p.stamp, net: p.net, er_epf_total: p.erEpfTotal, er_esi: p.erEsi });
   };
   const toggle = (field: "epfOn" | "esiOn" | "esiCovered" | "masOn", col: string, v: boolean) => {
     const f = { ...flags, epf: field === "epfOn" ? v : flags.epf, esi: field === "esiOn" ? v : flags.esi, esiCovered: field === "esiCovered" ? v : flags.esiCovered, mas: field === "masOn" ? v : flags.mas };
-    const p = calculateLine({ ...rateIn, days: Number(line.days), ...f }, statutory);
-    patch({ [field]: v }, { [col]: v, gross: p.gross, epf: p.epf, esi: p.esi, mas: p.mas, net: p.net });
+    const p = calculateLine({ ...rateIn, days: Number(line.days), ...f, revenueStamp }, statutory);
+    patch({ [field]: v }, { [col]: v, gross: p.gross, epf: p.epf, esi: p.esi, mas: p.mas, rev_stamp: p.stamp, net: p.net, er_epf_total: p.erEpfTotal, er_esi: p.erEsi });
   };
 
   const warnings = line.warnings || [];
@@ -1257,7 +1451,9 @@ function LineRow({ line, editable, statutory, rollId, section, slipUrl, onSaved,
           <span className="tabular-nums">{inr(mas)}</span>
         </div>
       </TableCell>
+      {showStamp && <TableCell className="tabular-nums">{inr(stamp)}</TableCell>}
       <TableCell className="text-right font-medium tabular-nums">{inr(net)}</TableCell>
+      <TableCell className="text-right tabular-nums" title={`Employer EPF ${inr(erEpf)} + Employer ESI ${inr(erEsi)}`}>{inr(erEpf + erEsi)}</TableCell>
       <TableCell>
         <div className="flex items-center gap-1">
           <Tooltip>
@@ -1269,6 +1465,17 @@ function LineRow({ line, editable, statutory, rollId, section, slipUrl, onSaved,
             </TooltipTrigger>
             <TooltipContent>Pay slip (PDF)</TooltipContent>
           </Tooltip>
+          {canHold && (
+            <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-xs text-slate-600" disabled={rollBusy || saving} onClick={() => onHold(line)}
+              title="Hold this employee: move to the supplementary roll and pay later">
+              <Pause className="h-3.5 w-3.5 mr-1" />Hold
+            </Button>
+          )}
+          {canUnhold && (
+            <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-xs text-blue-700" disabled={rollBusy || saving} onClick={() => onUnhold(line)}>
+              <ArrowLeft className="h-3.5 w-3.5 mr-1" />Move back to main roll
+            </Button>
+          )}
           {warnings.map((w) => (
             <Tooltip key={w.code}>
               <TooltipTrigger asChild>
@@ -1315,6 +1522,28 @@ function RollHeadDialog({ rollUrl, section, headName, paymentCode, onClose, onSa
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
             <Button disabled={busy} onClick={save}>{busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function HoldDialog({ line, onClose, onSubmit }: { line: Line; onClose: () => void; onSubmit: (reason: string) => Promise<void> }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader><DialogTitle>Hold {line.name} ({line.epid})?</DialogTitle></DialogHeader>
+        <div className="space-y-3 text-sm">
+          <p className="text-slate-600 dark:text-slate-400">The employee moves to the supplementary roll of this department; the rest of this roll can be passed and released now. Pay the employee later from the supplementary roll.</p>
+          <div><Label>Reason</Label><Input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} /></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button disabled={busy || !reason.trim()} onClick={async () => { setBusy(true); await onSubmit(reason.trim()); setBusy(false); }}>
+              {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Hold employee
+            </Button>
           </div>
         </div>
       </DialogContent>

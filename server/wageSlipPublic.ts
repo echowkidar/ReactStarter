@@ -242,9 +242,14 @@ export const branchKeySql = (alias: string) => {
 };
 /** LEFT JOIN of the cheque (alias c) paying line l of roll w: by branch key, else an older cheque saved by IFSC */
 export const chequeJoinSql = () => sql`LEFT JOIN LATERAL (
-    SELECT cq.cheque_no, cq.cheque_date FROM wage_cheques cq
+    SELECT cq.cheque_no, cq.cheque_date FROM wage_cheques cq,
+      -- the roll's payment batch; not released yet = the next batch of its month
+      (SELECT COALESCE(w.pay_batch, (SELECT COALESCE(MAX(x.pay_batch), 0) + 1 FROM wage_rolls x
+         WHERE x.section = w.section AND x.month = w.month AND x.year = w.year)) AS no) b
     WHERE cq.section = w.section AND cq.month = w.month AND cq.year = w.year
-      AND cq.payment_code IN ('', UPPER(TRIM(COALESCE(w.payment_code, ''))))
+      -- the branch cheque of the roll's batch ('' = batch 1, '#2', ...); batch 1 also an older per-fund cheque
+      AND (cq.payment_code = (CASE WHEN b.no > 1 THEN '#' || b.no ELSE '' END)
+           OR (b.no = 1 AND cq.payment_code = UPPER(TRIM(COALESCE(w.payment_code, '')))))
       AND cq.ifsc IN (${branchKeySql("l")}, UPPER(TRIM(COALESCE(l.ifsc, ''))))
     ORDER BY (cq.payment_code = '') DESC, (cq.ifsc = ${branchKeySql("l")}) DESC LIMIT 1) c ON true`;
 
@@ -271,8 +276,8 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
     month: Number(l.month), year: Number(l.year),
     category: WAGE_CATEGORY_LABELS[l.category as WageCategory] || clean(l.category),
     basic: Number(l.basic), vda: Number(l.vda), days: Number(l.days),
-    gross: Number(l.gross), epf: Number(l.epf), esi: Number(l.esi), mas: Number(l.mas),
-    totalDeductions: Number(l.epf) + Number(l.esi) + Number(l.mas), net: Number(l.net),
+    gross: Number(l.gross), epf: Number(l.epf), esi: Number(l.esi), mas: Number(l.mas), revStamp: Number(l.rev_stamp) || 0,
+    totalDeductions: Number(l.epf) + Number(l.esi) + Number(l.mas) + (Number(l.rev_stamp) || 0), net: Number(l.net),
     erEpf: Number(l.er_epf_total), erEsi: Number(l.er_esi),
     uanNo: l.uan_no, esiNo: l.esi_no, bankName: l.bank_name, bankAccountMasked: maskAccount(l.bank_account), ifsc: l.ifsc,
     // branch as on the roll; older lines without it fall back to the employee record
@@ -294,8 +299,8 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
   };
 }
 
-/** The month's pay slips were released by the section (SQL condition on wage_rolls w) */
-const RELEASED = sql`EXISTS (SELECT 1 FROM wage_slip_release r WHERE r.section = w.section AND r.month = w.month AND r.year = w.year)`;
+/** The roll's pay slips were released by the section (its payment batch; SQL condition on wage_rolls w) */
+const RELEASED = sql`w.released_at IS NOT NULL`;
 
 export function sendPdf(res: Response, bytes: Uint8Array, filename: string, download = false) {
   res.setHeader("Content-Type", "application/pdf");

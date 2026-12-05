@@ -128,7 +128,12 @@ export type LineInput = {
   mas: boolean;               // MAS member
   monthlyFixed?: number | null; // fixed wages per month: replaces basic + VDA per day
   daysInMonth?: number;       // needed with monthlyFixed (pro rata for fewer days)
+  revenueStamp?: RevenueStamp | null; // the section's revenue stamp rule, when switched on
 };
+
+/** Revenue stamp on the payment receipt: `amount` deducted when the payment is more than `above` */
+export type RevenueStamp = { amount: number; above: number };
+export const REVENUE_STAMP: RevenueStamp = { amount: 1, above: 5000 };
 
 export type LineResult = {
   ratePerDay: number;
@@ -138,6 +143,7 @@ export type LineResult = {
   esiBase: number;            // ESI wages (0 when ESI does not apply)
   esi: number;                // employee ESI
   mas: number;
+  stamp: number;              // revenue stamp
   totalDeductions: number;
   net: number;
   // employer's share (University's liability, met from the fund)
@@ -183,10 +189,13 @@ export function calculateLine(input: LineInput, s: StatutorySet): LineResult {
   }
 
   const mas = input.mas && gross > 0 ? Math.round(s.masAmount) : 0;
-  const totalDeductions = epf + esi + mas;
+  // revenue stamp: on a payment (net before the stamp) of more than the limit
+  const rs = input.revenueStamp;
+  const stamp = rs && gross - epf - esi - mas > rs.above ? Math.round(rs.amount) : 0;
+  const totalDeductions = epf + esi + mas + stamp;
   return {
     ratePerDay: ratePaise / 100,
-    gross, epfBase, epf, esiBase, esi, mas, totalDeductions,
+    gross, epfBase, epf, esiBase, esi, mas, stamp, totalDeductions,
     net: gross - totalDeductions,
     erEps, erEpf, erEdli, erAdmin, erEpfTotal, erEsi,
     esiAboveCeiling: input.esi && esiAboveCeiling,

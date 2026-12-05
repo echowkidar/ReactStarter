@@ -8,6 +8,7 @@ import { apiRequest } from "@/lib/queryClient";
 // and the estimate: received attendance not on a roll yet, plus staff whose attendance has not come (full month).
 type MonthDept = {
   roll: { status: "draft" | "finalised" | "passed"; totals: Record<string, number> | null } | null;
+  supplementary?: { status: "draft" | "finalised" | "passed"; totals: Record<string, number> | null }[];
   estimate?: { gross: number; employer: number; missing?: number; missingAmount?: number } | null;
 };
 
@@ -37,10 +38,15 @@ export default function PayrollAmountDonut({ section, month, year }: { section: 
   for (const d of data.departments || []) {
     // estimate: received attendance not on a roll yet + staff whose attendance has not come (full month)
     est += d.estimate?.missingAmount || 0;
+    const add = (r: { status: string; totals: Record<string, number> | null }) => {
+      const t = r.totals || {};
+      const amt = (Number(t.gross) || 0) + (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
+      if (r.status === "passed") passed += amt; else inProgress += amt;
+    };
+    // held staff on a supplementary roll count like any other roll
+    for (const s of d.supplementary || []) add(s);
     if (!d.roll) { if (d.estimate) est += (d.estimate.gross || 0) + (d.estimate.employer || 0); continue; }
-    const t = d.roll.totals || {};
-    const amt = (Number(t.gross) || 0) + (Number(t.er_epf_total) || 0) + (Number(t.er_esi) || 0);
-    if (d.roll.status === "passed") passed += amt; else inProgress += amt;
+    add(d.roll);
   }
   const total = passed + inProgress + est;
   const parts = [

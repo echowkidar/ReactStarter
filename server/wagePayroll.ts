@@ -18,8 +18,8 @@ import { sessionAdmin, sessionDepartmentId } from "./auth";
 import { sectionOfAdmin, sectionCodes, sectionLabel, type SectionKey } from "../shared/sections";
 import {
   calculateLine, categoryFromDesignation, inForceOn, monthStart, sortSets, defaultHeadName,
-  validateStatutory, validateWageRates, DEFAULT_STATUTORY, DEFAULT_WAGE_RATES, WAGE_CATEGORIES,
-  type StatutorySet, type WageCategory, type WageRateSet,
+  validateStatutory, validateWageRates, DEFAULT_STATUTORY, DEFAULT_WAGE_RATES, WAGE_CATEGORIES, REVENUE_STAMP,
+  type StatutorySet, type RevenueStamp, type WageCategory, type WageRateSet,
 } from "../shared/wagePayroll";
 
 import { createRequire } from "module";
@@ -70,6 +70,11 @@ async function writeSetting(key: string, value: unknown) {
 }
 export const wageRates = () => readSetting<WageRateSet[]>("wage_rates", DEFAULT_WAGE_RATES);
 export const statutoryRates = () => readSetting<StatutorySet[]>("wage_statutory", DEFAULT_STATUTORY);
+/** Revenue stamp switch of each section (₹1 on a payment above ₹5,000), decided by the section */
+type StampSwitch = { on: boolean; by?: string; at?: string };
+const stampSwitches = () => readSetting<Partial<Record<FundSection, StampSwitch>>>("wage_revenue_stamp", {});
+const stampOf = async (section: string): Promise<RevenueStamp | null> =>
+  (await stampSwitches())[section as FundSection]?.on ? REVENUE_STAMP : null;
 
 // ── Who is asking ──────────────────────────────────────────────────────────
 
@@ -152,13 +157,15 @@ async function attendanceDays(departmentId: number, month: number, year: number)
 
 // ── Roll building ──────────────────────────────────────────────────────────
 
-type RatesSnapshot = { wage: WageRateSet; statutory: StatutorySet };
+// stamp: the section's revenue stamp rule when the roll was built / the switch last applied (null = none)
+type RatesSnapshot = { wage: WageRateSet; statutory: StatutorySet; stamp?: RevenueStamp | null };
 
-async function ratesFor(month: number, year: number): Promise<RatesSnapshot> {
+async function ratesFor(month: number, year: number, section?: string): Promise<RatesSnapshot> {
   const date = monthStart(month, year);
   return {
     wage: inForceOn(await wageRates(), date) ?? DEFAULT_WAGE_RATES[0],
     statutory: inForceOn(await statutoryRates(), date) ?? DEFAULT_STATUTORY[0],
+    stamp: section ? await stampOf(section) : null,
   };
 }
 
@@ -170,10 +177,11 @@ function computeLine(line: LineRow, rates: RatesSnapshot): LineRow {
     basic: Number(line.basic), vda: Number(line.vda), days: Number(line.days),
     monthlyFixed: line.monthly_fixed == null ? null : Number(line.monthly_fixed), daysInMonth: Number(line.days_in_month) || undefined,
     epf: !!line.epf_on, esi: !!line.esi_on, esiCovered: !!line.esi_covered, mas: !!line.mas_on,
+    revenueStamp: rates.stamp ?? null,
   }, rates.statutory);
   return {
     ...line,
-    gross: r.gross, epf_base: r.epfBase, epf: r.epf, esi_base: r.esiBase, esi: r.esi, mas: r.mas, net: r.net,
+    gross: r.gross, epf_base: r.epfBase, epf: r.epf, esi_base: r.esiBase, esi: r.esi, mas: r.mas, rev_stamp: r.stamp, net: r.net,
     er_eps: r.erEps, er_epf: r.erEpf, er_edli: r.erEdli, er_admin: r.erAdmin, er_epf_total: r.erEpfTotal, er_esi: r.erEsi,
   };
 }
@@ -252,17 +260,17 @@ async function insertLines(tx: any, rollId: number, lines: LineRow[]) {
       INSERT INTO wage_roll_lines (roll_id, employee_id, sno, epid, name, designation, category, basic, vda, days,
         attendance_days, adjust_reason, epf_on, esi_on, esi_covered, mas_on, gross, epf_base, epf, esi_base, esi, mas, net,
         er_eps, er_epf, er_edli, er_admin, er_epf_total, er_esi, uan_no, esi_no, bank_account, bank_name, ifsc, bank_branch,
-        monthly_fixed, days_in_month)
+        monthly_fixed, days_in_month, rev_stamp)
       VALUES (${rollId}, ${l.employee_id}, ${l.sno}, ${l.epid}, ${l.name}, ${l.designation}, ${l.category}, ${l.basic}, ${l.vda},
         ${l.days}, ${l.attendance_days}, ${l.adjust_reason}, ${l.epf_on}, ${l.esi_on}, ${l.esi_covered}, ${l.mas_on},
         ${l.gross}, ${l.epf_base}, ${l.epf}, ${l.esi_base}, ${l.esi}, ${l.mas}, ${l.net},
         ${l.er_eps}, ${l.er_epf}, ${l.er_edli}, ${l.er_admin}, ${l.er_epf_total}, ${l.er_esi},
         ${l.uan_no}, ${l.esi_no}, ${l.bank_account}, ${l.bank_name}, ${l.ifsc}, ${l.bank_branch ?? null},
-        ${l.monthly_fixed ?? null}, ${l.days_in_month ?? null})`);
+        ${l.monthly_fixed ?? null}, ${l.days_in_month ?? null}, ${l.rev_stamp ?? 0})`);
   }
 }
 
-const TOTAL_KEYS = ["days", "gross", "epf", "esi", "mas", "net", "er_epf_total", "er_esi", "er_eps", "er_epf", "er_edli", "er_admin"] as const;
+const TOTAL_KEYS = ["days", "gross", "epf", "esi", "mas", "rev_stamp", "net", "er_epf_total", "er_esi", "er_eps", "er_epf", "er_edli", "er_admin"] as const;
 function totalsOf(lines: LineRow[]) {
   const t: Record<string, number> = { employees: lines.length };
   for (const k of TOTAL_KEYS) t[k] = lines.reduce((s, l) => s + (Number(l[k]) || 0), 0);
@@ -302,7 +310,7 @@ async function alsoInOtherRolls(roll: { id: number; section: string; month: numb
   const r = await db.execute(sql`
     SELECT l.employee_id, w.status, COALESCE(NULLIF(w.payment_code, ''), NULLIF(w.fund_code, ''), 'fund not set') AS code
     FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
-    WHERE w.id <> ${roll.id} AND w.kind = 'main' AND w.section = ${roll.section} AND w.month = ${roll.month} AND w.year = ${roll.year}
+    WHERE w.id <> ${roll.id} AND w.section = ${roll.section} AND w.month = ${roll.month} AND w.year = ${roll.year}
       AND l.employee_id IN (SELECT employee_id FROM wage_roll_lines WHERE roll_id = ${roll.id})`);
   return new Map((r.rows as any[]).map((x) => [Number(x.employee_id), `${x.code} (${x.status})`]));
 }
@@ -374,13 +382,32 @@ async function loadRoll(id: number) {
   return (r.rows[0] as any) || null;
 }
 
-/** The roll, if this actor may see it (sends 403/404 otherwise) */
-/** Pay slips of the section's month released to employees (then passed rolls are locked) */
-async function slipsReleased(section: string, month: number, year: number): Promise<boolean> {
-  const r = await db.execute(sql`SELECT 1 FROM wage_slip_release WHERE section = ${section} AND month = ${month} AND year = ${year} LIMIT 1`);
-  return r.rows.length > 0;
+/** Employees of the month held out of their main roll: on a supplementary roll of the section (any stage) */
+async function heldIds(section: string, month: number, year: number): Promise<Set<number>> {
+  const r = await db.execute(sql`
+    SELECT DISTINCT l.employee_id FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
+    WHERE w.kind = 'supplementary' AND w.section = ${section} AND w.month = ${month} AND w.year = ${year}`);
+  return new Set((r.rows as any[]).map((x) => Number(x.employee_id)));
 }
 
+/** Apply a revenue stamp rule to every line of a roll: only the stamp and the net change (gross, EPF, ESI, MAS
+ *  and the employer's share stay exactly as they are). The rule is kept in the roll's rates for later edits. */
+async function stampRoll(tx: any, rollId: number, stamp: RevenueStamp | null) {
+  const lines = (await tx.execute(sql`SELECT id, gross, epf, esi, mas, rev_stamp, net FROM wage_roll_lines WHERE roll_id = ${rollId}`)).rows as any[];
+  let changed = 0;
+  for (const l of lines) {
+    const before = Number(l.gross) - Number(l.epf) - Number(l.esi) - Number(l.mas);
+    const st = stamp && before > stamp.above ? Math.round(stamp.amount) : 0;
+    if (st === Number(l.rev_stamp) && before - st === Number(l.net)) continue;
+    changed++;
+    await tx.execute(sql`UPDATE wage_roll_lines SET rev_stamp = ${st}, net = ${before - st} WHERE id = ${l.id}`);
+  }
+  await tx.execute(sql`UPDATE wage_rolls SET rates = jsonb_set(COALESCE(rates, '{}'::jsonb), '{stamp}', ${JSON.stringify(stamp)}::jsonb) WHERE id = ${rollId}`);
+  await saveTotals(tx, rollId);
+  return changed;
+}
+
+/** The roll, if this actor may see it (sends 403/404 otherwise) */
 async function rollFor(req: Request, res: Response): Promise<{ roll: any; who: Actor } | null> {
   const id = int(req.params.id);
   const roll = Number.isInteger(id) ? await loadRoll(id) : null;
@@ -671,15 +698,23 @@ export function registerWagePayrollRoutes(app: Express) {
       WHERE COALESCE(ar.report_type, 'regular') = 'fund' AND ar.month = ${month} AND ar.year = ${year}
         AND ar.status <> 'cancelled'
       GROUP BY ar.department_id`);
-    const rolls = (await db.execute(sql`
-      SELECT w.id, w.department_id, COALESCE(w.fund_code, '') AS fund_code, w.status, w.totals, w.page_no,
-             w.head_name, w.payment_code, d.name AS department_name
+    const allRolls = (await db.execute(sql`
+      SELECT w.id, w.department_id, COALESCE(w.fund_code, '') AS fund_code, w.status, w.totals, w.page_no, w.kind,
+             w.head_name, w.payment_code, w.pay_batch, d.name AS department_name
       FROM wage_rolls w LEFT JOIN departments d ON d.id = w.department_id
-      WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year} AND w.kind = 'main'`)).rows as any[];
+      WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year}
+      ORDER BY w.id`)).rows as any[];
+    const rolls = allRolls.filter((r) => r.kind === "main");
+    // supplementary rolls (staff held out of the main roll, paid later): shown under their department + fund
+    const suppBy = new Map<string, any[]>();
+    for (const r of allRolls.filter((x) => x.kind === "supplementary")) {
+      const k = `${r.department_id}|${r.fund_code}`;
+      suppBy.set(k, [...(suppBy.get(k) || []), r]);
+    }
     const repBy = new Map((reports.rows as any[]).map((r) => [Number(r.department_id), r]));
     const rollBy = new Map(rolls.map((r) => [`${r.department_id}|${r.fund_code}`, r]));
     // rolls whose group has no staff any more still show
-    for (const r of rolls) {
+    for (const r of allRolls) {
       const k = `${r.department_id}|${r.fund_code}`;
       if (!groups.has(k)) groups.set(k, { departmentId: Number(r.department_id), departmentName: r.department_name || "",
         fund: r.fund_code ? { id: 0, deptCode: "", fundName: r.head_name || r.fund_code, paymentCode: r.fund_code, headName: r.head_name || "" } : null, staff: 0 });
@@ -721,7 +756,7 @@ export function registerWagePayrollRoutes(app: Express) {
     // EPF counted for everyone, ESI as in the employee record. Not saved; only an estimate.
     type Est = { employees: number; gross: number; employer: number; missing: number; missingAmount: number };
     const estBy = new Map<string, Est>();
-    const estRates = await ratesFor(month, year);
+    const estRates = await ratesFor(month, year, who.section);
     for (const [k, g] of groups) {
       if (rollBy.has(k) || !repBy.get(g.departmentId)?.received) continue;
       const lines = await buildLines(g.departmentId, who.section, fundKey(g.fund), month, year, estRates, true);
@@ -772,12 +807,15 @@ export function registerWagePayrollRoutes(app: Express) {
         // attendance entered by this section from the paper copy (null = none); online = the department's own report exists
         paper: rep?.paper_id ? { id: Number(rep.paper_id), scan: !!rep.paper_scan } : null,
         online: !!rep?.online,
-        roll: roll ? { id: Number(roll.id), status: roll.status, totals: roll.totals, pageNo: roll.page_no } : null,
+        roll: roll ? { id: Number(roll.id), status: roll.status, totals: roll.totals, pageNo: roll.page_no, payBatch: roll.pay_batch ?? null } : null,
+        supplementary: (suppBy.get(k) || []).map((r) => ({ id: Number(r.id), status: r.status, totals: r.totals, pageNo: r.page_no, payBatch: r.pay_batch ?? null })),
         disabled: offBy.get(k) || [],
         estimate: estBy.get(k) || null,
       };
     }).sort((a, b) => a.departmentName.localeCompare(b.departmentName) || a.fundName.localeCompare(b.fundName));
-    res.json({ section: who.section, month, year, departments: out });
+    const sw = (await stampSwitches())[who.section];
+    res.json({ section: who.section, month, year, departments: out,
+      revenueStamp: { on: !!sw?.on, amount: REVENUE_STAMP.amount, above: REVENUE_STAMP.above, by: sw?.by ?? null, at: sw?.at ?? null } });
   }));
 
   // Create a draft roll from the received attendance
@@ -791,8 +829,10 @@ export function registerWagePayrollRoutes(app: Express) {
       SELECT id FROM wage_rolls WHERE department_id = ${departmentId} AND section = ${who.section}
         AND COALESCE(fund_code, '') = ${fundCode} AND month = ${month} AND year = ${year} AND kind = 'main'`);
     if (exists.rows.length) return res.status(409).json({ message: "A roll for this fund and month already exists.", id: Number((exists.rows[0] as any).id) });
-    const rates = await ratesFor(month, year);
-    const lines = await buildLines(departmentId, who.section, fundCode, month, year, rates);
+    const rates = await ratesFor(month, year, who.section);
+    const held = await heldIds(who.section, month, year);
+    const lines = (await buildLines(departmentId, who.section, fundCode, month, year, rates))
+      .filter((l) => !held.has(Number(l.employee_id))).map((l, i): LineRow => ({ ...l, sno: i + 1 }));
     if (!lines.length) return res.status(400).json({ message: "No received Revolving Funds or Other Similar Funds attendance for this section's employees of this fund in this month." });
     const fund = fundCode ? (await fundsOfDepartment(departmentId)).find((f) => f.paymentCode === fundCode) : null;
     let id = 0;
@@ -829,7 +869,7 @@ export function registerWagePayrollRoutes(app: Express) {
       ORDER BY e.epid`)).rows as any[];
     const deptFunds = await fundsOfDepartment(Number(roll.department_id));
     const withAttendance = await attendanceDays(Number(roll.department_id), Number(roll.month), Number(roll.year));
-    const noAttendance = { rows: candidates
+    const noAttendance = { rows: roll.kind === "supplementary" ? [] : candidates
       .filter((e) => fundKey(effectiveFund(e, deptFunds)) === String(roll.fund_code ?? ""))
       .filter((e) => !withAttendance.has(Number(e.id)))
       .map((e) => ({ epid: e.epid, name: e.name })) };
@@ -840,7 +880,12 @@ export function registerWagePayrollRoutes(app: Express) {
       ...(off.has(Number(l.employee_id)) ? [off.get(Number(l.employee_id))!] : []),
       ...lineWarnings(l, roll.month, roll.year, rates)] }));
     res.json({
-      roll: { ...roll, sectionLabel: sectionLabel(roll.section), slipsReleased: await slipsReleased(roll.section, Number(roll.month), Number(roll.year)) },
+      roll: { ...roll, sectionLabel: sectionLabel(roll.section), slipsReleased: !!roll.released_at,
+        // main roll: its supplementary roll(s); supplementary roll: its main roll (for links)
+        related: ((await db.execute(sql`
+          SELECT id, kind, status FROM wage_rolls WHERE id <> ${roll.id} AND department_id = ${roll.department_id} AND section = ${roll.section}
+            AND COALESCE(fund_code, '') = ${String(roll.fund_code ?? "")} AND month = ${roll.month} AND year = ${roll.year} ORDER BY id`)).rows as any[])
+          .map((r) => ({ id: Number(r.id), kind: r.kind, status: r.status })) },
       lines: withChecks,
       blocking: withChecks.some((l) => l.warnings.some((w: any) => w.block)),
       noAttendance: noAttendance.rows,
@@ -883,13 +928,118 @@ export function registerWagePayrollRoutes(app: Express) {
         UPDATE wage_roll_lines SET days = ${calc.days}, adjust_reason = ${calc.adjust_reason},
           epf_on = ${calc.epf_on}, esi_on = ${calc.esi_on}, esi_covered = ${calc.esi_covered}, mas_on = ${calc.mas_on},
           gross = ${calc.gross}, epf_base = ${calc.epf_base}, epf = ${calc.epf}, esi_base = ${calc.esi_base}, esi = ${calc.esi},
-          mas = ${calc.mas}, net = ${calc.net}, er_eps = ${calc.er_eps}, er_epf = ${calc.er_epf}, er_edli = ${calc.er_edli},
+          mas = ${calc.mas}, rev_stamp = ${calc.rev_stamp}, net = ${calc.net}, er_eps = ${calc.er_eps}, er_epf = ${calc.er_epf}, er_edli = ${calc.er_edli},
           er_admin = ${calc.er_admin}, er_epf_total = ${calc.er_epf_total}, er_esi = ${calc.er_esi}
         WHERE id = ${lineId}`);
       await saveTotals(tx, roll.id);
       if (changes.length) await log(tx, roll.id, "line", who.name, `${cur.epid}: ${changes.join(", ")}${calc.adjust_reason ? ` (${calc.adjust_reason})` : ""}`);
     });
     res.json({ ...calc, warnings: lineWarnings(calc, roll.month, roll.year, roll.rates) });
+  }));
+
+  // Hold an employee out of a draft main roll (an issue to sort out): the line moves to the department's
+  // supplementary roll of the month (made when needed), passed and released later in another batch.
+  app.post(`${base}/rolls/:id/lines/:lineId/hold`, wrap(async (req, res) => {
+    const got = await rollFor(req, res);
+    if (!got) return;
+    const { roll, who } = got;
+    if (roll.kind !== "main") return res.status(409).json({ message: "Only a line of the main roll can be held." });
+    if (roll.status !== "draft") return res.status(409).json({ message: "Only a draft roll can be changed. Reopen it first." });
+    const reason = String(req.body?.reason ?? "").trim().slice(0, 200);
+    if (!reason) return res.status(400).json({ message: "Give the reason for holding this employee's payment." });
+    const line = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE id = ${int(req.params.lineId)} AND roll_id = ${roll.id}`)).rows[0] as any;
+    if (!line) return res.status(404).json({ message: "Line not found" });
+    let suppId = 0;
+    await db.transaction(async (tx) => {
+      const open = (await tx.execute(sql`
+        SELECT id FROM wage_rolls WHERE kind = 'supplementary' AND status = 'draft' AND department_id = ${roll.department_id}
+          AND section = ${roll.section} AND COALESCE(fund_code, '') = ${String(roll.fund_code ?? "")}
+          AND month = ${roll.month} AND year = ${roll.year} ORDER BY id LIMIT 1`)).rows[0] as any;
+      if (open) suppId = Number(open.id);
+      else {
+        const ins = await tx.execute(sql`
+          INSERT INTO wage_rolls (department_id, section, month, year, kind, status, head_name, payment_code, fund_code, rates, created_by, hold_of)
+          VALUES (${roll.department_id}, ${roll.section}, ${roll.month}, ${roll.year}, 'supplementary', 'draft', ${roll.head_name}, ${roll.payment_code},
+            ${roll.fund_code}, ${JSON.stringify(roll.rates)}::jsonb, ${who.name}, ${roll.id})
+          RETURNING id`);
+        suppId = Number((ins.rows[0] as any).id);
+        await log(tx, suppId, "created", who.name, `supplementary roll for staff held out of roll #${roll.id}`);
+      }
+      const sno = Number(((await tx.execute(sql`SELECT COALESCE(MAX(sno), 0) + 1 AS n FROM wage_roll_lines WHERE roll_id = ${suppId}`)).rows[0] as any).n);
+      // the supplementary roll's own rates (revenue stamp etc.) apply to the moved line
+      const supp = (await tx.execute(sql`SELECT rates FROM wage_rolls WHERE id = ${suppId}`)).rows[0] as any;
+      await tx.execute(sql`UPDATE wage_roll_lines SET roll_id = ${suppId}, sno = ${sno} WHERE id = ${line.id}`);
+      await stampRoll(tx, suppId, supp.rates?.stamp ?? null);
+      await tx.execute(sql`
+        UPDATE wage_roll_lines l SET sno = x.n FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY sno, id) AS n FROM wage_roll_lines WHERE roll_id = ${roll.id}) x
+        WHERE l.id = x.id`);
+      await saveTotals(tx, roll.id);
+      await log(tx, roll.id, "held", who.name, `${line.epid} held, moved to the supplementary roll #${suppId}: ${reason}`);
+      await log(tx, suppId, "held", who.name, `${line.epid} held from roll #${roll.id}: ${reason}`);
+    });
+    res.json({ id: roll.id, supplementaryId: suppId });
+  }));
+
+  // Put a held employee back in the main roll (both rolls draft); an empty supplementary roll is removed
+  app.post(`${base}/rolls/:id/lines/:lineId/unhold`, wrap(async (req, res) => {
+    const got = await rollFor(req, res);
+    if (!got) return;
+    const { roll, who } = got;
+    if (roll.kind !== "supplementary") return res.status(409).json({ message: "Only a line of a supplementary roll can be moved back." });
+    if (roll.status !== "draft") return res.status(409).json({ message: "Only a draft roll can be changed. Reopen it first." });
+    const line = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE id = ${int(req.params.lineId)} AND roll_id = ${roll.id}`)).rows[0] as any;
+    if (!line) return res.status(404).json({ message: "Line not found" });
+    const main = (await db.execute(sql`
+      SELECT id, status, rates FROM wage_rolls WHERE kind = 'main' AND department_id = ${roll.department_id} AND section = ${roll.section}
+        AND COALESCE(fund_code, '') = ${String(roll.fund_code ?? "")} AND month = ${roll.month} AND year = ${roll.year}`)).rows[0] as any;
+    if (!main) return res.status(404).json({ message: "The main roll of this fund and month is not there." });
+    if (main.status !== "draft") return res.status(409).json({ message: `The main roll is ${main.status}; pay this employee in the supplementary roll (or reopen the main roll first).` });
+    let removed = false;
+    await db.transaction(async (tx) => {
+      const sno = Number(((await tx.execute(sql`SELECT COALESCE(MAX(sno), 0) + 1 AS n FROM wage_roll_lines WHERE roll_id = ${main.id}`)).rows[0] as any).n);
+      await tx.execute(sql`UPDATE wage_roll_lines SET roll_id = ${main.id}, sno = ${sno} WHERE id = ${line.id}`);
+      await stampRoll(tx, Number(main.id), main.rates?.stamp ?? null);
+      await log(tx, Number(main.id), "unheld", who.name, `${line.epid} back from the supplementary roll #${roll.id}`);
+      const left = Number(((await tx.execute(sql`SELECT COUNT(*)::int AS n FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows[0] as any).n);
+      if (left === 0) {
+        await tx.execute(sql`DELETE FROM wage_rolls WHERE id = ${roll.id}`);
+        await log(tx, roll.id, "deleted", who.name, "no employee left (moved back to the main roll)");
+        removed = true;
+      } else {
+        await saveTotals(tx, roll.id);
+        await log(tx, roll.id, "unheld", who.name, `${line.epid} moved back to the main roll #${main.id}`);
+      }
+    });
+    res.json({ id: roll.id, mainId: Number(main.id), removed });
+  }));
+
+  // Revenue stamp switch of the section (₹1 on a payment above ₹5,000). Applied at once to the month's rolls whose
+  // pay slips are not released (draft, finalised and passed — the page number stays; logged); released rolls never change.
+  // New and rebuilt rolls follow the switch.
+  app.put(`${base}/revenue-stamp`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.body?.section);
+    if (!who) return;
+    const on = req.body?.on === true;
+    const month = int(req.body?.month), year = int(req.body?.year);
+    if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
+    const all = await stampSwitches();
+    all[who.section] = { on, by: who.name, at: new Date().toISOString() };
+    await writeSetting("wage_revenue_stamp", all);
+    const rolls = (await db.execute(sql`
+      SELECT id, rates FROM wage_rolls WHERE section = ${who.section} AND month = ${month} AND year = ${year} AND released_at IS NULL
+      ORDER BY id`)).rows as any[];
+    let changedLines = 0, changedRolls = 0;
+    for (const r of rolls) {
+      await db.transaction(async (tx) => {
+        const n = await stampRoll(tx, Number(r.id), on ? REVENUE_STAMP : null);
+        if (n) {
+          changedLines += n; changedRolls++;
+          await log(tx, Number(r.id), "revenue_stamp", who.name, `Revenue stamp ₹${REVENUE_STAMP.amount} (payment above ₹${REVENUE_STAMP.above}) switched ${on ? "on" : "off"}: ${n} employee(s)`);
+        }
+      });
+    }
+    console.log(`[WagePayroll] revenue stamp ${on ? "on" : "off"} for ${who.section} by ${who.name}: ${changedRolls} roll(s), ${changedLines} line(s) of ${month}/${year}`);
+    res.json({ on, rolls: changedRolls, lines: changedLines });
   }));
 
   // Head / code on the roll (draft only)
@@ -910,8 +1060,17 @@ export function registerWagePayrollRoutes(app: Express) {
   // Rebuild a draft from the current attendance, employee records (rate, EPF / ESI / MAS, UAN, bank), fund and rates.
   // Days changed by hand with a reason are kept for employees still in the attendance.
   async function rebuildDraft(roll: any, by: string) {
-    const rates = await ratesFor(roll.month, roll.year);
-    const built = await buildLines(roll.department_id, roll.section, String(roll.fund_code || ""), roll.month, roll.year, rates);
+    const rates = await ratesFor(roll.month, roll.year, roll.section);
+    let built = await buildLines(roll.department_id, roll.section, String(roll.fund_code || ""), roll.month, roll.year, rates);
+    if (roll.kind === "supplementary") {
+      // only the staff held in this roll (their attendance, rate and records as they are now)
+      const own = new Set(((await db.execute(sql`SELECT employee_id FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[]).map((x) => Number(x.employee_id)));
+      built = built.filter((l) => own.has(Number(l.employee_id)));
+    } else {
+      const held = await heldIds(roll.section, roll.month, roll.year);
+      built = built.filter((l) => !held.has(Number(l.employee_id)));
+    }
+    built = built.map((l, i): LineRow => ({ ...l, sno: i + 1 }));
     if (!built.length) throw Object.assign(new Error("No received attendance for this roll now (report cancelled or moved?), so the roll is left as it was."), { status: 400 });
     const old = new Map(((await db.execute(sql`
       SELECT employee_id, days, attendance_days, adjust_reason FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[])
@@ -937,7 +1096,7 @@ export function registerWagePayrollRoutes(app: Express) {
       await insertLines(tx, roll.id, lines);
       await saveTotals(tx, roll.id);
       await log(tx, roll.id, "rebuilt", by, `${lines.length} employee(s)${kept ? `, ${kept} manual day change(s) kept` : ""}`);
-      await takeFromOtherDrafts(tx, roll, lines.map((l) => Number(l.employee_id)), by);
+      if (roll.kind !== "supplementary") await takeFromOtherDrafts(tx, roll, lines.map((l) => Number(l.employee_id)), by);
     });
     const after = Number(((await db.execute(sql`SELECT COALESCE((totals->>'net')::numeric, 0) AS n FROM wage_rolls WHERE id = ${roll.id}`)).rows[0] as any)?.n) || 0;
     return { employees: lines.length, before: old.size, kept, netBefore: before, netAfter: after };
@@ -972,13 +1131,15 @@ export function registerWagePayrollRoutes(app: Express) {
     const onAnyRoll = new Set(((await db.execute(sql`
       SELECT DISTINCT l.employee_id FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
       WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year}`)).rows as any[]).map((r) => Number(r.employee_id)));
-    const rates = await ratesFor(month, year);
+    const rates = await ratesFor(month, year, who.section);
+    const held = await heldIds(who.section, month, year);
     const norm = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
     const inrText = (v: unknown) => `₹${(Math.round((Number(v) || 0) * 100) / 100).toLocaleString("en-IN")}`;
     const rateText = (l: any) => Number(l.monthly_fixed) > 0 ? `${inrText(l.monthly_fixed)} p.m.` : `${inrText((Number(l.basic) || 0) + (Number(l.vda) || 0))}/day`;
     const out: any[] = [];
     for (const roll of rolls) {
-      const now = await buildLines(roll.department_id, roll.section, String(roll.fund_code || ""), month, year, rates);
+      const now = (await buildLines(roll.department_id, roll.section, String(roll.fund_code || ""), month, year, rates))
+        .filter((l) => !held.has(Number(l.employee_id)));
       const nowBy = new Map(now.map((l) => [Number(l.employee_id), l]));
       const old = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id} ORDER BY sno`)).rows as any[];
       const items: Array<{ epid: string; name: string; what: string[] }> = [];
@@ -1011,7 +1172,7 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
     const drafts = (await db.execute(sql`
       SELECT * FROM wage_rolls WHERE section = ${who.section} AND month = ${month} AND year = ${year}
-        AND kind = 'main' AND status = 'draft' ORDER BY id`)).rows as any[];
+        AND status = 'draft' ORDER BY (kind = 'main') DESC, id`)).rows as any[];
     const out: any[] = [];
     for (const roll of drafts) {
       try { out.push({ id: Number(roll.id), code: roll.payment_code || roll.fund_code || "", ...(await rebuildDraft(roll, who.name)) }); }
@@ -1047,8 +1208,8 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!got) return;
     const { roll, who } = got;
     if (roll.status !== "finalised" && roll.status !== "passed") return res.status(409).json({ message: "Only a finalised or passed roll can be reopened." });
-    if (roll.status === "passed" && await slipsReleased(roll.section, Number(roll.month), Number(roll.year))) {
-      return res.status(409).json({ message: "The pay slips of this month are released. Withdraw them first (Payroll → Cheques & pay slip release), then reopen." });
+    if (roll.status === "passed" && roll.released_at) {
+      return res.status(409).json({ message: `The pay slips of this roll are released (batch ${roll.pay_batch ?? 1}). Withdraw that batch first (Payroll → Cheques & pay slip release), then reopen.` });
     }
     const reason = String(req.body?.reason ?? "").trim().slice(0, 200);
     if (!reason) return res.status(400).json({ message: "Give the reason for reopening." });
@@ -1122,11 +1283,12 @@ export function registerWagePayrollRoutes(app: Express) {
       departmentName: roll.department_name || "", sectionLabel: sectionLabel(roll.section),
       month: roll.month, year: roll.year, headName: roll.head_name || "", paymentCode: roll.payment_code || "",
       status: roll.status, pageNo: roll.page_no, passedOn: roll.passed_on ? isoDate(roll.passed_on) : null,
-      printedAt: nowIst(), totals: { ...totalsOf(lines) } as any,
+      printedAt: nowIst(), totals: { ...totalsOf(lines) } as any, supplementary: roll.kind === "supplementary",
     }, lines.map((l) => ({
       sno: l.sno, epid: l.epid, name: l.name, designation: l.designation, basic: Number(l.basic), vda: Number(l.vda),
       monthlyFixed: l.monthly_fixed == null ? null : Number(l.monthly_fixed),
-      days: Number(l.days), gross: l.gross, epf: l.epf, esi: l.esi, mas: l.mas, net: l.net,
+      days: Number(l.days), gross: l.gross, epf: l.epf, esi: l.esi, mas: l.mas, revStamp: Number(l.rev_stamp) || 0, net: l.net,
+      erEpf: Number(l.er_epf_total) || 0, erEsi: Number(l.er_esi) || 0,
     })));
     sendPdf(res, bytes, `muster-roll-${roll.payment_code || roll.id}-${roll.year}-${String(roll.month).padStart(2, "0")}.pdf`, req.query.download === "1");
   }));
@@ -1150,22 +1312,59 @@ export function registerWagePayrollRoutes(app: Express) {
     sendPdf(res, await merged.save(), `wage-slips-${roll.payment_code || roll.id}-${roll.year}-${String(roll.month).padStart(2, "0")}.pdf`, req.query.download === "1");
   }));
 
-  // ── Monthly section files (passed rolls of the month) ────────────────────
-  const monthLines = async (section: FundSection, month: number, year: number) => (await db.execute(sql`
-    SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name, ${LINE_IDS},
-           w.head_name, w.payment_code, w.status, w.page_no, d.name AS department_name
-    FROM wage_roll_lines l
-    JOIN wage_rolls w ON w.id = l.roll_id
-    LEFT JOIN departments d ON d.id = w.department_id
-    LEFT JOIN employees e ON e.id = l.employee_id
-    ${LINE_IDS_JOIN}
-    WHERE w.section = ${section} AND w.month = ${month} AND w.year = ${year} AND w.status = 'passed'
-    ORDER BY d.name, l.sno, l.id`)).rows as any[];
+  // ── Payment batches ───────────────────────────────────────────────────────
+  // The passed rolls released together form a batch (1, 2, ...). Rolls passed after a release wait in the next
+  // batch, with their own cheques, files and release — so late departments and held staff are paid the same month.
+  type BatchSel = { kind: "all" } | { kind: "released"; no: number } | { kind: "pending"; no: number };
+  const batchCode = (n: number) => (n > 1 ? `#${n}` : ""); // wage_cheques.payment_code of a batch's branch cheques
+  const batchesOf = async (section: FundSection, month: number, year: number) => {
+    const rows = (await db.execute(sql`
+      SELECT pay_batch, MIN(released_at)::text AS released_at, MIN(released_by) AS released_by, COUNT(*)::int AS rolls
+      FROM wage_rolls WHERE section = ${section} AND month = ${month} AND year = ${year} AND status = 'passed'
+      GROUP BY pay_batch ORDER BY pay_batch NULLS LAST`)).rows as any[];
+    const released = rows.filter((r) => r.pay_batch != null)
+      .map((r) => ({ no: Number(r.pay_batch), releasedAt: r.released_at, releasedBy: r.released_by, rolls: Number(r.rolls) }));
+    const next = released.reduce((m, b) => Math.max(m, b.no), 0) + 1;
+    const pendingRolls = Number(rows.find((r) => r.pay_batch == null)?.rolls || 0);
+    return { released, next, pendingRolls };
+  };
+  /** ?batch= / body.batch: "all" (or nothing) = the whole month; a number = that batch (the next one = not released yet) */
+  const batchSel = async (section: FundSection, month: number, year: number, v: unknown): Promise<BatchSel> => {
+    const n = int(v);
+    if (!Number.isInteger(n) || n < 1) return { kind: "all" };
+    const b = await batchesOf(section, month, year);
+    if (b.released.some((x) => x.no === n)) return { kind: "released", no: n };
+    return { kind: "pending", no: b.next };
+  };
+  /** The batch shown first: the one waiting for release, else the last released */
+  const defaultBatch = async (section: FundSection, month: number, year: number): Promise<BatchSel> => {
+    const b = await batchesOf(section, month, year);
+    if (b.pendingRolls > 0 || !b.released.length) return { kind: "pending", no: b.next };
+    return { kind: "released", no: b.released[b.released.length - 1].no };
+  };
+
+  // ── Monthly section files (passed rolls of the month, or of one batch) ────
+  const monthLines = async (section: FundSection, month: number, year: number, sel: BatchSel = { kind: "all" }) => {
+    const next = (await batchesOf(section, month, year)).next;
+    const cond = sel.kind === "released" ? sql`AND w.pay_batch = ${sel.no}` : sel.kind === "pending" ? sql`AND w.pay_batch IS NULL` : sql``;
+    return ((await db.execute(sql`
+      SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name, ${LINE_IDS},
+             w.head_name, w.payment_code, w.status, w.page_no, w.kind AS roll_kind, COALESCE(w.pay_batch, ${next}) AS batch_no,
+             d.name AS department_name
+      FROM wage_roll_lines l
+      JOIN wage_rolls w ON w.id = l.roll_id
+      LEFT JOIN departments d ON d.id = w.department_id
+      LEFT JOIN employees e ON e.id = l.employee_id
+      ${LINE_IDS_JOIN}
+      WHERE w.section = ${section} AND w.month = ${month} AND w.year = ${year} AND w.status = 'passed' ${cond}
+      ORDER BY d.name, l.sno, l.id`)).rows as any[]);
+  };
 
   type FundPart = { paymentCode: string; headName: string; accounts: number; amount: number };
   type ChequeGroup = {
     bankName: string; branch: string; ifsc: string; key: string; lines: any[]; total: number; funds: FundPart[];
     missingBank: boolean; chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
+    batch: number; chequeAmount: number | null; // the amount when the cheque was entered
   };
   /**
    * Passed lines grouped per bank + branch name (IFSC only when no branch name): ONE cheque each, paid from the
@@ -1174,7 +1373,7 @@ export function registerWagePayrollRoutes(app: Express) {
    */
   const byBranch = async (section: FundSection, month: number, year: number, lines: any[]): Promise<ChequeGroup[]> => {
     const cheques = (await db.execute(sql`
-      SELECT payment_code, ifsc, cheque_no, cheque_date::text AS cheque_date, updated_by, updated_at::text AS updated_at
+      SELECT payment_code, ifsc, cheque_no, cheque_date::text AS cheque_date, updated_by, updated_at::text AS updated_at, amount
       FROM wage_cheques WHERE section = ${section} AND month = ${month} AND year = ${year}`)).rows as any[];
     const groups = new Map<string, ChequeGroup>();
     for (const l of lines) {
@@ -1182,11 +1381,12 @@ export function registerWagePayrollRoutes(app: Express) {
       const ifsc = String(l.ifsc || "").trim().toUpperCase();
       const bk = branchKeyOf(l);
       const ok = !!bk && !!String(l.bank_account || "").trim();
-      const key = ok ? bk : "~missing";
+      const batch = Number(l.batch_no) || 1;
+      const key = `${batch}|${ok ? bk : "~missing"}`;
       const g = groups.get(key) || {
         bankName: ok ? String(l.bank_name || "").trim() : "", branch: ok ? String(l.bank_branch || "").trim() : "",
         ifsc: ok ? ifsc : "", key: ok ? bk : "", lines: [], total: 0, funds: [], missingBank: !ok,
-        chequeNo: null, chequeDate: null, chequeBy: null, chequeAt: null,
+        chequeNo: null, chequeDate: null, chequeBy: null, chequeAt: null, batch, chequeAmount: null,
       };
       if (ok && !g.branch && l.bank_branch) g.branch = String(l.bank_branch).trim();
       if (ok && !g.bankName && l.bank_name) g.bankName = String(l.bank_name).trim();
@@ -1202,17 +1402,26 @@ export function registerWagePayrollRoutes(app: Express) {
       g.funds.sort((x, y) => x.paymentCode.localeCompare(y.paymentCode));
       if (g.missingBank) continue;
       const keys = new Set([g.key, g.ifsc].filter(Boolean));
-      // the branch cheque; else (saved before one cheque per branch) the per-fund cheques when they are one and the same
-      let c = cheques.find((x) => x.payment_code === "" && x.ifsc === g.key) ?? cheques.find((x) => x.payment_code === "" && keys.has(x.ifsc));
-      if (!c) {
+      const code = batchCode(g.batch);
+      // the branch cheque of the batch; else (batch 1, saved before one cheque per branch) the per-fund cheques when they are one and the same
+      let c = cheques.find((x) => x.payment_code === code && x.ifsc === g.key) ?? cheques.find((x) => x.payment_code === code && keys.has(x.ifsc));
+      if (!c && g.batch === 1) {
         const old = g.funds.map((f) => cheques.find((x) => x.payment_code === f.paymentCode && x.ifsc === g.key)
           ?? cheques.find((x) => x.payment_code === f.paymentCode && keys.has(x.ifsc)));
         if (old.every(Boolean) && new Set(old.map((x) => `${x.cheque_no}|${x.cheque_date}`)).size === 1) c = old[0];
       }
-      if (c) { g.chequeNo = c.cheque_no; g.chequeDate = c.cheque_date; g.chequeBy = c.updated_by; g.chequeAt = c.updated_at; }
+      if (c) {
+        g.chequeNo = c.cheque_no; g.chequeDate = c.cheque_date; g.chequeBy = c.updated_by; g.chequeAt = c.updated_at;
+        g.chequeAmount = c.amount == null ? null : Number(c.amount);
+      }
     }
-    return [...groups.values()].sort((x, y) =>
+    return [...groups.values()].sort((x, y) => x.batch - y.batch ||
       Number(x.missingBank) - Number(y.missingBank) || `${x.bankName} ${x.branch}`.localeCompare(`${y.bankName} ${y.branch}`));
+  };
+  // " — batch 2" when the file holds more than one batch
+  const batchTag = (groups: ChequeGroup[]) => {
+    const multi = new Set(groups.map((g) => g.batch)).size > 1;
+    return (g: ChequeGroup) => (multi ? ` - batch ${g.batch}` : "");
   };
   const branchLabel = (g: { bankName: string; branch: string; ifsc: string; missingBank: boolean }) =>
     g.missingBank ? "Bank details missing" : [g.bankName, g.branch].filter(Boolean).join(", ") + (g.ifsc ? ` (${g.ifsc})` : "");
@@ -1250,8 +1459,8 @@ export function registerWagePayrollRoutes(app: Express) {
         "Monthly Fixed": fixed > 0 ? fixed : "",
         "Basic / day": Number(l.basic), "VDA / day": Number(l.vda), "Days": days,
         "Basic": basicAmt, "VDA": Number(l.gross) - basicAmt, "Gross Wages": Number(l.gross),
-        "EPF (12%)": Number(l.epf), "ESI (0.75%)": Number(l.esi), "MAS": Number(l.mas),
-        "Total Deductions": Number(l.epf) + Number(l.esi) + Number(l.mas), "Net Payable": Number(l.net),
+        "EPF (12%)": Number(l.epf), "ESI (0.75%)": Number(l.esi), "MAS": Number(l.mas), "Revenue Stamp": Number(l.rev_stamp) || 0,
+        "Total Deductions": Number(l.epf) + Number(l.esi) + Number(l.mas) + (Number(l.rev_stamp) || 0), "Net Payable": Number(l.net),
         "Employer EPS 8.33%": Number(l.er_eps), "Employer EPF 3.67%": Number(l.er_epf), "EDLI 0.5%": Number(l.er_edli),
         "EPF Admin 0.5%": Number(l.er_admin), "Employer EPF Total": Number(l.er_epf_total), "Employer ESI 3.25%": Number(l.er_esi),
         "Total Cost (Gross + Employer share)": Number(l.gross) + Number(l.er_epf_total) + Number(l.er_esi),
@@ -1259,7 +1468,7 @@ export function registerWagePayrollRoutes(app: Express) {
         "Bank": l.bank_name || "", "Branch": l.bank_branch || "", "A/c No.": l.bank_account || "", "IFSC": l.ifsc || "",
       };
     });
-    const SUM = ["Days", "Basic", "VDA", "Gross Wages", "EPF (12%)", "ESI (0.75%)", "MAS", "Total Deductions", "Net Payable",
+    const SUM = ["Days", "Basic", "VDA", "Gross Wages", "EPF (12%)", "ESI (0.75%)", "MAS", "Revenue Stamp", "Total Deductions", "Net Payable",
       "Employer EPS 8.33%", "Employer EPF 3.67%", "EDLI 0.5%", "EPF Admin 0.5%", "Employer EPF Total", "Employer ESI 3.25%",
       "Total Cost (Gross + Employer share)"];
     const total = (list: any[]) => Object.fromEntries(SUM.map((k) => [k, list.reduce((s, r) => s + (Number(r[k]) || 0), 0)]));
@@ -1294,19 +1503,24 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!who) return null;
     const month = int(req.query.month), year = int(req.query.year);
     if (!validMonth(month, year)) { res.status(400).json({ message: "Choose a month" }); return null; }
-    return { who, month, year, tag: `${sectionLabel(who.section).split(" ")[0].toLowerCase()}-${year}-${String(month).padStart(2, "0")}` };
+    const sel = await batchSel(who.section, month, year, req.query.batch);
+    const tag = `${sectionLabel(who.section).split(" ")[0].toLowerCase()}-${year}-${String(month).padStart(2, "0")}${sel.kind === "all" ? "" : `-batch${sel.no}`}`;
+    return { who, month, year, sel, tag };
   };
 
   // What the files will contain, and what is missing (shown before downloading)
   app.get(`${base}/exports/summary`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
     const rolls = await db.execute(sql`
       SELECT status, COUNT(*)::int AS n FROM wage_rolls
       WHERE section = ${a.who.section} AND month = ${a.month} AND year = ${a.year} GROUP BY status`);
+    const b = await batchesOf(a.who.section, a.month, a.year);
     res.json({
       rolls: Object.fromEntries((rolls.rows as any[]).map((r) => [r.status, r.n])),
+      batch: a.sel.kind === "all" ? null : a.sel.no,
+      batches: { released: b.released, next: b.next, pendingRolls: b.pendingRolls },
       employees: lines.length, totals: totalsOf(lines),
       epfMembers: lines.filter((l) => l.epf_on && l.epf > 0).length,
       esiMembers: lines.filter((l) => l.esi_on && l.esi > 0).length,
@@ -1325,7 +1539,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/bank.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const groups = await byBranch(a.who.section, a.month, a.year, lines);
     const row = (l: any, i: number) => ({
@@ -1335,8 +1549,9 @@ export function registerWagePayrollRoutes(app: Express) {
     });
     const withTotal = (rows: any[], total: number) => [...rows, { "Name": "TOTAL", "Net Payable (Rs.)": total }];
     // 1. one line per bank branch = one cheque; 2. one sheet per cheque; 3. everything
+    const tagOf = batchTag(groups);
     const summary = groups.map((g, i) => ({
-      "S.No.": i + 1, "Bank / Branch": branchLabel(g), "IFSC": g.ifsc,
+      "S.No.": i + 1, "Bank / Branch": branchLabel(g) + tagOf(g), "IFSC": g.ifsc,
       "Funds (Payment Codes)": g.funds.map((f) => f.paymentCode || "-").join(", "),
       "Accounts": g.lines.length, "Cheque amount (Rs.)": g.total,
       "Cheque No.": g.missingBank ? "— (bank details missing)" : g.chequeNo || "", "Cheque Date": g.chequeDate ? fmtDmy(g.chequeDate) : "",
@@ -1344,7 +1559,7 @@ export function registerWagePayrollRoutes(app: Express) {
     summary.push({ "Bank / Branch": "TOTAL", "Accounts": lines.length, "Cheque amount (Rs.)": lines.reduce((s, l) => s + Number(l.net), 0) } as any);
     const used = new Set<string>(["Branch summary", "All employees"]);
     const sheetName = (g: any) => {
-      let n = sheetSafe(g.missingBank ? "Bank details missing" : `${g.bankName} ${g.branch || g.ifsc}`).slice(0, 28);
+      let n = sheetSafe((g.missingBank ? "Bank details missing" : `${g.bankName} ${g.branch || g.ifsc}`) + tagOf(g).replace(" - batch ", " B")).slice(0, 28);
       let k = 2; const base0 = n;
       while (used.has(n)) n = `${base0.slice(0, 27)} ${k++}`;
       used.add(n);
@@ -1361,7 +1576,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/bank-advice.pdf`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const bytes = await buildBankAdvicePdf(
       { sectionLabel: sectionLabel(a.who.section), month: a.month, year: a.year, printedAt: nowIst() },
@@ -1380,7 +1595,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/cashbook.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const groups = await byBranch(a.who.section, a.month, a.year, lines);
     const funds = new Map<string, { code: string; head: string; amount: number; cheques: string[]; dates: string[]; missing: boolean }>();
@@ -1408,11 +1623,12 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/bankwise.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const groups = (await byBranch(a.who.section, a.month, a.year, lines)).filter((g) => !g.missingBank);
     if (!groups.length) return res.status(404).json({ message: "No employee with bank details in the rolls passed this month." });
     const used = new Set<string>();
+    const tagOf = batchTag(groups);
     const sheets = groups.map((g) => {
       const aoa: any[][] = [
         ["To,"],
@@ -1433,7 +1649,7 @@ export function registerWagePayrollRoutes(app: Express) {
         if (c && typeof c === "object") ws[XLSX.utils.encode_cell({ r: ri, c: ci })] = { t: "s", v: c.v };
       }));
       ws["!cols"] = [{ wch: 7 }, { wch: 10 }, { wch: 34 }, { wch: 22 }, { wch: 14 }];
-      let n = sheetSafe(`${g.bankName} ${g.branch || g.ifsc}`).slice(0, 28), k = 2;
+      let n = sheetSafe(`${g.bankName} ${g.branch || g.ifsc}${tagOf(g).replace(" - batch ", " B")}`).slice(0, 28), k = 2;
       const b0 = n;
       while (used.has(n)) n = `${b0.slice(0, 26)} ${k++}`;
       used.add(n);
@@ -1442,33 +1658,48 @@ export function registerWagePayrollRoutes(app: Express) {
     sendXlsx(res, sheets, `bank-wise-${a.tag}.xlsx`);
   }));
 
-  // ── Cheques (one per bank branch, from the AMU Deposit account) and pay-slip release ──
-  const chequeState = async (section: FundSection, month: number, year: number) => {
-    const lines = await monthLines(section, month, year);
+  // ── Cheques (one per bank branch and batch, from the AMU Deposit account) and pay-slip release ──
+  const chequeState = async (section: FundSection, month: number, year: number, want?: BatchSel) => {
+    const b = await batchesOf(section, month, year);
+    const sel: BatchSel = want && want.kind !== "all" ? want : await defaultBatch(section, month, year);
+    const lines = await monthLines(section, month, year, sel);
     const groups = await byBranch(section, month, year, lines);
     const payable = groups.filter((g) => !g.missingBank);
     const pending = payable.filter((g) => !g.chequeNo || !g.chequeDate).length;
-    const release = await releaseOf(section, month, year);
+    // a cheque entered before the batch's amount changed (roll reopened, revenue stamp switched): enter / confirm it again
+    const changed = payable.filter((g) => g.chequeNo && g.chequeAmount != null && g.chequeAmount !== g.total).length;
+    const isPending = sel.kind === "pending";
+    const rel = !isPending && sel.kind === "released" ? b.released.find((x) => x.no === sel.no) : null;
     return {
+      batch: sel.kind === "all" ? b.next : sel.no,
+      batches: [
+        ...b.released.map((x) => ({ no: x.no, released: true, releasedAt: x.releasedAt, releasedBy: x.releasedBy, rolls: x.rolls })),
+        ...(b.pendingRolls > 0 || !b.released.length ? [{ no: b.next, released: false, releasedAt: null, releasedBy: null, rolls: b.pendingRolls }] : []),
+      ],
       groups: groups.map((g) => ({
         bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, branchKey: g.key, funds: g.funds,
         accounts: g.lines.length, amount: g.total, missingBank: g.missingBank,
         employees: g.missingBank ? g.lines.map((l) => ({ epid: l.epid, name: l.name })) : undefined,
         chequeNo: g.chequeNo, chequeDate: g.chequeDate, chequeBy: g.chequeBy, chequeAt: g.chequeAt,
+        chequeAmount: g.chequeAmount, amountChanged: !!g.chequeNo && g.chequeAmount != null && g.chequeAmount !== g.total,
       })),
-      passedEmployees: lines.length, pendingCheques: pending,
-      canRelease: lines.length > 0 && payable.length > 0 && pending === 0,
-      release,
+      passedEmployees: lines.length, pendingCheques: pending, changedCheques: changed,
+      canRelease: isPending && lines.length > 0 && payable.length > 0 && pending === 0 && changed === 0,
+      // withdraw: only the last released batch
+      canWithdraw: !!rel && rel.no === Math.max(...b.released.map((x) => x.no)),
+      release: rel ? { released: true, releasedAt: rel.releasedAt, releasedBy: rel.releasedBy } : { released: false, releasedAt: null, releasedBy: null },
+      rollIds: [...new Set(lines.map((l) => Number(l.roll_id)))],
     };
   };
 
   app.get(`${base}/exports/cheques`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    res.json(await chequeState(a.who.section, a.month, a.year));
+    const { rollIds, ...state } = await chequeState(a.who.section, a.month, a.year, a.sel);
+    res.json(state);
   }));
 
-  // Enter / change the cheque of one bank branch (stored with payment_code '' = the whole branch)
+  // Enter / change the cheque of one bank branch of a batch (payment_code '' = batch 1, '#2' = batch 2, ...)
   app.put(`${base}/exports/cheques`, wrap(async (req, res) => {
     const who = await actor(req, res, req.body?.section);
     if (!who) return;
@@ -1480,49 +1711,72 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
     if (!/^[A-Z0-9/-]{1,20}$/.test(chequeNo)) return res.status(400).json({ message: "Enter the cheque number (up to 20 letters / digits)." });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(chequeDate) || isNaN(Date.parse(chequeDate))) return res.status(400).json({ message: "Enter the cheque date." });
-    const groups = await byBranch(who.section, month, year, await monthLines(who.section, month, year));
+    const sel = req.body?.batch == null ? await defaultBatch(who.section, month, year) : await batchSel(who.section, month, year, req.body.batch);
+    if (sel.kind === "all") return res.status(400).json({ message: "Choose the batch." });
+    const groups = await byBranch(who.section, month, year, await monthLines(who.section, month, year, sel));
     const g = groups.find((x) => !x.missingBank && x.key === branchKey);
-    if (!g) return res.status(404).json({ message: "No passed payment for this bank branch in this month." });
+    if (!g) return res.status(404).json({ message: "No passed payment for this bank branch in this batch." });
     await db.execute(sql`
       INSERT INTO wage_cheques (section, month, year, payment_code, ifsc, bank_name, branch, cheque_no, cheque_date, amount, accounts, updated_by, updated_at)
-      VALUES (${who.section}, ${month}, ${year}, '', ${g.key}, ${g.bankName || null}, ${g.branch || null}, ${chequeNo}, ${chequeDate},
+      VALUES (${who.section}, ${month}, ${year}, ${batchCode(sel.no)}, ${g.key}, ${g.bankName || null}, ${g.branch || null}, ${chequeNo}, ${chequeDate},
         ${g.total}, ${g.lines.length}, ${who.name}, NOW())
       ON CONFLICT (section, year, month, payment_code, ifsc) DO UPDATE SET cheque_no = EXCLUDED.cheque_no, cheque_date = EXCLUDED.cheque_date,
         amount = EXCLUDED.amount, accounts = EXCLUDED.accounts, bank_name = EXCLUDED.bank_name, branch = EXCLUDED.branch,
         updated_by = EXCLUDED.updated_by, updated_at = NOW()`);
-    console.log(`[WagePayroll] cheque ${chequeNo} (${chequeDate}) for ${g.key} ${month}/${year} by ${who.name}`);
-    res.json(await chequeState(who.section, month, year));
+    console.log(`[WagePayroll] cheque ${chequeNo} (${chequeDate}) for ${g.key} ${month}/${year} batch ${sel.no} by ${who.name}`);
+    const { rollIds, ...state } = await chequeState(who.section, month, year, sel);
+    res.json(state);
   }));
 
-  // Release (or withdraw) the month's pay slips for employees — only when every cheque is entered
+  // Release the batch waiting for release (pay slips visible to its employees; its rolls are locked), or withdraw the
+  // last released batch. Rolls passed later go into the next batch.
   app.post(`${base}/exports/release`, wrap(async (req, res) => {
     const who = await actor(req, res, req.body?.section);
     if (!who) return;
     const month = int(req.body?.month), year = int(req.body?.year);
     if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
+    const b = await batchesOf(who.section, month, year);
     if (req.body?.release === false) {
-      await db.execute(sql`DELETE FROM wage_slip_release WHERE section = ${who.section} AND month = ${month} AND year = ${year}`);
-      console.log(`[WagePayroll] pay slips of ${who.section} ${month}/${year} withdrawn by ${who.name}`);
-      return res.json(await chequeState(who.section, month, year));
+      const last = b.released[b.released.length - 1];
+      const n = req.body?.batch == null ? last?.no : int(req.body.batch);
+      if (!last || n !== last.no) return res.status(409).json({ message: "Only the last released batch can be withdrawn." });
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`UPDATE wage_rolls SET pay_batch = NULL, released_at = NULL, released_by = NULL
+          WHERE section = ${who.section} AND month = ${month} AND year = ${year} AND pay_batch = ${n}`);
+        if (b.released.length === 1) await tx.execute(sql`DELETE FROM wage_slip_release WHERE section = ${who.section} AND month = ${month} AND year = ${year}`);
+      });
+      console.log(`[WagePayroll] pay slips of ${who.section} ${month}/${year} batch ${n} withdrawn by ${who.name}`);
+      const { rollIds, ...state } = await chequeState(who.section, month, year, { kind: "pending", no: n });
+      return res.json(state);
     }
-    const state = await chequeState(who.section, month, year);
+    const sel: BatchSel = { kind: "pending", no: b.next };
+    const state = await chequeState(who.section, month, year, sel);
     if (!state.canRelease) {
       return res.status(400).json({ message: state.passedEmployees === 0
-        ? "No roll has been passed for payment this month."
-        : `Enter the cheque number and date for every bank branch first (${state.pendingCheques} pending).` });
+        ? "No roll is waiting for release this month (pass a roll first)."
+        : state.changedCheques > 0
+          ? `The amount of ${state.changedCheques} cheque(s) changed after it was entered. Check and save those cheques again.`
+          : `Enter the cheque number and date for every bank branch first (${state.pendingCheques} pending).` });
     }
-    await db.execute(sql`
-      INSERT INTO wage_slip_release (section, month, year, released_by) VALUES (${who.section}, ${month}, ${year}, ${who.name})
-      ON CONFLICT (section, year, month) DO UPDATE SET released_by = EXCLUDED.released_by, released_at = NOW()`);
-    console.log(`[WagePayroll] pay slips of ${who.section} ${month}/${year} released by ${who.name}`);
-    res.json(await chequeState(who.section, month, year));
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`
+        UPDATE wage_rolls SET pay_batch = ${b.next}, released_at = NOW(), released_by = ${who.name}
+        WHERE id IN (${sql.join(state.rollIds.map((i) => sql`${i}`), sql`, `)}) AND status = 'passed' AND pay_batch IS NULL`);
+      await tx.execute(sql`
+        INSERT INTO wage_slip_release (section, month, year, released_by) VALUES (${who.section}, ${month}, ${year}, ${who.name})
+        ON CONFLICT (section, year, month) DO NOTHING`);
+      for (const id of state.rollIds) await log(tx, id, "released", who.name, `pay slips released, batch ${b.next}`);
+    });
+    console.log(`[WagePayroll] pay slips of ${who.section} ${month}/${year} batch ${b.next} released by ${who.name}`);
+    const { rollIds, ...after } = await chequeState(who.section, month, year, { kind: "released", no: b.next });
+    res.json(after);
   }));
 
   // EPF ECR (EPFO Unified Portal text format, one member per line)
   app.get(`${base}/exports/ecr.txt`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = (await monthLines(a.who.section, a.month, a.year)).filter((l) => l.epf_on && l.epf > 0 && l.uan_no);
+    const lines = (await monthLines(a.who.section, a.month, a.year, a.sel)).filter((l) => l.epf_on && l.epf > 0 && l.uan_no);
     if (!lines.length) return res.status(404).json({ message: "No EPF member with a UAN in the rolls passed this month." });
     const dim = daysInMonth(a.month, a.year);
     // Several rolls of the same member in a month → one ECR line
@@ -1548,7 +1802,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/esi.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const all = await monthLines(a.who.section, a.month, a.year);
+    const all = await monthLines(a.who.section, a.month, a.year, a.sel);
     const lines = all.filter((l) => (l.epf_on && Number(l.epf) > 0) || (l.esi_on && Number(l.esi) > 0));
     if (!lines.length) return res.status(404).json({ message: "No EPF or ESI member in the rolls passed this month." });
     const chq = chequeOfLine(await byBranch(a.who.section, a.month, a.year, all));
@@ -1593,15 +1847,15 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/liability.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
     const heads = new Map<string, any>();
     for (const l of lines) {
       const k = `${l.department_name}|${l.head_name}|${l.payment_code}`;
       const h = heads.get(k) || { "Department": l.department_name, "Payment Head": l.head_name, "Payment Code": l.payment_code,
-        "Employees": 0, "Gross": 0, "EPF (employee)": 0, "ESI (employee)": 0, "MAS": 0, "Net Payable": 0,
+        "Employees": 0, "Gross": 0, "EPF (employee)": 0, "ESI (employee)": 0, "MAS": 0, "Revenue Stamp": 0, "Net Payable": 0,
         "EPF employer - EPS 8.33%": 0, "EPF employer - EPF 3.67%": 0, "EDLI 0.5%": 0, "EPF admin 0.5%": 0,
         "Employer EPF total": 0, "Employer ESI": 0, "Total from fund (Net + employee dues + employer share)": 0 };
-      h["Employees"] += 1; h["Gross"] += +l.gross; h["EPF (employee)"] += +l.epf; h["ESI (employee)"] += +l.esi; h["MAS"] += +l.mas;
+      h["Employees"] += 1; h["Gross"] += +l.gross; h["EPF (employee)"] += +l.epf; h["ESI (employee)"] += +l.esi; h["MAS"] += +l.mas; h["Revenue Stamp"] += +l.rev_stamp || 0;
       h["Net Payable"] += +l.net; h["EPF employer - EPS 8.33%"] += +l.er_eps; h["EPF employer - EPF 3.67%"] += +l.er_epf;
       h["EDLI 0.5%"] += +l.er_edli; h["EPF admin 0.5%"] += +l.er_admin; h["Employer EPF total"] += +l.er_epf_total; h["Employer ESI"] += +l.er_esi;
       h["Total from fund (Net + employee dues + employer share)"] += +l.gross + +l.er_epf_total + +l.er_esi;
@@ -1609,7 +1863,7 @@ export function registerWagePayrollRoutes(app: Express) {
     }
     const detail = lines.map((l) => ({
       "Department": l.department_name, "Payment Code": l.payment_code, "Emp ID": l.epid, "Name": l.name, "Days": +l.days,
-      "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas, "Net": +l.net,
+      "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas, "Revenue Stamp": +l.rev_stamp || 0, "Net": +l.net,
       "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi, "UAN": l.uan_no || "", "ESI No.": l.esi_no || "",
     }));
     sendXlsx(res, [["By payment head", [...heads.values()]], ["Employees", detail]], `employer-liability-${a.tag}.xlsx`);
@@ -1653,7 +1907,7 @@ export function registerWagePayrollRoutes(app: Express) {
            d.name AS department_name, l.epid, l.name, l.designation, l.category, l.days, l.basic, l.vda, l.monthly_fixed,
            l.gross, l.epf, l.esi, l.mas, l.net, l.er_epf_total, l.er_esi, ${LINE_IDS},
            l.bank_account, l.bank_name, l.ifsc, c.cheque_no, c.cheque_date,
-           EXISTS (SELECT 1 FROM wage_slip_release r WHERE r.section = w.section AND r.month = w.month AND r.year = w.year) AS released
+           (w.released_at IS NOT NULL) AS released, w.pay_batch, l.rev_stamp
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id
@@ -1687,7 +1941,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const rows = (await db.execute(historySelect(f.where, pageSize, (page - 1) * pageSize))).rows as any[];
     const t = (await db.execute(sql`
       SELECT COUNT(*)::int AS lines, COUNT(DISTINCT l.employee_id)::int AS employees,
-             COALESCE(SUM(l.gross), 0)::bigint AS gross, COALESCE(SUM(l.epf + l.esi + l.mas), 0)::bigint AS deductions,
+             COALESCE(SUM(l.gross), 0)::bigint AS gross, COALESCE(SUM(l.epf + l.esi + l.mas + l.rev_stamp), 0)::bigint AS deductions,
              COALESCE(SUM(l.net), 0)::bigint AS net, COALESCE(SUM(l.er_epf_total + l.er_esi), 0)::bigint AS employer
       FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id WHERE ${f.where}`)).rows[0] as any;
     res.json({
@@ -1698,7 +1952,8 @@ export function registerWagePayrollRoutes(app: Express) {
         pageNo: l.page_no, passedOn: l.passed_on ? isoDate(l.passed_on) : null,
         departmentName: l.department_name, paymentCode: l.payment_code, headName: l.head_name,
         epid: l.epid, name: l.name, designation: l.designation, category: l.category, days: +l.days,
-        gross: +l.gross, epf: +l.epf, esi: +l.esi, mas: +l.mas, deductions: +l.epf + +l.esi + +l.mas, net: +l.net,
+        gross: +l.gross, epf: +l.epf, esi: +l.esi, mas: +l.mas, revStamp: +l.rev_stamp || 0,
+        deductions: +l.epf + +l.esi + +l.mas + (+l.rev_stamp || 0), net: +l.net, payBatch: l.pay_batch ?? null,
         employerEpf: +l.er_epf_total, employerEsi: +l.er_esi, uanNo: l.uan_no, esiNo: l.esi_no,
         bankAccount: l.bank_account, bankName: l.bank_name, ifsc: l.ifsc,
         chequeNo: l.cheque_no, chequeDate: l.cheque_date ? isoDate(l.cheque_date) : null,
@@ -1714,11 +1969,11 @@ export function registerWagePayrollRoutes(app: Express) {
     const data = rows.map((l) => ({
       "Month": `${MON[l.month]} ${l.year}`, "Emp ID": l.epid, "Name": l.name, "Designation": l.designation || "",
       "Department": l.department_name || "", "Payment Code": l.payment_code || "", "Payment Head": l.head_name || "",
-      "Days": +l.days, "Rate": Number(l.monthly_fixed) > 0 ? `${Number(l.monthly_fixed)} per month` : +l.basic + +l.vda, "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas,
-      "Total Deductions": +l.epf + +l.esi + +l.mas, "Net": +l.net, "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi,
+      "Days": +l.days, "Rate": Number(l.monthly_fixed) > 0 ? `${Number(l.monthly_fixed)} per month` : +l.basic + +l.vda, "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas, "Revenue Stamp": +l.rev_stamp || 0,
+      "Total Deductions": +l.epf + +l.esi + +l.mas + (+l.rev_stamp || 0), "Net": +l.net, "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi,
       "UAN": l.uan_no || "", "ESI No.": l.esi_no || "", "Bank": l.bank_name || "", "Account No.": l.bank_account || "", "IFSC": l.ifsc || "",
       "Cheque No.": l.cheque_no || "", "Cheque Date": l.cheque_date ? fmtDmy(isoDate(l.cheque_date)) : "",
-      "Status": l.status, "Pay slip released": l.released ? "Yes" : "No", "Page No.": l.page_no || "",
+      "Status": l.status, "Pay slip released": l.released ? `Yes (batch ${l.pay_batch ?? 1})` : "No", "Page No.": l.page_no || "",
       "Passed On": l.passed_on ? fmtDmy(isoDate(l.passed_on)) : "",
     }));
     sendXlsx(res, [["Payroll history", data]], `payroll-history-${sectionLabel(f.who.section).split(" ")[0].toLowerCase()}.xlsx`);

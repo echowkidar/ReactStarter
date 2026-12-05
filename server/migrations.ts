@@ -1069,6 +1069,23 @@ export async function runMigrations() {
           PRIMARY KEY (section, year, month)
         );
       `);
+      // Revenue stamp deducted on a line (₹1 on a payment above ₹5,000, when the section switches it on)
+      await db.execute(sql`ALTER TABLE wage_roll_lines ADD COLUMN IF NOT EXISTS rev_stamp INTEGER NOT NULL DEFAULT 0`);
+      // Payment batches: the rolls released together (pay slips visible from then). Rolls passed after a release
+      // go into the next batch, with their own cheques (wage_cheques.payment_code '#2', '#3', ...; batch 1 = '').
+      await db.execute(sql`
+        ALTER TABLE wage_rolls
+          ADD COLUMN IF NOT EXISTS pay_batch INTEGER,
+          ADD COLUMN IF NOT EXISTS released_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS released_by TEXT,
+          ADD COLUMN IF NOT EXISTS hold_of INTEGER;
+      `);
+      // months released before batches existed: their passed rolls are batch 1 (only months not yet carried over)
+      await db.execute(sql`
+        UPDATE wage_rolls w SET pay_batch = 1, released_at = r.released_at, released_by = r.released_by
+        FROM wage_slip_release r
+        WHERE w.section = r.section AND w.month = r.month AND w.year = r.year AND w.status = 'passed' AND w.pay_batch IS NULL
+          AND NOT EXISTS (SELECT 1 FROM wage_rolls x WHERE x.section = w.section AND x.month = w.month AND x.year = w.year AND x.pay_batch IS NOT NULL)`);
       // Bank branches list (letter-EPID staff pick bank + branch from it; IFSC kept here)
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS bank_branches (
