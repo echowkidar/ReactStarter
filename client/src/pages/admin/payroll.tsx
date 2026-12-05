@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pencil, Printer, ReceiptText, Scale, Search, Settings, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pencil, Printer, ReceiptText, RefreshCw, Scale, Search, Settings, ShieldCheck, X } from "lucide-react";
 import { getAdminAccess, useAdminSection } from "@/lib/admin-access";
 import { sectionLabel, fundWorkMonth } from "@shared/sections";
 import { calculateLine, WAGE_CATEGORY_LABELS, type StatutorySet, type WageCategory } from "@shared/wagePayroll";
@@ -186,6 +186,33 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
 }) {
   const { toast } = useToast();
   const [creating, setCreating] = useState<string | null>(null);
+  // Rebuild every draft roll of the month in one go
+  const [rebuildAsk, setRebuildAsk] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
+  const rebuildAll = async () => {
+    setRebuilding(true);
+    try {
+      const res = await apiRequest("POST", `${API}/rebuild-drafts`, { section, month: ym.month, year: ym.year });
+      const { rolls } = await res.json() as { rolls: Array<{ code: string; employees?: number; before?: number; kept?: number; netBefore?: number; netAfter?: number; error?: string }> };
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+      const failed = rolls.filter((r) => r.error);
+      const changed = rolls.filter((r) => !r.error && (r.netBefore !== r.netAfter || r.before !== r.employees));
+      const kept = rolls.reduce((n, r) => n + (r.kept || 0), 0);
+      toast({
+        title: `${rolls.length - failed.length} draft roll(s) rebuilt`,
+        description: [
+          changed.length ? `Changed: ${changed.map((r) => `${r.code || "fund not set"} (net ${inr(r.netBefore)} → ${inr(r.netAfter)})`).join("; ")}` : "No amount changed.",
+          kept ? `${kept} manual day change(s) kept.` : "",
+          failed.length ? `Not rebuilt: ${failed.map((r) => `${r.code}: ${r.error}`).join("; ")}` : "",
+        ].filter(Boolean).join(" "),
+        variant: failed.length ? "destructive" : undefined,
+      });
+    } catch (e: any) {
+      toast({ title: "Rebuild failed", description: e.message, variant: "destructive" });
+    }
+    setRebuilding(false);
+    setRebuildAsk(false);
+  };
   const key = [`${API}/month`, section, ym.month, ym.year];
   const { data, isLoading } = useQuery<{ departments: MonthDept[] }>({
     queryKey: key,
@@ -318,6 +345,31 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
               placeholder="Search department, fund, Payment Code, Emp ID or employee name" />
             {search && <button type="button" className="absolute right-2 top-2.5 text-slate-400 hover:text-slate-600" aria-label="Clear search" onClick={() => setSearch("")}><X className="h-4 w-4" /></button>}
           </div>
+          {summary.draft > 0 && (
+            <Button variant="outline" size="sm" disabled={rebuilding} onClick={() => setRebuildAsk(true)}
+              title="Make every draft roll of this month again from the current attendance, employee records, bank details and rates">
+              {rebuilding ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-1.5" />}
+              Rebuild all drafts ({summary.draft})
+            </Button>
+          )}
+          <AlertDialog open={rebuildAsk} onOpenChange={(o) => { if (!rebuilding) setRebuildAsk(o); }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Rebuild all {summary.draft} draft roll(s)?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Each draft roll of {MONTHS[ym.month - 1]} {ym.year} is made again from the current attendance and employee records
+                  (rate, EPF / ESI / MAS, UAN, bank name, branch and account) and the fund's head and code.
+                  Days changed by hand with a reason are kept. Finalised and passed rolls are not changed.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={rebuilding}>Cancel</AlertDialogCancel>
+                <AlertDialogAction disabled={rebuilding} onClick={(e) => { e.preventDefault(); rebuildAll(); }}>
+                  {rebuilding && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Rebuild
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           {stage && (
             <button type="button" onClick={() => setStage(null)}
               className="inline-flex items-center gap-1 rounded-md border border-slate-400 bg-slate-800 px-2 py-1.5 text-xs font-medium text-white dark:border-slate-500 dark:bg-slate-200 dark:text-slate-900">
@@ -1010,7 +1062,7 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm === "delete" ? "Delete this roll?" : "Rebuild from attendance?"}</AlertDialogTitle>
             <AlertDialogDescription>
-              {confirm === "delete" ? "The draft roll and all its lines will be deleted." : "The roll is made again from the attendance and employee records. Manual changes (days, reasons, EPF / ESI / MAS switches) are lost."}
+              {confirm === "delete" ? "The draft roll and all its lines will be deleted." : "The roll is made again from the attendance and employee records (rate, EPF / ESI / MAS, UAN, bank details). Days changed by hand with a reason are kept; EPF / ESI / MAS switches come from the employee record again."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

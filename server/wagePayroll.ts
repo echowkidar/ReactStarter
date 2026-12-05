@@ -907,26 +907,71 @@ export function registerWagePayrollRoutes(app: Express) {
     res.json({ headName, paymentCode });
   }));
 
-  // Rebuild a draft from the current attendance, employee records and rates
+  // Rebuild a draft from the current attendance, employee records (rate, EPF / ESI / MAS, UAN, bank), fund and rates.
+  // Days changed by hand with a reason are kept for employees still in the attendance.
+  async function rebuildDraft(roll: any, by: string) {
+    const rates = await ratesFor(roll.month, roll.year);
+    const built = await buildLines(roll.department_id, roll.section, String(roll.fund_code || ""), roll.month, roll.year, rates);
+    if (!built.length) throw Object.assign(new Error("No received attendance for this roll now (report cancelled or moved?), so the roll is left as it was."), { status: 400 });
+    const old = new Map(((await db.execute(sql`
+      SELECT employee_id, days, attendance_days, adjust_reason FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[])
+      .map((l) => [Number(l.employee_id), l]));
+    let kept = 0;
+    const lines = built.map((l) => {
+      const o = old.get(Number(l.employee_id));
+      const reason = String(o?.adjust_reason || "").trim();
+      // a manual change of days: keep it while the attendance days are still what they were when it was made
+      if (o && reason && Number(o.days) !== Number(o.attendance_days) && Number(o.attendance_days) === Number(l.attendance_days)) {
+        kept++;
+        return computeLine({ ...l, days: Number(o.days), adjust_reason: reason }, rates);
+      }
+      return l;
+    });
+    const before = Number(((await db.execute(sql`SELECT COALESCE((totals->>'net')::numeric, 0) AS n FROM wage_rolls WHERE id = ${roll.id}`)).rows[0] as any)?.n) || 0;
+    // the fund's current head name / code follow a rebuild
+    const fund = roll.fund_code ? (await fundsOfDepartment(roll.department_id)).find((f) => f.paymentCode === roll.fund_code) : null;
+    await db.transaction(async (tx) => {
+      if (fund) await tx.execute(sql`UPDATE wage_rolls SET head_name = ${fund.headName}, payment_code = ${fund.paymentCode} WHERE id = ${roll.id}`);
+      await tx.execute(sql`DELETE FROM wage_roll_lines WHERE roll_id = ${roll.id}`);
+      await tx.execute(sql`UPDATE wage_rolls SET rates = ${JSON.stringify(rates)}::jsonb WHERE id = ${roll.id}`);
+      await insertLines(tx, roll.id, lines);
+      await saveTotals(tx, roll.id);
+      await log(tx, roll.id, "rebuilt", by, `${lines.length} employee(s)${kept ? `, ${kept} manual day change(s) kept` : ""}`);
+      await takeFromOtherDrafts(tx, roll, lines.map((l) => Number(l.employee_id)), by);
+    });
+    const after = Number(((await db.execute(sql`SELECT COALESCE((totals->>'net')::numeric, 0) AS n FROM wage_rolls WHERE id = ${roll.id}`)).rows[0] as any)?.n) || 0;
+    return { employees: lines.length, before: old.size, kept, netBefore: before, netAfter: after };
+  }
+
   app.post(`${base}/rolls/:id/rebuild`, wrap(async (req, res) => {
     const got = await rollFor(req, res);
     if (!got) return;
     const { roll, who } = got;
     if (roll.status !== "draft") return res.status(409).json({ message: "Only a draft roll can be rebuilt." });
-    const rates = await ratesFor(roll.month, roll.year);
-    const lines = await buildLines(roll.department_id, roll.section, String(roll.fund_code || ""), roll.month, roll.year, rates);
-    // the fund's current head name / code follow a rebuild
-    const fund = roll.fund_code ? (await fundsOfDepartment(roll.department_id)).find((f) => f.paymentCode === roll.fund_code) : null;
-    if (fund) await db.execute(sql`UPDATE wage_rolls SET head_name = ${fund.headName}, payment_code = ${fund.paymentCode} WHERE id = ${roll.id}`);
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`DELETE FROM wage_roll_lines WHERE roll_id = ${roll.id}`);
-      await tx.execute(sql`UPDATE wage_rolls SET rates = ${JSON.stringify(rates)}::jsonb WHERE id = ${roll.id}`);
-      await insertLines(tx, roll.id, lines);
-      await saveTotals(tx, roll.id);
-      await log(tx, roll.id, "rebuilt", who.name, `${lines.length} employee(s)`);
-      await takeFromOtherDrafts(tx, roll, lines.map((l) => Number(l.employee_id)), who.name);
-    });
-    res.json({ id: roll.id, employees: lines.length });
+    try {
+      const r = await rebuildDraft(roll, who.name);
+      res.json({ id: roll.id, ...r });
+    } catch (e: any) {
+      if (e?.status === 400) return res.status(400).json({ message: e.message });
+      throw e;
+    }
+  }));
+
+  // Rebuild every draft roll of the section and month in one go (finalised / passed rolls are not touched)
+  app.post(`${base}/rebuild-drafts`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.body?.section);
+    if (!who) return;
+    const month = int(req.body?.month), year = int(req.body?.year);
+    if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
+    const drafts = (await db.execute(sql`
+      SELECT * FROM wage_rolls WHERE section = ${who.section} AND month = ${month} AND year = ${year}
+        AND kind = 'main' AND status = 'draft' ORDER BY id`)).rows as any[];
+    const out: any[] = [];
+    for (const roll of drafts) {
+      try { out.push({ id: Number(roll.id), code: roll.payment_code || roll.fund_code || "", ...(await rebuildDraft(roll, who.name)) }); }
+      catch (e: any) { out.push({ id: Number(roll.id), code: roll.payment_code || roll.fund_code || "", error: String(e?.message || e) }); }
+    }
+    res.json({ rolls: out });
   }));
 
   // Finalise (draft → finalised): no blocking checks, head + code present
