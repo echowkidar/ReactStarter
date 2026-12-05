@@ -817,11 +817,14 @@ type ChequeGroupRow = {
   missingBank: boolean; employees?: { epid: string; name: string }[];
   chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
   chequeAmount?: number | null; amountChanged?: boolean;
+  people?: ChequePerson[];
 };
+type ChequePerson = { epid: string; name: string; department: string; paymentCode: string; account: string; net: number; rollId: number; supplementary?: boolean; batch?: number };
+type DuplicateRow = { kind: "employee" | "account" | "name"; text: string; lines: ChequePerson[] };
 type ChequeState = {
   batch: number | null;
   batches: { no: number; released: boolean; releasedAt: string | null; releasedBy: string | null; rolls: number }[];
-  groups: ChequeGroupRow[]; passedEmployees: number; pendingCheques: number; changedCheques?: number; canRelease: boolean; canWithdraw?: boolean;
+  groups: ChequeGroupRow[]; duplicates?: DuplicateRow[]; blockingDuplicates?: boolean; passedEmployees: number; pendingCheques: number; changedCheques?: number; canRelease: boolean; canWithdraw?: boolean;
   release: { released: boolean; releasedAt: string | null; releasedBy: string | null };
 };
 const dmy = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString("en-GB").replace(/\//g, "-") : "");
@@ -869,6 +872,7 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
   if (isLoading || !data || (data.passedEmployees === 0 && !(data.batches || []).length)) return null; // shown once a roll is passed
   const rel = data.release;
   const changed = data.changedCheques || 0;
+  const dupEpids = new Set((data.duplicates || []).flatMap((d) => d.lines.map((l) => l.epid)));
   const no = data.batch ?? "";
   return (
     <Card>
@@ -896,10 +900,12 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
                 <div>
                   <Button size="sm" disabled={!!busy || !data.canRelease} onClick={() => release(true)}
                     title={data.canRelease ? "Make the pay slips of this batch visible to the employees"
+                      : data.blockingDuplicates ? "An employee is on two passed rolls: fix it first"
                       : changed > 0 ? "Some cheque amounts changed: check and save those cheques again" : "Enter every cheque number and date first"}>
                     {busy === "release" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Release pay slips of batch {no}
                   </Button>
                 </div>
+                {!data.canRelease && data.blockingDuplicates && <p className="text-xs text-red-700">An employee is paid twice: see below</p>}
                 {!data.canRelease && changed > 0 && <p className="text-xs text-amber-700">{changed} cheque amount(s) changed: check and Save again</p>}
                 {!data.canRelease && data.pendingCheques > 0 && <p className="text-xs text-amber-700">{data.pendingCheques} cheque(s) still to enter</p>}
               </>
@@ -916,18 +922,19 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
             ))}
           </div>
         )}
+        {(data.duplicates || []).length > 0 && <DuplicatesBox list={data.duplicates!} />}
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Bank / Branch</TableHead><TableHead>Funds (Payment Code)</TableHead>
+                <TableHead>Bank / Branch</TableHead><TableHead>Funds (Payment Code) <span className="font-normal text-[11px] text-slate-400">· click a code for its employees</span></TableHead>
                 <TableHead className="text-right">Accounts</TableHead><TableHead className="text-right">Cheque amount</TableHead>
                 <TableHead>Cheque No.</TableHead><TableHead>Cheque Date</TableHead><TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.groups.map((g) => (
-                <ChequeRow key={`${g.branchKey}|${g.missingBank}`} g={g} busy={!g.missingBank && busy === g.branchKey} onSave={save} />
+                <ChequeRow key={`${g.branchKey}|${g.missingBank}`} g={g} busy={!g.missingBank && busy === g.branchKey} onSave={save} dupEpids={dupEpids} />
               ))}
             </TableBody>
           </Table>
@@ -937,14 +944,44 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
   );
 }
 
-function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSave: (g: ChequeGroupRow, no: string, date: string) => void }) {
+const rollHref = (id: number) => `/admin/payroll?roll=${id}`;
+
+// The same person paid twice in the month (all batches)
+function DuplicatesBox({ list }: { list: DuplicateRow[] }) {
+  const tone = (k: DuplicateRow["kind"]) => (k === "name" ? "border-amber-300 bg-amber-50 text-amber-900" : "border-red-300 bg-red-50 text-red-900");
+  return (
+    <div className="space-y-2">
+      {list.map((d, i) => (
+        <div key={i} className={`rounded-md border p-2 text-xs ${tone(d.kind)}`}>
+          <div className="font-semibold"><AlertTriangle className="h-3.5 w-3.5 inline mr-1 -mt-0.5" />{d.text}</div>
+          <ul className="mt-1 space-y-0.5">
+            {d.lines.map((l, j) => (
+              <li key={j}>
+                <span className="font-mono">{l.epid}</span> {l.name} · {l.department} · <span className="font-mono">{l.paymentCode || "—"}</span>
+                {" · "}A/c {l.account || "—"} · {inr(l.net)} · batch {l.batch ?? 1} ·{" "}
+                <a className="underline" href={rollHref(l.rollId)} target="_blank" rel="noreferrer">open roll</a>
+              </li>
+            ))}
+          </ul>
+          {d.kind === "employee" && <div className="mt-1">Reopen the wrong roll and take the employee out of its attendance (or Hold the line), then pass it again.</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ChequeRow({ g, busy, onSave, dupEpids }: { g: ChequeGroupRow; busy: boolean; onSave: (g: ChequeGroupRow, no: string, date: string) => void; dupEpids: Set<string> }) {
   const [fundsOpen, setFundsOpen] = useState(false);
+  const [openFund, setOpenFund] = useState<string | null>(null); // a Payment Code whose employees are listed ("*" = all)
+  const shown = openFund == null ? [] : (g.people || []).filter((p) => openFund === "*" || p.paymentCode === openFund);
+  const hasDup = (g.people || []).some((p) => dupEpids.has(p.epid));
   const manyFunds = g.funds.length > 2;
   const [no, setNo] = useState(g.chequeNo || "");
   const [date, setDate] = useState(g.chequeDate ? g.chequeDate.slice(0, 10) : "");
   useEffect(() => { setNo(g.chequeNo || ""); setDate(g.chequeDate ? g.chequeDate.slice(0, 10) : ""); }, [g.chequeNo, g.chequeDate]);
   const changed = no.trim() !== (g.chequeNo || "") || date !== (g.chequeDate ? g.chequeDate.slice(0, 10) : "") || !!g.amountChanged;
   return (
+    <>
     <TableRow className={g.missingBank || g.amountChanged ? "bg-amber-50" : undefined}>
       <TableCell>
         {g.missingBank ? (
@@ -969,14 +1006,21 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
         )}
         {(!manyFunds || fundsOpen) && <div className={`space-y-0.5 ${manyFunds ? "mt-0.5 ml-4" : ""}`}>
           {g.funds.map((f) => (
-            <div key={f.paymentCode} className="text-xs" title={f.headName}>
-              <span className="font-mono">{f.paymentCode || "—"}</span>
+            <div key={f.paymentCode} className="text-xs" title={`${f.headName} — click to see the employees`}>
+              <button type="button" className={`font-mono underline decoration-dotted hover:text-blue-700 ${openFund === f.paymentCode ? "text-blue-700 font-semibold" : ""}`}
+                onClick={() => setOpenFund((v) => (v === f.paymentCode ? null : f.paymentCode))} aria-expanded={openFund === f.paymentCode}>
+                {f.paymentCode || "—"}
+              </button>
               <span className="text-slate-500"> · {num(f.accounts)} · {inr(f.amount)}</span>
             </div>
           ))}
         </div>}
       </TableCell>
-      <TableCell className="text-right">{num(g.accounts)}</TableCell>
+      <TableCell className="text-right">
+        <button type="button" className={`underline decoration-dotted hover:text-blue-700 ${openFund === "*" ? "text-blue-700 font-semibold" : ""}`}
+          title="Show every employee paid by this cheque" onClick={() => setOpenFund((v) => (v === "*" ? null : "*"))}>{num(g.accounts)}</button>
+        {hasDup && <div className="text-[11px] text-red-700" title="An employee of this cheque is also paid elsewhere this month (see the warning above)"><AlertTriangle className="h-3 w-3 inline" /> check</div>}
+      </TableCell>
       <TableCell className="text-right tabular-nums">
         {inr(g.amount)}
         {g.amountChanged && (
@@ -1002,6 +1046,37 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
         )}
       </TableCell>
     </TableRow>
+    {openFund != null && (
+      <TableRow className="bg-slate-50 hover:bg-slate-50">
+        <TableCell colSpan={7} className="py-2">
+          <div className="flex items-center justify-between mb-1 text-xs font-medium">
+            <span>{openFund === "*" ? "All employees of this cheque" : <>Fund <span className="font-mono">{openFund || "—"}</span></>} · {shown.length} employee(s) · {inr(shown.reduce((t, p) => t + p.net, 0))}</span>
+            <button type="button" className="text-slate-500 hover:underline" onClick={() => setOpenFund(null)}>Close</button>
+          </div>
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-slate-500">
+              <th className="py-0.5 pr-2">Emp ID</th><th className="pr-2">Name</th><th className="pr-2">Department</th><th className="pr-2">Payment Code</th>
+              <th className="pr-2">Account No.</th><th className="pr-2 text-right">Net</th><th />
+            </tr></thead>
+            <tbody>
+              {shown.map((p, i) => (
+                <tr key={i} className={dupEpids.has(p.epid) ? "text-red-700 font-medium" : ""}>
+                  <td className="py-0.5 pr-2 font-mono">{p.epid}</td>
+                  <td className="pr-2">{p.name}{p.supplementary ? <span className="ml-1 text-[10px] text-slate-500">(supplementary)</span> : null}
+                    {dupEpids.has(p.epid) && <AlertTriangle className="h-3 w-3 inline ml-1" />}</td>
+                  <td className="pr-2">{p.department}</td>
+                  <td className="pr-2 font-mono">{p.paymentCode || "—"}</td>
+                  <td className="pr-2 font-mono">{p.account || "—"}</td>
+                  <td className="pr-2 text-right tabular-nums">{inr(p.net)}</td>
+                  <td><a className="underline text-blue-700" href={rollHref(p.rollId)} target="_blank" rel="noreferrer">open roll</a></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableCell>
+      </TableRow>
+    )}
+    </>
   );
 }
 

@@ -1659,6 +1659,36 @@ export function registerWagePayrollRoutes(app: Express) {
   }));
 
   // ── Cheques (one per bank branch and batch, from the AMU Deposit account) and pay-slip release ──
+  /**
+   * The same person paid twice in the month (all batches): the same employee on two passed lines (blocks release),
+   * the same bank account for different employees, or the same name for different employees (check only).
+   */
+  const duplicatesOf = (all: any[]) => {
+    const where = (l: any) => ({ epid: l.epid, name: l.name, department: l.department_name || "", paymentCode: l.payment_code || "",
+      rollId: Number(l.roll_id), batch: Number(l.batch_no) || 1, account: String(l.bank_account || ""), net: Number(l.net) });
+    const out: { kind: "employee" | "account" | "name"; text: string; lines: ReturnType<typeof where>[] }[] = [];
+    const groupBy = (key: (l: any) => string) => {
+      const m = new Map<string, any[]>();
+      for (const l of all) { const k = key(l); if (k) m.set(k, [...(m.get(k) || []), l]); }
+      return [...m.values()];
+    };
+    const seen = new Set<string>(); // a pair already shown under a stronger check
+    for (const ls of groupBy((l) => String(l.employee_id))) if (ls.length > 1) {
+      out.push({ kind: "employee", text: `${ls[0].epid} ${ls[0].name} is on ${ls.length} passed rolls this month`, lines: ls.map(where) });
+    }
+    const pairKey = (ls: any[]) => ls.map((l) => Number(l.employee_id)).sort((a, b) => a - b).join(",");
+    for (const ls of groupBy((l) => String(l.bank_account || "").replace(/\D/g, "").replace(/^0+/, ""))) {
+      if (new Set(ls.map((l) => Number(l.employee_id))).size < 2) continue;
+      seen.add(pairKey(ls));
+      out.push({ kind: "account", text: `Bank account ${ls[0].bank_account} is given for ${new Set(ls.map((l) => l.epid)).size} different employees`, lines: ls.map(where) });
+    }
+    for (const ls of groupBy((l) => String(l.name || "").toUpperCase().replace(/[^A-Z]/g, ""))) {
+      if (new Set(ls.map((l) => Number(l.employee_id))).size < 2 || seen.has(pairKey(ls))) continue;
+      out.push({ kind: "name", text: `Same name ${ls[0].name} for ${new Set(ls.map((l) => l.epid)).size} different employees — check it is not one person`, lines: ls.map(where) });
+    }
+    return out;
+  };
+
   const chequeState = async (section: FundSection, month: number, year: number, want?: BatchSel) => {
     const b = await batchesOf(section, month, year);
     const sel: BatchSel = want && want.kind !== "all" ? want : await defaultBatch(section, month, year);
@@ -1669,6 +1699,9 @@ export function registerWagePayrollRoutes(app: Express) {
     // a cheque entered before the batch's amount changed (roll reopened, revenue stamp switched): enter / confirm it again
     const changed = payable.filter((g) => g.chequeNo && g.chequeAmount != null && g.chequeAmount !== g.total).length;
     const isPending = sel.kind === "pending";
+    const duplicates = duplicatesOf(await monthLines(section, month, year));
+    // the same employee twice, with a line in this (not released) batch: fix before release
+    const blockingDup = isPending && duplicates.some((d) => d.kind === "employee" && d.lines.some((x) => lines.some((l) => Number(l.roll_id) === x.rollId)));
     const rel = !isPending && sel.kind === "released" ? b.released.find((x) => x.no === sel.no) : null;
     return {
       batch: sel.kind === "all" ? b.next : sel.no,
@@ -1682,9 +1715,13 @@ export function registerWagePayrollRoutes(app: Express) {
         employees: g.missingBank ? g.lines.map((l) => ({ epid: l.epid, name: l.name })) : undefined,
         chequeNo: g.chequeNo, chequeDate: g.chequeDate, chequeBy: g.chequeBy, chequeAt: g.chequeAt,
         chequeAmount: g.chequeAmount, amountChanged: !!g.chequeNo && g.chequeAmount != null && g.chequeAmount !== g.total,
+        // who is paid by this cheque (opened by clicking a Payment Code)
+        people: byName(g.lines).map((l) => ({ epid: l.epid, name: l.name, department: l.department_name || "", paymentCode: String(l.payment_code || "").trim().toUpperCase(),
+          account: String(l.bank_account || ""), net: Number(l.net), rollId: Number(l.roll_id), supplementary: l.roll_kind === "supplementary" })),
       })),
+      duplicates, blockingDuplicates: blockingDup,
       passedEmployees: lines.length, pendingCheques: pending, changedCheques: changed,
-      canRelease: isPending && lines.length > 0 && payable.length > 0 && pending === 0 && changed === 0,
+      canRelease: isPending && lines.length > 0 && payable.length > 0 && pending === 0 && changed === 0 && !blockingDup,
       // withdraw: only the last released batch
       canWithdraw: !!rel && rel.no === Math.max(...b.released.map((x) => x.no)),
       release: rel ? { released: true, releasedAt: rel.releasedAt, releasedBy: rel.releasedBy } : { released: false, releasedAt: null, releasedBy: null },
@@ -1754,6 +1791,8 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!state.canRelease) {
       return res.status(400).json({ message: state.passedEmployees === 0
         ? "No roll is waiting for release this month (pass a roll first)."
+        : state.blockingDuplicates
+          ? "An employee is on two passed rolls this month (see the warning in the Cheques panel). Reopen one roll and remove the employee first."
         : state.changedCheques > 0
           ? `The amount of ${state.changedCheques} cheque(s) changed after it was entered. Check and save those cheques again.`
           : `Enter the cheque number and date for every bank branch first (${state.pendingCheques} pending).` });
