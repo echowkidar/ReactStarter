@@ -194,7 +194,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
     try {
       const res = await apiRequest("POST", `${API}/rebuild-drafts`, { section, month: ym.month, year: ym.year });
       const { rolls } = await res.json() as { rolls: Array<{ code: string; employees?: number; before?: number; kept?: number; netBefore?: number; netAfter?: number; error?: string }> };
-      queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); queryClient.invalidateQueries({ queryKey: [`${API}/changes`] });
       const failed = rolls.filter((r) => r.error);
       const changed = rolls.filter((r) => !r.error && (r.netBefore !== r.netAfter || r.before !== r.employees));
       const kept = rolls.reduce((n, r) => n + (r.kept || 0), 0);
@@ -224,6 +224,16 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   const [term, setTerm] = useState("");
   useEffect(() => { const t = setTimeout(() => setTerm(search.trim()), 300); return () => clearTimeout(t); }, [search]);
   const [onlyDisabled, setOnlyDisabled] = useState(false);
+  // Finalised / passed rolls whose attendance, rates, employee settings or bank details changed afterwards
+  const { data: changesData } = useQuery<{ rolls: Array<{ rollId: number; status: string; items: Array<{ epid: string; name: string; what: string[] }> }> }>({
+    queryKey: [`${API}/changes`, section, ym.month, ym.year],
+    queryFn: async () => (await apiRequest("GET", `${API}/changes?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
+    staleTime: 60_000,
+  });
+  const changesBy = useMemo(() => new Map((changesData?.rolls || []).map((r) => [r.rollId, r])), [changesData]);
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const [openChanges, setOpenChanges] = useState<Set<number>>(new Set());
+  const toggleChanges = (id: number) => setOpenChanges((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // Clicking a status card shows only the departments at that stage ("none" = roll not prepared)
   const [stage, setStage] = useState<null | "none" | "draft" | "finalised" | "passed">(null);
   const pickStage = (s: "none" | "draft" | "finalised" | "passed") => {
@@ -236,10 +246,11 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
     const t = term.toLowerCase();
     let base = onlyDisabled ? allDepts.filter((d) => (d.disabled?.length || 0) > 0) : allDepts;
     if (stage) base = base.filter((d) => (d.roll ? d.roll.status : "none") === stage);
+    if (onlyChanged) base = base.filter((d) => d.roll && changesBy.has(d.roll.id));
     if (!t) return base;
     return base.filter((d) => [d.departmentName, d.fundName, d.paymentCode, d.fundCode]
       .some((v) => String(v || "").toLowerCase().includes(t)));
-  }, [allDepts, term, onlyDisabled, stage]);
+  }, [allDepts, term, onlyDisabled, stage, onlyChanged, changesBy]);
   const { data: found, isFetching: finding } = useQuery<{ results: FoundEmployee[] }>({
     queryKey: [`${API}/find`, section, ym.month, ym.year, term],
     enabled: term.length >= 2,
@@ -254,7 +265,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
     try {
       const res = await apiRequest("POST", `${API}/rolls`, { departmentId: d.departmentId, fundCode: d.fundCode, month: ym.month, year: ym.year, section });
       const { id } = await res.json();
-      queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); queryClient.invalidateQueries({ queryKey: [`${API}/changes`] });
       onOpen(id);
     } catch (e: any) {
       toast({ title: "Roll not prepared", description: e.message, variant: "destructive" });
@@ -376,6 +387,14 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
               Showing: {STAGE_LABEL[stage]} ({depts.length}) <X className="h-3.5 w-3.5" /> show all
             </button>
           )}
+          {changesBy.size > 0 && (
+            <button type="button" aria-pressed={onlyChanged} onClick={() => setOnlyChanged((v) => !v)}
+              title="Finalised / passed rolls whose attendance, rate, EPF / ESI / MAS or bank details changed after they were made"
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium ${onlyChanged
+                ? "border-amber-600 bg-amber-600 text-white" : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"}`}>
+              <AlertTriangle className="h-3.5 w-3.5" /> Changed after finalising / passing ({changesBy.size}){onlyChanged ? " — show all" : ""}
+            </button>
+          )}
           {disabledCount > 0 && (
             <button type="button" aria-pressed={onlyDisabled} onClick={() => setOnlyDisabled((v) => !v)}
               title="Disabled employees still in a roll or in the received attendance of this month"
@@ -440,6 +459,29 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
                     ) : (
                       <div className="text-xs text-amber-700 dark:text-amber-400">Fund not set <span className="text-slate-500">— set the Payment Code in the employee record</span></div>
                     )}
+                    {d.roll && changesBy.has(d.roll.id) && (() => {
+                      const ch = changesBy.get(d.roll!.id)!;
+                      const open = openChanges.has(d.roll!.id);
+                      return (
+                        <div className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                          <button type="button" className="inline-flex items-center gap-0.5 hover:underline" onClick={() => toggleChanges(d.roll!.id)} aria-expanded={open}>
+                            {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                            Changed after {ch.status === "passed" ? "passing" : "finalising"}: {ch.items.length} employee(s)
+                          </button>
+                          {open && (
+                            <ul className="mt-1 ml-4 space-y-0.5 list-disc">
+                              {ch.items.map((it) => (
+                                <li key={it.epid}>
+                                  <a className="hover:underline" href={`/admin/employees?edit=${encodeURIComponent(it.epid)}`} target="_blank" rel="noopener noreferrer">
+                                    <span className="font-mono">{it.epid}</span> {it.name}</a>: {it.what.join("; ")}
+                                </li>
+                              ))}
+                              <li className="list-none text-slate-500">To pay by the new details: reopen the roll, rebuild it, then finalise and pass again.</li>
+                            </ul>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {(d.disabled?.length || 0) > 0 && (
                       <div className="mt-1 text-xs text-red-700 dark:text-red-400" title={d.roll ? "Open the roll: the line shows what to do" : "Prepare the roll: a disabled employee's line is checked there"}>
                         <AlertTriangle className="inline h-3.5 w-3.5 mr-1 -mt-0.5" />Disabled: {d.disabled!.map((e, i) => (
@@ -765,6 +807,8 @@ function ChequesAndRelease({ section, ym }: { section: string; ym: { month: numb
 }
 
 function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSave: (g: ChequeGroupRow, no: string, date: string) => void }) {
+  const [fundsOpen, setFundsOpen] = useState(false);
+  const manyFunds = g.funds.length > 2;
   const [no, setNo] = useState(g.chequeNo || "");
   const [date, setDate] = useState(g.chequeDate ? g.chequeDate.slice(0, 10) : "");
   useEffect(() => { setNo(g.chequeNo || ""); setDate(g.chequeDate ? g.chequeDate.slice(0, 10) : ""); }, [g.chequeNo, g.chequeDate]);
@@ -785,14 +829,21 @@ function ChequeRow({ g, busy, onSave }: { g: ChequeGroupRow; busy: boolean; onSa
         )}
       </TableCell>
       <TableCell>
-        <div className="space-y-0.5">
+        {manyFunds && (
+          <button type="button" className="inline-flex items-center gap-0.5 text-xs font-medium hover:underline" onClick={() => setFundsOpen((v) => !v)}
+            aria-expanded={fundsOpen} title={fundsOpen ? "Hide the funds" : "Show the funds (Payment Codes) of this cheque"}>
+            {fundsOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            {g.funds.length} funds
+          </button>
+        )}
+        {(!manyFunds || fundsOpen) && <div className={`space-y-0.5 ${manyFunds ? "mt-0.5 ml-4" : ""}`}>
           {g.funds.map((f) => (
             <div key={f.paymentCode} className="text-xs" title={f.headName}>
               <span className="font-mono">{f.paymentCode || "—"}</span>
               <span className="text-slate-500"> · {num(f.accounts)} · {inr(f.amount)}</span>
             </div>
           ))}
-        </div>
+        </div>}
       </TableCell>
       <TableCell className="text-right">{num(g.accounts)}</TableCell>
       <TableCell className="text-right tabular-nums">{inr(g.amount)}</TableCell>
@@ -902,7 +953,7 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
   const fail = (title: string) => (e: any) => toast({ title, description: e.message, variant: "destructive" });
   const body = (extra: object = {}) => ({ ...extra, section });
   const reload = async () => {
-    queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+    queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); queryClient.invalidateQueries({ queryKey: [`${API}/changes`] });
     await refetch();
   };
   const act = async (name: string, fn: () => Promise<unknown>, okTitle: string) => {
@@ -1074,7 +1125,7 @@ function RollEditor({ id, section, onBack }: { id: number; section: string; onBa
               if (c === "delete") {
                 setBusy("delete");
                 apiRequest("DELETE", `${url}?${sectionQuery(section)}`)
-                  .then(() => { queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); toast({ title: "Roll deleted" }); onBack(); })
+                  .then(() => { queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); queryClient.invalidateQueries({ queryKey: [`${API}/changes`] }); toast({ title: "Roll deleted" }); onBack(); })
                   .catch(fail("Not deleted"))
                   .finally(() => setBusy(""));
               }
@@ -1131,7 +1182,7 @@ function LineRow({ line, editable, statutory, rollId, section, slipUrl, onSaved,
       const res = await apiRequest("PATCH", `${API}/rolls/${rollId}/lines/${line.id}`, { ...change, section });
       const updated = await res.json();
       onSaved({ ...line, ...updated, id: line.id });
-      queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); queryClient.invalidateQueries({ queryKey: [`${API}/changes`] });
     } catch (e) {
       onSaved(prev);
       onError(e);

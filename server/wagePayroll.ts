@@ -957,6 +957,52 @@ export function registerWagePayrollRoutes(app: Express) {
     }
   }));
 
+  // What changed after a roll was finalised / passed: the roll compared with what a rebuild would give now
+  // (attendance, rate, EPF / ESI / MAS in the employee record, bank details). Read only.
+  app.get(`${base}/changes`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.query.section);
+    if (!who) return;
+    const month = int(req.query.month), year = int(req.query.year);
+    if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
+    const rolls = (await db.execute(sql`
+      SELECT * FROM wage_rolls WHERE section = ${who.section} AND month = ${month} AND year = ${year}
+        AND kind = 'main' AND status IN ('finalised', 'passed') ORDER BY id`)).rows as any[];
+    if (!rolls.length) return res.json({ rolls: [] });
+    // employees on any roll of the month (a new name in the attendance may already be paid on another roll)
+    const onAnyRoll = new Set(((await db.execute(sql`
+      SELECT DISTINCT l.employee_id FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
+      WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year}`)).rows as any[]).map((r) => Number(r.employee_id)));
+    const rates = await ratesFor(month, year);
+    const norm = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+    const inrText = (v: unknown) => `₹${(Math.round((Number(v) || 0) * 100) / 100).toLocaleString("en-IN")}`;
+    const rateText = (l: any) => Number(l.monthly_fixed) > 0 ? `${inrText(l.monthly_fixed)} p.m.` : `${inrText((Number(l.basic) || 0) + (Number(l.vda) || 0))}/day`;
+    const out: any[] = [];
+    for (const roll of rolls) {
+      const now = await buildLines(roll.department_id, roll.section, String(roll.fund_code || ""), month, year, rates);
+      const nowBy = new Map(now.map((l) => [Number(l.employee_id), l]));
+      const old = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id} ORDER BY sno`)).rows as any[];
+      const items: Array<{ epid: string; name: string; what: string[] }> = [];
+      for (const o of old) {
+        const n = nowBy.get(Number(o.employee_id));
+        if (!n) { items.push({ epid: o.epid, name: o.name, what: ["no longer in this fund's received attendance (attendance removed, or Payment Code / section changed)"] }); continue; }
+        const what: string[] = [];
+        const was = o.attendance_days ?? o.days; // older lines may not carry the attendance days
+        if (Number(was) !== Number(n.attendance_days)) what.push(`attendance days ${was} → ${n.attendance_days}`);
+        if (rateText(o) !== rateText(n)) what.push(`rate ${rateText(o)} → ${rateText(n)}`);
+        for (const [k, label] of [["epf_on", "EPF"], ["esi_on", "ESI"], ["mas_on", "MAS"]] as const)
+          if (!!o[k] !== !!(n as any)[k]) what.push(`${label}: ${o[k] ? "on" : "off"} in the roll, ${(n as any)[k] ? "on" : "off"} in the employee record`);
+        for (const [k, label] of [["bank_account", "account no."], ["bank_name", "bank"], ["bank_branch", "branch"], ["ifsc", "IFSC"]] as const)
+          if (norm(o[k]) !== norm((n as any)[k])) what.push(`${label} ${o[k] || "—"} → ${(n as any)[k] || "—"}`);
+        if (what.length) items.push({ epid: o.epid, name: o.name, what });
+      }
+      const oldIds = new Set(old.map((o) => Number(o.employee_id)));
+      for (const n of now) if (!oldIds.has(Number(n.employee_id)) && !onAnyRoll.has(Number(n.employee_id)))
+        items.push({ epid: n.epid, name: n.name, what: [`in the received attendance (${n.attendance_days} days) but on no roll of the month`] });
+      if (items.length) out.push({ rollId: Number(roll.id), status: roll.status, items });
+    }
+    res.json({ rolls: out });
+  }));
+
   // Rebuild every draft roll of the section and month in one go (finalised / passed rolls are not touched)
   app.post(`${base}/rebuild-drafts`, wrap(async (req, res) => {
     const who = await actor(req, res, req.body?.section);
