@@ -10,6 +10,8 @@ import Loading from "@/components/layout/loading";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { isSectionLogin } from "@/lib/admin-access";
+import { isFundReport } from "@shared/sections";
 
 export default function AdminEditAttendance() {
     const [, setLocation] = useLocation();
@@ -19,11 +21,12 @@ export default function AdminEditAttendance() {
 
     useEffect(() => {
         const adminData = JSON.parse(localStorage.getItem("admin") || "{}");
-        if (!adminData.role || adminData.role === 'salary') {
+        // Super Admin, or an Accounts / Bill / Students section login (its Revolving Funds reports, checked below)
+        if (!adminData.role || (adminData.role === 'salary' && !isSectionLogin())) {
             toast({
                 variant: "destructive",
                 title: "Access Denied",
-                description: "Only Super Admins can edit attendance reports."
+                description: "Only Super Admins and the Accounts / Bill / Students sections can edit attendance reports."
             });
             setLocation("/admin/attendance-reports");
         }
@@ -33,6 +36,13 @@ export default function AdminEditAttendance() {
         queryKey: [`/api/admin/attendance/${reportId}`],
         enabled: !!reportId
     }) as any;
+
+    // A section login edits only Revolving Funds reports
+    useEffect(() => {
+        if (!report || !isSectionLogin() || isFundReport(report.reportType)) return;
+        toast({ variant: "destructive", title: "Access Denied", description: "A section can edit only Revolving Funds or Other Similar Funds reports." });
+        setLocation("/admin/attendance-reports");
+    }, [report, setLocation, toast]);
 
     const { data: entries, isLoading: loadingEntries } = useQuery({
         queryKey: [`/api/attendance/${reportId}/entries`],
@@ -129,6 +139,7 @@ export default function AdminEditAttendance() {
                                 initialData={initialData}
                                 departmentId={report.departmentId}
                                 reportId={String(reportId)}
+                                reportType={report.reportType === 'fund' ? 'fund' : report.reportType === 'reporting' ? 'reporting' : 'regular'}
                                 termCheck={false}
                                 onSubmit={async (data) => {
                                     try {

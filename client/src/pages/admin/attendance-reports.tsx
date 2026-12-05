@@ -1,7 +1,7 @@
 import { serverLogout } from "@/lib/auth";
 import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { getReportPrefix } from "@shared/reportKind";
-import { useAdminSection, getAdminSection } from "@/lib/admin-access";
+import { useAdminSection, getAdminSection, isSectionLogin } from "@/lib/admin-access";
 import { reportForSection, sectionCodes, codesForUserCode, SECTIONS, defaultMonthOfSection } from "@shared/sections";
 import { isLetterEpid } from "@shared/employeeKind";
 import { useLocation } from "wouter";
@@ -2678,7 +2678,8 @@ export default function AttendanceReports() {
                                 >
                                   <Eye className="h-4 w-4" />
                                 </Button>
-                                {JSON.parse(localStorage.getItem("admin") || "{}").role !== 'salary' && (
+                                {/* Super Admin: any report; Accounts / Bill / Students section login: its Revolving Funds reports (the only ones it sees here) */}
+                                {(JSON.parse(localStorage.getItem("admin") || "{}").role !== 'salary' || isSectionLogin()) && (
                                   <Button
                                     variant="outline"
                                     size="icon"
