@@ -1661,7 +1661,7 @@ export function registerWagePayrollRoutes(app: Express) {
   // ── Cheques (one per bank branch and batch, from the AMU Deposit account) and pay-slip release ──
   /**
    * The same person paid twice in the month (all batches): the same employee on two passed lines (blocks release),
-   * the same bank account for different employees, or the same name for different employees (check only).
+   * the same bank account for different employees, or the same name and father's name for different employees (check only).
    */
   const duplicatesOf = (all: any[]) => {
     const where = (l: any) => ({ epid: l.epid, name: l.name, department: l.department_name || "", paymentCode: l.payment_code || "",
@@ -1682,9 +1682,11 @@ export function registerWagePayrollRoutes(app: Express) {
       seen.add(pairKey(ls));
       out.push({ kind: "account", text: `Bank account ${ls[0].bank_account} is given for ${new Set(ls.map((l) => l.epid)).size} different employees`, lines: ls.map(where) });
     }
-    for (const ls of groupBy((l) => String(l.name || "").toUpperCase().replace(/[^A-Z]/g, ""))) {
+    // a common name alone says little: only the same name AND the same father's name (both given)
+    const letters = (v: unknown) => String(v || "").toUpperCase().replace(/[^A-Z]/g, "");
+    for (const ls of groupBy((l) => (letters(l.name) && letters(l.father_name) ? `${letters(l.name)}|${letters(l.father_name)}` : ""))) {
       if (new Set(ls.map((l) => Number(l.employee_id))).size < 2 || seen.has(pairKey(ls))) continue;
-      out.push({ kind: "name", text: `Same name ${ls[0].name} for ${new Set(ls.map((l) => l.epid)).size} different employees — check it is not one person`, lines: ls.map(where) });
+      out.push({ kind: "name", text: `Same name ${ls[0].name} and father's name ${ls[0].father_name} for ${new Set(ls.map((l) => l.epid)).size} different employees — check it is not one person`, lines: ls.map(where) });
     }
     return out;
   };

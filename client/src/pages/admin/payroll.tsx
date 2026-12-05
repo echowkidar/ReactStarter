@@ -949,9 +949,18 @@ const rollHref = (id: number) => `/admin/payroll?roll=${id}`;
 // The same person paid twice in the month (all batches)
 function DuplicatesBox({ list }: { list: DuplicateRow[] }) {
   const tone = (k: DuplicateRow["kind"]) => (k === "name" ? "border-amber-300 bg-amber-50 text-amber-900" : "border-red-300 bg-red-50 text-red-900");
+  const [open, setOpen] = useState(list.length <= 3); // many: a one-line summary first
+  const order = { employee: 0, account: 1, name: 2 } as const;
+  const sorted = [...list].sort((a, b) => order[a.kind] - order[b.kind]);
+  const count = (k: DuplicateRow["kind"]) => list.filter((d) => d.kind === k).length;
   return (
     <div className="space-y-2">
-      {list.map((d, i) => (
+      <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-red-800 hover:underline" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+        <AlertTriangle className="h-3.5 w-3.5" /> Possibly paid twice:{" "}
+        {[count("employee") && `${count("employee")} same employee`, count("account") && `${count("account")} same bank account`, count("name") && `${count("name")} same name + father's name`].filter(Boolean).join(" · ")}
+      </button>
+      {open && sorted.map((d, i) => (
         <div key={i} className={`rounded-md border p-2 text-xs ${tone(d.kind)}`}>
           <div className="font-semibold"><AlertTriangle className="h-3.5 w-3.5 inline mr-1 -mt-0.5" />{d.text}</div>
           <ul className="mt-1 space-y-0.5">
