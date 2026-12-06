@@ -1591,8 +1591,8 @@ export default function AdminDashboard() {
                     className="text-center py-1 px-0.5 bg-white/70 rounded border border-purple-100 cursor-pointer hover:bg-purple-50 transition-colors"
                     onClick={() => setActiveUsersPopup({ open: true, type: 'admin' })}
                   >
-                    <p className="text-sm font-bold text-indigo-600 leading-none">{activeUsersStats.admins}</p>
-                    <p className="text-[7px] uppercase tracking-wider text-indigo-500 font-semibold">Admins</p>
+                    <p className="text-sm font-bold text-purple-600 leading-none">{activeUsersStats.admins}</p>
+                    <p className="text-[7px] uppercase tracking-wider text-purple-500 font-semibold">Admins</p>
                   </div>
                   <div
                     className="text-center py-1 px-0.5 bg-white/70 rounded border border-purple-100 cursor-pointer hover:bg-purple-50 transition-colors"
@@ -2527,7 +2527,7 @@ export default function AdminDashboard() {
               const title = t === 'all' ? 'Active Users' : t === 'department' ? 'Active Departments' : t === 'admin' ? 'Active Admins' : 'Active Employees';
               const list = (activeUsersStats.users || []).filter(u => t === 'all' || u.type === t);
               const typeStyle: Record<string, { label: string; bg: string; fg: string }> = {
-                admin: { label: 'Admin', bg: 'bg-indigo-100', fg: 'text-indigo-600' },
+                admin: { label: 'Admin', bg: 'bg-purple-100', fg: 'text-purple-600' },
                 department: { label: 'Department', bg: 'bg-blue-100', fg: 'text-blue-600' },
                 employee: { label: 'Employee', bg: 'bg-emerald-100', fg: 'text-emerald-600' },
               };

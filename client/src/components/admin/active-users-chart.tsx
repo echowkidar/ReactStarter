@@ -22,7 +22,7 @@ export type ActiveHistory = { stepSeconds: number; start: string; points: Active
 type SeriesKey = "departments" | "admins" | "employees";
 const SERIES: { key: SeriesKey; t: ActiveUserKind; short: string; label: string; color: string }[] = [
   { key: "departments", t: "d", short: "Depts", label: "Departments", color: "#3b82f6" },
-  { key: "admins", t: "a", short: "Admins", label: "Admins", color: "#6366f1" },
+  { key: "admins", t: "a", short: "Admins", label: "Admins", color: "#a855f7" },
   { key: "employees", t: "e", short: "Emps", label: "Employees", color: "#10b981" },
 ];
 
@@ -146,8 +146,8 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
             <defs>
               {SERIES.map((s) => (
                 <linearGradient key={s.key} id={`au-fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={s.color} stopOpacity={0.55} />
-                  <stop offset="100%" stopColor={s.color} stopOpacity={0.12} />
+                  <stop offset="0%" stopColor={s.color} stopOpacity={0.95} />
+                  <stop offset="100%" stopColor={s.color} stopOpacity={0.7} />
                 </linearGradient>
               ))}
             </defs>
@@ -179,13 +179,16 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
                 name={s.label}
                 stackId="users"
                 type="stepAfter"
-                stroke={s.color}
-                strokeWidth={1.5}
+                // No outline: in a stack a type with 0 would draw its line on top of the others
+                stroke="none"
                 fill={`url(#au-fill-${s.key})`}
                 hide={hidden.has(s.key)}
                 isAnimationActive={false}
                 dot={false}
-                activeDot={{ r: 2.5, strokeWidth: 0 }}
+                activeDot={(p: any) =>
+                  p?.payload?.[s.key] > 0
+                    ? <circle key={`${s.key}-${p.index}`} cx={p.cx} cy={p.cy} r={3} fill={s.color} stroke="#fff" strokeWidth={1} />
+                    : <g key={`${s.key}-${p.index}`} />}
               />
             ))}
           </AreaChart>
