@@ -15,8 +15,9 @@ import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
   User, ShieldCheck, Briefcase, LayoutDashboard, FileCheck, Users, Mail, FileImage, ScrollText,
-  Send, Ticket, Megaphone, UserCog, Phone, Settings, LogOut, Menu, ChevronRight, FileSignature, Wallet,
+  Send, Ticket, Megaphone, UserCog, Phone, Settings, LogOut, Menu, ChevronRight, FileSignature, Wallet, KeyRound,
 } from "lucide-react";
+import { AdminChangePasswordDialog } from "@/components/admin-change-password";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,7 @@ export default function AdminHeader({ className }: AdminHeaderProps) {
     if (!pageFitsSection(location, key)) setLocation("/admin/dashboard");
   };
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
   const adminInfo = readAdmin();
   const access = getAdminAccess();
   const { email, isViewOnly, isQasim } = access;
@@ -253,6 +255,15 @@ export default function AdminHeader({ className }: AdminHeaderProps) {
           <ThemeToggle />
           <button
             type="button"
+            onClick={() => setPwOpen(true)}
+            title="Change password"
+            aria-label="Change password"
+            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          >
+            <KeyRound className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={() => logoutAdmin(setLocation)}
             title="Logout"
             className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium text-red-600 transition-colors hover:bg-red-50"
@@ -325,6 +336,14 @@ export default function AdminHeader({ className }: AdminHeaderProps) {
               <ThemeToggle showLabel className="mt-2 h-auto justify-start gap-3 px-3 py-2.5" />
               <button
                 type="button"
+                onClick={() => { setMenuOpen(false); setPwOpen(true); }}
+                className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <KeyRound className="h-4 w-4" />
+                Change password
+              </button>
+              <button
+                type="button"
                 onClick={() => logoutAdmin(setLocation)}
                 className="mt-2 flex items-center gap-3 rounded-md border-t px-3 py-2.5 text-sm font-medium text-red-600 hover:bg-red-50"
               >
@@ -335,6 +354,7 @@ export default function AdminHeader({ className }: AdminHeaderProps) {
           </SheetContent>
         </Sheet>
       </header>
+      <AdminChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
 
       {/* Breadcrumb on sub-pages */}
       {crumbs.length > 0 && (

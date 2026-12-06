@@ -332,6 +332,8 @@ export async function registerRoutes(app: Express) {
     rateLimit({ windowMs: 60 * 60_000, max: 10, message: "Too many reset requests. Please try again later." }));
   app.use(["/api/auth/reset-password", "/api/auth/admin/reset-password", "/api/auth/verify-reset-token"],
     rateLimit({ windowMs: 15 * 60_000, max: 30 }));
+  app.use("/api/auth/admin/change-password",
+    rateLimit({ windowMs: 15 * 60_000, max: 10, message: "Too many attempts. Please wait 15 minutes." }));
 
   // Initialize notices tables
   try {
@@ -932,6 +934,43 @@ export async function registerRoutes(app: Express) {
     } catch (error) {
       console.error("Admin reset password error:", error);
       return res.status(500).json({ message: "Failed to reset admin password" });
+    }
+  });
+
+  // Logged-in admin changes their own password (current password needed).
+  // This login stays; the admin's other logins end (session password check).
+  app.post("/api/auth/admin/change-password", async (req, res) => {
+    try {
+      const admin = await sessionAdmin(req);
+      if (!admin) return res.status(401).json({ message: "Please log in again" });
+
+      const { currentPassword, newPassword, confirmPassword } = req.body || {};
+      if (typeof currentPassword !== "string" || typeof newPassword !== "string" || !currentPassword || !newPassword) {
+        return res.status(400).json({ message: "Please fill in all fields" });
+      }
+      if (String(admin.password) !== currentPassword) {
+        return res.status(400).json({ message: "Current password is not correct" });
+      }
+      if (newPassword.length < 8) {
+        return res.status(400).json({ message: "New password must be at least 8 characters" });
+      }
+      if (newPassword.trim() !== newPassword) {
+        return res.status(400).json({ message: "New password cannot start or end with a space" });
+      }
+      if (typeof confirmPassword === "string" && confirmPassword !== newPassword) {
+        return res.status(400).json({ message: "New password and confirmation do not match" });
+      }
+      if (newPassword === currentPassword) {
+        return res.status(400).json({ message: "New password must be different from the current one" });
+      }
+
+      const updated = await storage.updateAdmin(admin.id, { password: newPassword });
+      req.session.adminPwFp = passwordFingerprint(updated.password);
+      await saveSession(req);
+      return res.json({ message: "Password changed" });
+    } catch (error) {
+      console.error("Admin change password error:", error);
+      return res.status(500).json({ message: "Could not change the password" });
     }
   });
 
