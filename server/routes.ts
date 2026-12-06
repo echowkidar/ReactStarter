@@ -41,7 +41,7 @@ import { registerOracleSyncRoutes } from "./oracleSync";
 import { registerPaybillRoutes } from "./paybillSync";
 import { rateLimit, safeUploadName } from "./security";
 import { createResetToken, isResetTokenValid, clearResetToken } from "./passwordReset";
-import { touchStaff, endActive, activeCounts, activeUsersFor } from "./activeUsers";
+import { touchStaff, endActive, activeUsersFor, activeHistory, saveSnapshot, ensureSnapshotColumns } from "./activeUsers";
 import { verifyAdminSession, requireBodyDepartment, passwordFingerprint, regenerateKeeping, saveSession, sessionAdmin, sessionDepartmentId, sessionStaff, SESSION_COOKIE, cookieDomainFor } from "./auth";
 import { findStaffForLogin, registerStaffRoutes } from "./dakStaff";
 import { buildHistoryView } from "./employeeHistoryView";
@@ -386,6 +386,7 @@ export async function registerRoutes(app: Express) {
         timestamp TIMESTAMP NOT NULL DEFAULT NOW()
       )
     `);
+    await ensureSnapshotColumns();
 
     // Create login_attempts table for brute force protection
     await db.execute(sql`
@@ -594,30 +595,8 @@ export async function registerRoutes(app: Express) {
   // Get active users history (for graph) - sourced from active_user_snapshots (Session State)
   app.get("/api/admin/active-users/history", async (req, res) => {
     try {
-      const { period } = req.query;
-      const { db } = await import("./db");
-      const { sql } = await import("drizzle-orm");
-
-      let interval = "6 hours"; // Default to 6h per new default
-      if (period === "1h") interval = "1 hour";
-      if (period === "6h") interval = "6 hours";
-      if (period === "24h") interval = "24 hours";
-      if (period === "7d") interval = "7 days";
-      if (period === "current_month") interval = "30 days";
-
-      // Simple query for snapshots
-      // No need for generate_series as snapshots are taken regularly by the server
-      const history = await db.execute(sql`
-        SELECT timestamp AT TIME ZONE 'UTC' as timestamp, count 
-        FROM active_user_snapshots 
-        WHERE timestamp AT TIME ZONE 'UTC' > NOW() - ${interval}::interval 
-        ORDER BY timestamp ASC
-      `);
-
-      return res.json(history.rows.map(row => ({
-        timestamp: row.timestamp,
-        count: parseInt((row.count as any).toString())
-      })));
+      // Per time bucket: count of each type and who was online (super admins only for a super admin)
+      return res.json(await activeHistory(String(req.query.period || "6h"), await sessionAdmin(req)));
     } catch (error) {
       console.error("Error getting active users history:", error);
       return res.status(500).json({ message: "Failed to get history" });
@@ -627,16 +606,7 @@ export async function registerRoutes(app: Express) {
   // Snapshot task - Every 1 minute
   setInterval(async () => {
     try {
-      const { db } = await import("./db");
-      const { sql } = await import("drizzle-orm");
-      const stats = activeCounts();
-
-      await db.execute(sql`
-        INSERT INTO active_user_snapshots (count, admin_count, department_count, timestamp)
-        VALUES (${stats.total}, ${stats.admins}, ${stats.departments}, NOW())
-      `);
-      // Cleanup old snapshots (> 30 days)
-      await db.execute(sql`DELETE FROM active_user_snapshots WHERE timestamp < NOW() - INTERVAL '30 days'`);
+      await saveSnapshot(); // counts per type + who was online; rows older than 35 days removed
     } catch (err) {
       console.error("Error saving active user snapshot:", err);
     }

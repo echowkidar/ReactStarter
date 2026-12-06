@@ -122,15 +122,126 @@ export function endActive(req: Request, which?: "claim" | "slip") {
   for (const k of keys) { active.delete(k); firstSeen.delete(k); }
 }
 
-/** Counts for the snapshot graph (everyone) */
-export function activeCounts() {
+// ── History (graph) ──────────────────────────────────────────────────────────
+// Every minute one row in active_user_snapshots: counts per type plus a short
+// list of who was online. Counts are of people (two browsers of one admin = 1).
+
+/** One person in a snapshot: t = type, n = name, x = extra (role / staff / EPID), s = super admin */
+type SnapUser = { t: "a" | "d" | "e"; n: string; x: string | null; s?: 1 };
+
+const ROLE_LABEL: Record<string, string> = { super: "Super Admin", super_admin: "Super Admin", superadmin: "Super Admin", salary: "Salary Admin", salary_admin: "Salary Admin" };
+
+function snapUser(s: ActiveSession): SnapUser {
+  if (s.type === "admin") {
+    const role = s.role ? (ROLE_LABEL[s.role] || s.role) : null;
+    const x = [role, s.detail].filter(Boolean).join(" · ") || null;
+    return s.superAdmin ? { t: "a", n: s.name, x, s: 1 } : { t: "a", n: s.name, x };
+  }
+  if (s.type === "department") return { t: "d", n: s.name, x: s.detail || null };
+  return { t: "e", n: s.name, x: [s.epid ? `EPID ${s.epid}` : null, s.source].filter(Boolean).join(" · ") || null };
+}
+
+/** Who is online now, for the minute snapshot (everyone, super admins flagged) */
+export function activeSnapshot() {
   cleanup();
-  const all = Array.from(active.values());
+  const seen = new Map<string, SnapUser>();
+  for (const s of Array.from(active.values())) {
+    const u = snapUser(s);
+    seen.set(`${u.t}|${u.n}|${u.x ?? ""}`, u);
+  }
+  const users = Array.from(seen.values()).sort((a, b) => a.t.localeCompare(b.t) || a.n.localeCompare(b.n));
   return {
-    total: all.length,
-    admins: all.filter((s) => s.type === "admin").length,
-    departments: all.filter((s) => s.type === "department").length,
-    employees: all.filter((s) => s.type === "employee").length,
+    total: users.length,
+    admins: users.filter((u) => u.t === "a").length,
+    superAdmins: users.filter((u) => u.s).length,
+    departments: users.filter((u) => u.t === "d").length,
+    employees: users.filter((u) => u.t === "e").length,
+    users,
+  };
+}
+
+/** Additive columns for the per-type graph (old rows keep NULL there) */
+export async function ensureSnapshotColumns() {
+  await db.execute(sql`ALTER TABLE active_user_snapshots
+    ADD COLUMN IF NOT EXISTS employee_count INTEGER,
+    ADD COLUMN IF NOT EXISTS super_admin_count INTEGER,
+    ADD COLUMN IF NOT EXISTS users JSONB`);
+}
+
+export async function saveSnapshot() {
+  const s = activeSnapshot();
+  await db.execute(sql`
+    INSERT INTO active_user_snapshots (count, admin_count, department_count, employee_count, super_admin_count, users, timestamp)
+    VALUES (${s.total}, ${s.admins}, ${s.departments}, ${s.employees}, ${s.superAdmins}, ${JSON.stringify(s.users)}::jsonb, NOW())`);
+  await db.execute(sql`DELETE FROM active_user_snapshots WHERE timestamp < NOW() - INTERVAL '35 days'`);
+}
+
+const PERIODS: Record<string, { ms: number; step: number }> = {
+  "1h": { ms: 60 * 60_000, step: 60 },
+  "6h": { ms: 6 * 60 * 60_000, step: 60 },
+  "24h": { ms: 24 * 60 * 60_000, step: 5 * 60 },
+  "7d": { ms: 7 * 24 * 60 * 60_000, step: 30 * 60 },
+};
+
+/** Start of this month in India (IST, UTC+5:30), as a UTC Date */
+function monthStartIst(): Date {
+  const ist = new Date(Date.now() + 330 * 60_000);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 330 * 60_000);
+}
+
+/**
+ * Graph points for a period: per time bucket the highest count of each type
+ * and who was online in it. Super admins are left out unless the viewer is one.
+ */
+export async function activeHistory(period: string, viewer: any) {
+  const p = period === "current_month"
+    ? { start: monthStartIst(), step: 2 * 60 * 60 }
+    : (() => { const d = PERIODS[period] || PERIODS["6h"]; return { start: new Date(Date.now() - d.ms), step: d.step }; })();
+  const hideSuper = !viewerIsSuper(viewer);
+  const step = p.step;
+  const start = p.start.toISOString();
+
+  // Stored timestamps are UTC wall-clock (TIMESTAMP without zone), as before
+  const counts = await db.execute(sql`
+    WITH s AS (
+      SELECT to_timestamp(floor(extract(epoch FROM timestamp AT TIME ZONE 'UTC') / ${step}::int) * ${step}::int) AS b,
+             count, admin_count, department_count,
+             COALESCE(employee_count, 0) AS emp,
+             CASE WHEN ${hideSuper}::boolean THEN COALESCE(super_admin_count, 0) ELSE 0 END AS sup
+      FROM active_user_snapshots
+      WHERE timestamp AT TIME ZONE 'UTC' >= ${start}::timestamptz
+    )
+    SELECT b, MAX(count - sup) AS total, MAX(admin_count - sup) AS admins,
+           MAX(department_count) AS departments, MAX(emp) AS employees
+    FROM s GROUP BY b ORDER BY b`);
+
+  const people = await db.execute(sql`
+    WITH s AS (
+      SELECT to_timestamp(floor(extract(epoch FROM timestamp AT TIME ZONE 'UTC') / ${step}::int) * ${step}::int) AS b, users
+      FROM active_user_snapshots
+      WHERE timestamp AT TIME ZONE 'UTC' >= ${start}::timestamptz AND users IS NOT NULL
+    )
+    SELECT s.b, jsonb_agg(DISTINCT u) AS users
+    FROM s, jsonb_array_elements(s.users) u
+    WHERE NOT ${hideSuper}::boolean OR COALESCE(u->>'s', '') <> '1'
+    GROUP BY s.b`);
+
+  const usersAt = new Map<number, SnapUser[]>();
+  for (const r of people.rows as any[]) usersAt.set(new Date(r.b).getTime(), r.users || []);
+
+  const n = (v: unknown) => Math.max(0, Number(v) || 0);
+  return {
+    stepSeconds: step,
+    start,
+    points: (counts.rows as any[]).map((r) => {
+      const t = new Date(r.b).getTime();
+      const users = (usersAt.get(t) || []).map(({ t: type, n: name, x }) => ({ t: type, n: name, x }));
+      return {
+        timestamp: new Date(t).toISOString(),
+        total: n(r.total), admins: n(r.admins), departments: n(r.departments), employees: n(r.employees),
+        users,
+      };
+    }),
   };
 }
 

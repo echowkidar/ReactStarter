@@ -34,6 +34,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useHeartbeat } from "@/hooks/useHeartbeat";
 import { ReportingEmployeesDialog, useAdminReportingEmployees } from "@/components/admin/reporting-employees-dialog";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Label, BarChart, Bar, Legend } from 'recharts';
+import { ActiveUsersChart, type ActiveHistory } from "@/components/admin/active-users-chart";
 
 import { useState, useMemo, useEffect, useRef } from "react";
 import PayrollAmountDonut from "@/components/admin/payroll-amount-donut";
@@ -476,7 +477,7 @@ export default function AdminDashboard() {
 
   // Active Users Graph Data
   const [activeUsersPeriod, setActiveUsersPeriod] = useState<string>("6h");
-  const { data: activeUsersHistory = [] } = useQuery<{ timestamp: string; count: number }[]>({
+  const { data: activeUsersHistory } = useQuery<ActiveHistory>({
     queryKey: ["/api/admin/active-users/history", activeUsersPeriod],
     queryFn: async () => {
       const response = await apiRequest("GET", `/api/admin/active-users/history?period=${activeUsersPeriod}`);
@@ -1618,82 +1619,8 @@ export default function AdminDashboard() {
               </Select>
             </div>
 
-            {/* Graph Area */}
-            <div className="flex-1 min-w-0 h-full pt-1">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={activeUsersHistory?.map(d => ({ ...d, timestamp: new Date(d.timestamp).getTime() })) || []}
-                  margin={{ top: 5, right: 0, left: -25, bottom: 0 }}
-                >
-                  <defs>
-                    <linearGradient id="colorCount" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#8884d8" stopOpacity={0.8} />
-                      <stop offset="95%" stopColor="#8884d8" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e0e0e0" />
-                  <XAxis
-                    dataKey="timestamp"
-                    type="number"
-                    domain={(() => {
-                      // Calculate domain based on DATA, not just "now", to prevent the "blank gap"
-                      // Use the latest data point as the "end" time, or fallback to now if empty
-                      const data = activeUsersHistory?.map(d => ({ ...d, timestamp: new Date(d.timestamp).getTime() })) || [];
-                      const latestDataTime = data.length > 0 ? Math.max(...data.map(d => d.timestamp)) : Date.now();
-
-                      // However, if we only use latestDataTime, the graph stops. 
-                      // But the user likes "updates with heartbeat". 
-                      // If we use Date.now(), we get a gap.
-                      // So we use latestDataTime. This means the time axis "stalls" until next update.
-                      const endTime = latestDataTime;
-
-                      let start = endTime - 6 * 60 * 60 * 1000; // default 6h
-                      if (activeUsersPeriod === '1h') start = endTime - 1 * 60 * 60 * 1000;
-                      if (activeUsersPeriod === '6h') start = endTime - 6 * 60 * 60 * 1000;
-                      if (activeUsersPeriod === '24h') start = endTime - 24 * 60 * 60 * 1000;
-                      if (activeUsersPeriod === '7d') start = endTime - 7 * 24 * 60 * 60 * 1000;
-                      if (activeUsersPeriod === 'current_month') {
-                        const d = new Date();
-                        d.setDate(1); d.setHours(0, 0, 0, 0);
-                        start = d.getTime();
-                      }
-                      return [start, endTime];
-                    })()}
-                    scale="time"
-                    tick={{ fontSize: 9 }}
-                    axisLine={false}
-                    tickLine={false}
-                    tickFormatter={(val) => {
-                      const d = new Date(val);
-                      return activeUsersPeriod === '1h' || activeUsersPeriod === '6h' || activeUsersPeriod === '24h'
-                        ? d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata', hour12: false })
-                        : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' });
-                    }}
-                    minTickGap={30}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 9 }}
-                    width={45}
-                    axisLine={false}
-                    tickLine={false}
-                    allowDecimals={false}
-                  />
-                  <Tooltip
-                    labelFormatter={(val) => new Date(val).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                    contentStyle={{ fontSize: '11px', borderRadius: '6px', padding: '4px 8px' }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="count"
-                    stroke="#8884d8"
-                    strokeWidth={2}
-                    fillOpacity={1}
-                    fill="url(#colorCount)"
-                    animationDuration={500}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
+            {/* Graph Area: per-type timeline (hover = who, click = full list) */}
+            <ActiveUsersChart history={activeUsersHistory} period={activeUsersPeriod} />
           </div>
 
           {/* Visitors - Current Month */}

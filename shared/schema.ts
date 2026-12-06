@@ -288,6 +288,9 @@ export const activeUserSnapshots = pgTable("active_user_snapshots", {
   count: integer("count").notNull(),
   adminCount: integer("admin_count").notNull(),
   departmentCount: integer("department_count").notNull(),
+  employeeCount: integer("employee_count"),
+  superAdminCount: integer("super_admin_count"),
+  users: jsonb("users"), // who was online: [{ t: "a"|"d"|"e", n: name, x: extra, s?: 1 }]
   timestamp: timestamp("timestamp").notNull().defaultNow(),
 });
 
