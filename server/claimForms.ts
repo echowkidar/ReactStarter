@@ -21,6 +21,7 @@ import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { sessionAdmin, sessionDepartmentId, sessionStaff, regenerateKeeping, saveSession } from "./auth";
 import { rateLimit, safeUploadName } from "./security";
+import { touchEmployee, endActive } from "./activeUsers";
 import { notify } from "./notify";
 import { buildClaimPdf, claimPrintCode, claimPrintRef } from "./claimPdf";
 import { ceaRates } from "./ceaSettings";
@@ -280,6 +281,7 @@ async function claimant(req: Request): Promise<EmployeeRow | null> {
     if (!loggedIn || certifyingDepartment(e).id !== by.departmentId) return end();
   }
   req.session.claimAt = Date.now();
+  if (!by) touchEmployee(req, "claim", employeeSummary(e)); // a department filling forms is counted as that department
   return e;
 }
 
@@ -735,6 +737,7 @@ export function registerClaimFormRoutes(app: Express) {
     req.session.claimEmployeeId = Number(row.id);
     req.session.claimAt = Date.now();
     await saveSession(req);
+    touchEmployee(req, "claim", employeeSummary(row));
     res.json({ employee: employeeSummary(row), claims: await claimsOfEmployee(Number(row.id)) });
   }));
 
@@ -745,6 +748,7 @@ export function registerClaimFormRoutes(app: Express) {
   }));
 
   app.post("/api/public/forms/logout", wrap(async (req, res) => {
+    endActive(req, "claim");
     delete req.session.claimEmployeeId;
     delete req.session.claimAt;
     delete req.session.claimByDepartment;

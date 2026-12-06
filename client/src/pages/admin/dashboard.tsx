@@ -452,11 +452,16 @@ export default function AdminDashboard() {
   // ============ End Locked Users State & Queries ============
 
   // Fetch active users count (refresh every 10 seconds)
-  const { data: activeUsersStats = { total: 0, departments: 0, admins: 0, users: [] } } = useQuery<{
+  const { data: activeUsersStats = { total: 0, departments: 0, admins: 0, employees: 0, users: [] } } = useQuery<{
     total: number;
     departments: number;
     admins: number;
-    users: { type: string, name: string, lastSeen: string, loginTime: string }[];
+    employees: number;
+    users: {
+      type: 'admin' | 'department' | 'employee'; name: string; email: string | null; role: string | null;
+      detail: string | null; epid: string | null; source: string | null; superAdmin: boolean;
+      ip: string; device: string; lastSeen: string; loginTime: string;
+    }[];
   }>({
     queryKey: ["/api/admin/active-users"],
     queryFn: async () => {
@@ -609,7 +614,7 @@ export default function AdminDashboard() {
   const [deleteStage, setDeleteStage] = useState<1 | 2>(1);
 
   // Active Users Popup state
-  const [activeUsersPopup, setActiveUsersPopup] = useState<{ open: boolean; type: 'department' | 'admin' }>({ open: false, type: 'department' });
+  const [activeUsersPopup, setActiveUsersPopup] = useState<{ open: boolean; type: 'all' | 'department' | 'admin' | 'employee' }>({ open: false, type: 'department' });
 
   // Format active duration
   const formatActiveDuration = (lastSeen: string | Date, loginTime?: string | Date) => {
@@ -1566,8 +1571,11 @@ export default function AdminDashboard() {
                 </div>
 
                 {/* Compact Stats Grid */}
-                <div className="grid grid-cols-2 gap-1 mt-2">
-                  <div className="text-center py-1 px-1 bg-white/70 rounded border border-purple-100 shadow-sm col-span-2">
+                <div className="grid grid-cols-3 gap-1 mt-2">
+                  <div
+                    className="text-center py-1 px-1 bg-white/70 rounded border border-purple-100 shadow-sm col-span-3 cursor-pointer hover:bg-purple-50 transition-colors"
+                    onClick={() => setActiveUsersPopup({ open: true, type: 'all' })}
+                  >
                     <p className="text-xl font-bold text-purple-700 leading-none">{activeUsersStats.total}</p>
                     <p className="text-[8px] uppercase tracking-wider text-purple-600 font-semibold">Total</p>
                   </div>
@@ -1584,6 +1592,13 @@ export default function AdminDashboard() {
                   >
                     <p className="text-sm font-bold text-indigo-600 leading-none">{activeUsersStats.admins}</p>
                     <p className="text-[7px] uppercase tracking-wider text-indigo-500 font-semibold">Admins</p>
+                  </div>
+                  <div
+                    className="text-center py-1 px-0.5 bg-white/70 rounded border border-purple-100 cursor-pointer hover:bg-purple-50 transition-colors"
+                    onClick={() => setActiveUsersPopup({ open: true, type: 'employee' })}
+                  >
+                    <p className="text-sm font-bold text-emerald-600 leading-none">{activeUsersStats.employees ?? 0}</p>
+                    <p className="text-[7px] uppercase tracking-wider text-emerald-500 font-semibold">Emps</p>
                   </div>
                 </div>
               </div>
@@ -2579,36 +2594,71 @@ export default function AdminDashboard() {
 
         {/* Active Users Dialog */}
         <Dialog open={activeUsersPopup.open} onOpenChange={(open) => setActiveUsersPopup(prev => ({ ...prev, open }))}>
-          <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>
-                Active {activeUsersPopup.type === 'department' ? 'Departments' : 'Admins'}
-              </DialogTitle>
-              <DialogDescription>
-                Live list of currently active {activeUsersPopup.type === 'department' ? 'departments' : 'admin users'}.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="mt-4 space-y-2">
-              {activeUsersStats.users?.filter(u => u.type === activeUsersPopup.type).length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
-                  No active {activeUsersPopup.type === 'department' ? 'departments' : 'admins'} found.
-                </div>
-              ) : (
-                activeUsersStats.users?.filter(u => u.type === activeUsersPopup.type).map((user, idx) => (
-                  <div key={idx} className="flex justify-between items-center p-3 border rounded-md hover:bg-muted/50 transition-colors">
-                    <div className="flex items-center gap-3">
-                      <div className={`p-2 rounded-full ${activeUsersPopup.type === 'department' ? 'bg-blue-100' : 'bg-indigo-100'}`}>
-                        <Users className={`h-4 w-4 ${activeUsersPopup.type === 'department' ? 'text-blue-600' : 'text-indigo-600'}`} />
-                      </div>
-                      <span className="font-medium">{user.name}</span>
-                    </div>
-                    <span className="text-sm text-muted-foreground whitespace-nowrap">
-                      {formatActiveDuration(user.lastSeen, user.loginTime)}
-                    </span>
+          <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+            {(() => {
+              const t = activeUsersPopup.type;
+              const title = t === 'all' ? 'Active Users' : t === 'department' ? 'Active Departments' : t === 'admin' ? 'Active Admins' : 'Active Employees';
+              const list = (activeUsersStats.users || []).filter(u => t === 'all' || u.type === t);
+              const typeStyle: Record<string, { label: string; bg: string; fg: string }> = {
+                admin: { label: 'Admin', bg: 'bg-indigo-100', fg: 'text-indigo-600' },
+                department: { label: 'Department', bg: 'bg-blue-100', fg: 'text-blue-600' },
+                employee: { label: 'Employee', bg: 'bg-emerald-100', fg: 'text-emerald-600' },
+              };
+              const time = (v: string) => new Date(v).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+              const seen = (v: string) => {
+                const m = Math.floor((Date.now() - new Date(v).getTime()) / 60000);
+                return m < 1 ? 'just now' : `${m}m ago`;
+              };
+              const roleLabel = (r: string | null) => !r ? null
+                : ['super', 'super_admin', 'superadmin'].includes(r) ? 'Super Admin'
+                : ['salary', 'salary_admin'].includes(r) ? 'Salary Admin'
+                : r.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle>{title} ({list.length})</DialogTitle>
+                    <DialogDescription>
+                      Who is using the site right now. Admins and departments: page open in the last 2 minutes; employees (claim forms, pay slip): used in the last 5 minutes.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <div className="mt-4 space-y-2">
+                    {list.length === 0 ? (
+                      <div className="text-center py-8 text-muted-foreground">Nobody active right now.</div>
+                    ) : list.map((user, idx) => {
+                      const s = typeStyle[user.type] || typeStyle.admin;
+                      const role = roleLabel(user.role);
+                      return (
+                        <div key={idx} className="flex gap-3 p-3 border rounded-md hover:bg-muted/50 transition-colors">
+                          <div className={`p-2 rounded-full h-fit ${s.bg}`}>
+                            <Users className={`h-4 w-4 ${s.fg}`} />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium">{user.name}</span>
+                              {t === 'all' && <Badge variant="outline" className="text-[10px]">{s.label}</Badge>}
+                              {role && <Badge variant="secondary" className="text-[10px]">{role}</Badge>}
+                              {user.source && <Badge variant="secondary" className="text-[10px]">{user.source}</Badge>}
+                            </div>
+                            <div className="text-xs text-muted-foreground mt-1 space-y-0.5">
+                              {(user.epid || user.detail) && (
+                                <div>{[user.epid ? `EPID ${user.epid}` : null, user.detail].filter(Boolean).join(' · ')}</div>
+                              )}
+                              {user.email && <div className="truncate">{user.email}</div>}
+                              <div>{user.device}{user.ip ? ` · IP ${user.ip}` : ''}</div>
+                            </div>
+                          </div>
+                          <div className="text-right text-xs text-muted-foreground whitespace-nowrap">
+                            <div>Since {time(user.loginTime)}</div>
+                            <div>({formatActiveDuration(user.lastSeen, user.loginTime).replace(' ago', '')})</div>
+                            <div className="mt-1">Seen {seen(user.lastSeen)}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                ))
-              )}
-            </div>
+                </>
+              );
+            })()}
           </DialogContent>
         </Dialog>
 

@@ -41,6 +41,7 @@ import { registerOracleSyncRoutes } from "./oracleSync";
 import { registerPaybillRoutes } from "./paybillSync";
 import { rateLimit, safeUploadName } from "./security";
 import { createResetToken, isResetTokenValid, clearResetToken } from "./passwordReset";
+import { touchStaff, endActive, activeCounts, activeUsersFor } from "./activeUsers";
 import { verifyAdminSession, requireBodyDepartment, passwordFingerprint, regenerateKeeping, saveSession, sessionAdmin, sessionDepartmentId, sessionStaff, SESSION_COOKIE, cookieDomainFor } from "./auth";
 import { findStaffForLogin, registerStaffRoutes } from "./dakStaff";
 import { buildHistoryView } from "./employeeHistoryView";
@@ -305,52 +306,7 @@ async function clearLoginAttempts(identifier: string): Promise<void> {
 }
 // ============ End Login Security ============
 
-// ============ Active Users Tracking ============
-// In-memory store for active users (session-based heartbeat)
-interface ActiveSession {
-  id: string;
-  type: 'department' | 'admin';
-  name: string;
-  email?: string;
-  lastHeartbeat: Date;
-  loginTime: Date;
-}
-
-const activeUsers = new Map<string, ActiveSession>();
-
-// Cleanup expired sessions (older than 2 minutes)
-const HEARTBEAT_TIMEOUT = 2 * 60 * 1000; // 2 minutes
-
-function cleanupExpiredSessions() {
-  const now = Date.now();
-  const entries = Array.from(activeUsers.entries());
-  for (const [sessionId, session] of entries) {
-    if (now - session.lastHeartbeat.getTime() > HEARTBEAT_TIMEOUT) {
-      activeUsers.delete(sessionId);
-    }
-  }
-}
-
-// Run cleanup every minute
-setInterval(cleanupExpiredSessions, 60 * 1000);
-
-function getActiveUsersCount() {
-  cleanupExpiredSessions();
-  const departments = Array.from(activeUsers.values()).filter(s => s.type === 'department');
-  const admins = Array.from(activeUsers.values()).filter(s => s.type === 'admin');
-  return {
-    total: activeUsers.size,
-    departments: departments.length,
-    admins: admins.length,
-    users: Array.from(activeUsers.values()).map(s => ({
-      type: s.type,
-      name: s.name,
-      lastSeen: s.lastHeartbeat,
-      loginTime: s.loginTime
-    }))
-  };
-}
-// ============ End Active Users Tracking ============
+// Active users tracking: see ./activeUsers
 
 // Define the type expected by the client components for this route
 // Note: Adjust fields based on what's *actually* needed by the client dropdowns
@@ -606,40 +562,27 @@ export async function registerRoutes(app: Express) {
   // Heartbeat - clients call this every 30 seconds to stay active
 
   app.post("/api/heartbeat", async (req, res) => {
-    const { sessionId, type, name, email } = req.body;
-
-    if (!sessionId || !type || !name) {
-      return res.status(400).json({ message: "Missing required fields" });
+    try {
+      // Who this is comes from the login session, not from the browser
+      const admin = await sessionAdmin(req);
+      const deptId = admin ? null : await sessionDepartmentId(req);
+      await touchStaff(req, admin, deptId, deptId ? sessionStaff(req) : null);
+    } catch (error) {
+      console.error("Heartbeat error:", error);
     }
-
-    const existing = activeUsers.get(sessionId);
-
-    activeUsers.set(sessionId, {
-      id: sessionId,
-      type: type as 'department' | 'admin',
-      name,
-      email,
-      lastHeartbeat: new Date(),
-      loginTime: existing ? existing.loginTime : new Date()
-    });
-
     return res.json({ success: true });
   });
 
-  // Logout - remove session from active users
+  // Logout - remove this browser session from active users
   app.post("/api/heartbeat/logout", async (req, res) => {
-    const { sessionId } = req.body;
-    if (sessionId) {
-      activeUsers.delete(sessionId);
-    }
+    endActive(req);
     return res.json({ success: true });
   });
 
-  // Get active users count (admin only)
+  // Active users (admins only, via the /api/admin gate); super admins listed only for a super admin
   app.get("/api/admin/active-users", async (req, res) => {
     try {
-      const stats = getActiveUsersCount();
-      return res.json(stats);
+      return res.json(activeUsersFor(await sessionAdmin(req)));
     } catch (error) {
       console.error("Error getting active users:", error);
       return res.status(500).json({ message: "Failed to get active users" });
@@ -684,7 +627,7 @@ export async function registerRoutes(app: Express) {
     try {
       const { db } = await import("./db");
       const { sql } = await import("drizzle-orm");
-      const stats = getActiveUsersCount();
+      const stats = activeCounts();
 
       await db.execute(sql`
         INSERT INTO active_user_snapshots (count, admin_count, department_count, timestamp)

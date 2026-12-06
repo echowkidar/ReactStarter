@@ -17,6 +17,7 @@ import { db } from "./db";
 import { regenerateKeeping, saveSession, sessionAdmin } from "./auth";
 import { sectionCodes, sectionOfAdmin } from "../shared/sections";
 import { rateLimit } from "./security";
+import { touchEmployee, endActive } from "./activeUsers";
 import { WAGE_CATEGORY_LABELS, type WageCategory } from "../shared/wagePayroll";
 import { sectionLabel } from "../shared/sections";
 import { buildWageSlipPdf, type WageSlip } from "./wagePayrollPdf";
@@ -100,7 +101,9 @@ export async function identified(req: Request): Promise<any | null> {
   const r = await db.execute(sql`
     SELECT e.id, e.epid, e.name, e.designation, d.name AS department_name
     FROM employees e LEFT JOIN departments d ON d.id = e.department_id WHERE e.id = ${id}`);
-  return (r.rows[0] as any) || null;
+  const row = (r.rows[0] as any) || null;
+  if (row) touchEmployee(req, "slip", { epid: row.epid, name: row.name, designation: row.designation, departmentName: row.department_name });
+  return row;
 }
 
 // ── PIN ─────────────────────────────────────────────────────────────────────
@@ -510,6 +513,7 @@ export function registerWageSlipPublicRoutes(app: Express) {
   }));
 
   app.post(`${base}/logout`, wrap(async (req, res) => {
+    endActive(req, "slip");
     delete req.session.slipEmployeeId;
     delete req.session.slipAt;
     delete req.session.slipPendingId;
