@@ -905,14 +905,14 @@ function ChequesAndRelease({ section, ym, batch, setBatch, readOnly = false }: {
   return (
     <Card>
       <CardContent className="p-4 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+        <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
             <h2 className="font-semibold">Cheques &amp; pay slip release — {MONTHS[ym.month - 1]} {ym.year}</h2>
             <p className="text-xs text-slate-500">One cheque per bank branch and paying account (AMU Deposit account, or the account set on the fund, e.g. Development Fund). Enter each cheque's number and date; pay slips become visible to employees only after you release them.</p>
             <p className="text-xs text-slate-500">Rolls passed after a release go into the next batch with their own cheques and files; release it when its cheques are entered.</p>
             {readOnly && <p className="text-xs text-slate-500">Only the section admin can change this; you can see it.</p>}
           </div>
-          <div className="text-right space-y-1">
+          <div className="shrink-0 text-right space-y-1 max-w-xs">
             {rel.released ? (
               <>
                 <Badge className="bg-green-100 text-green-800">Batch {no} released</Badge>
