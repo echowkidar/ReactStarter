@@ -90,7 +90,7 @@ export function safeUploadName(prefix: string, file: { mimetype: string; origina
 
 // ── /uploads ─────────────────────────────────────────────────────────────────
 const INLINE_EXT = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf"]);
-const EMPLOYEE_DOC_COLS = ["pan_card_url", "bank_proof_url", "aadhar_card_url", "office_memo_url", "joining_report_url", "term_extension_url"];
+const EMPLOYEE_DOC_COLS = ["pan_card_url", "bank_proof_url", "aadhar_card_url", "office_memo_url", "joining_report_url", "term_extension_url", "epf_letter_url"];
 
 const likeSuffix = (rel: string) => "%/uploads/" + rel.replace(/[\\%_]/g, (c) => "\\" + c);
 

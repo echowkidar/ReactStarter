@@ -35,6 +35,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 // Import master data for designations
 import designationsData from "@/lib/designations.json";
 import salaryAssistantsData from "@/lib/salary-assistants.json";
+import { EpfLetterUpload, EpfLetterTick, uploadEpfLetter } from "@/components/forms/epf-letter-upload";
 
 // Prepare options for searchable selects
 const designationOptions: ComboboxOption[] = designationsData.map((d: string) => ({ value: d, label: d }));
@@ -99,6 +100,8 @@ export default function AdminEmployees() {
   const [payrollBase, setPayrollBase] = useState<PayrollValue | null>(null);
   const [payrollErrors, setPayrollErrors] = useState<Partial<Record<keyof PayrollValue, string>>>({});
   const [uploads, setUploads] = useState<UploadState>({});
+  // EPF letter picked while adding a new employee: uploaded after the employee is created
+  const [epfLetterBlob, setEpfLetterBlob] = useState<Blob | null>(null);
   const [, setLocation] = useLocation();
   const [isAdmin, setIsAdmin] = useState(() => {
     return localStorage.getItem("adminType") === "super";
@@ -544,10 +547,12 @@ export default function AdminEmployees() {
       }
 
       setUploads(existingUploads);
+      setEpfLetterBlob(null);
 
       // Debug the department ID
     } else {
       setUploads({});
+      setEpfLetterBlob(null);
     }
   }, [selectedEmployee, departments]);
 
@@ -880,7 +885,16 @@ export default function AdminEmployees() {
       if (selectedEmployee) {
         await apiRequest('PATCH', `/api/employees/${selectedEmployee.id}`, apiFormData, false);
       } else {
-        await apiRequest('POST', '/api/admin/employees', apiFormData, false);
+        const res = await apiRequest('POST', '/api/admin/employees', apiFormData, false);
+        const created = await res.json().catch(() => null);
+        if (epfLetterBlob && created?.id) {
+          try {
+            await uploadEpfLetter(created.id, epfLetterBlob);
+          } catch {
+            toast({ variant: "destructive", title: "EPF letter not uploaded", description: "The employee was created. Open Edit to upload the EPF letter again." });
+          }
+        }
+        setEpfLetterBlob(null);
       }
 
       queryClient.invalidateQueries({ queryKey: ['/api/admin/employees'] });
@@ -1484,6 +1498,9 @@ export default function AdminEmployees() {
                               // this form's department list uses department-list ids
                               fundsUrl={selectedDepartmentId ? `/api/admin/payroll/funds-of-department-name/${selectedDepartmentId}` : null}
                               bankAccountSlot={showBank ? <>{bankAccountInput}{renderUploadPreview('bankProof', 'Bank Account Proof (optional)')}</> : undefined}
+                              epfLetterSlot={selectedEmployee
+                                ? <EpfLetterUpload key={selectedEmployee.id} employeeId={selectedEmployee.id} url={(selectedEmployee as any).epfLetterUrl} uploadedAt={(selectedEmployee as any).epfLetterAt} isAdmin />
+                                : <EpfLetterUpload isAdmin pending={epfLetterBlob} onPendingChange={setEpfLetterBlob} />}
                             />
                           )}
 
@@ -1943,7 +1960,7 @@ export default function AdminEmployees() {
                   {paginatedEmployees.map((employee) => (
                     <TableRow key={employee.id}>
                       <TableCell>{employee.epid}</TableCell>
-                      <TableCell>{employee.name}</TableCell>
+                      <TableCell>{employee.name}{isLetterEpid(employee.epid) && <EpfLetterTick url={(employee as any).epfLetterUrl} />}</TableCell>
 
                       <TableCell>{employee.departmentName}</TableCell>
                       <TableCell>{employee.designation}</TableCell>

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FileUpload } from "@/components/ui/file-upload";
+import { EpfLetterUpload } from "@/components/forms/epf-letter-upload";
 import { SearchableSelect, ComboboxOption } from "@/components/ui/searchable-select";
 import { fieldShown } from "@shared/fieldVisibility";
 import { ALL_STATUSES, statusesForEpid, isValidEpid, isLetterEpid, EPID_FORMAT_MESSAGE, showsTermExpiry, requiresTermExpiry, dealingAssistantAllowed, dealingAssistantOptionsFor } from "@shared/employeeKind";
@@ -118,7 +119,9 @@ export function payrollPayload(v: PayrollValue) {
   };
 }
 
-export function WagePayrollFields({ value, onChange, errors = {}, disabled, designation, departmentId, fundsUrl, bankAccountSlot, lockedKeys, note }: {
+export function WagePayrollFields({ value, onChange, errors = {}, disabled, designation, departmentId, fundsUrl, bankAccountSlot, lockedKeys, note, epfLetterSlot }: {
+  /** EPF recommendation letter of the Head of Department, shown under the EPF switch */
+  epfLetterSlot?: ReactNode;
   /** Keys of fields shown but not editable (department editing a letter-EPID employee) */
   lockedKeys?: ReadonlySet<string>;
   /** Short note shown at the top of the block */
@@ -217,7 +220,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           )}
           {errors.fundCode && <p className={errCls}>{errors.fundCode}</p>}
         </div>
-        <div className="flex items-center gap-3 sm:pt-6">
+        <div className="flex items-center gap-3 sm:pt-6 self-start">
           <Switch id="payroll-mas" checked={value.masApplicable} disabled={lk("masApplicable")} onCheckedChange={(v) => onChange({ masApplicable: v })} />
           <label htmlFor="payroll-mas" className="text-sm text-slate-700 dark:text-slate-200">MAS member — ₹125 per month</label>
         </div>
@@ -235,6 +238,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
               {errors.uanNo && <p className={errCls}>{errors.uanNo}</p>}
             </div>
           )}
+          {epfLetterSlot}
         </div>
         <div className="space-y-2">
           <div className="flex items-center gap-3">
@@ -423,6 +427,7 @@ interface EmployeeFormProps {
 export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps) {
   const [fileErrors, setFileErrors] = useState<Record<string, string>>({});
   const [duplicateEmployee, setDuplicateEmployee] = useState<{ name: string; departmentName: string } | null>(null);
+  const [epfLetterBlob, setEpfLetterBlob] = useState<Blob | null>(null);
 
   // Fetch field visibility settings
   const { data: fieldSettings } = useQuery<Record<string, string>>({
@@ -489,6 +494,7 @@ export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps)
     try {
       const out: any = { ...data };
       if (isLetterEpid(data.epid)) {
+        if (epfLetterBlob) out.epfLetterBlob = epfLetterBlob; // uploaded after the employee is created
         Object.assign(out, payrollPayload({ ...EMPTY_PAYROLL, ...(data as any), wageCategory: data.wageCategory ?? "", wageMonthlyFixed: data.wageMonthlyFixed ?? "", uanNo: data.uanNo ?? "", esiNo: data.esiNo ?? "", fundCode: data.fundCode ?? "", bankName: data.bankName ?? "", bankBranch: data.bankBranch ?? "", ifsc: data.ifsc ?? "", fatherName: data.fatherName ?? "", address: data.address ?? "", mobileNo: data.mobileNo ?? "", personalEmail: data.personalEmail ?? "" }));
       } else {
         for (const k of PAYROLL_ONLY_KEYS) delete out[k]; // payroll is for letter EPIDs only
@@ -820,6 +826,7 @@ export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps)
               designation={form.watch("designation")}
               departmentId={department?.id}
               bankAccountSlot={showBank ? <>{bankAccountInput}{bankProofUpload}</> : undefined}
+              epfLetterSlot={<EpfLetterUpload pending={epfLetterBlob} onPendingChange={setEpfLetterBlob} disabled={isLoading} />}
             />
           )}
 

@@ -25,6 +25,7 @@ import { categoryFromDesignation } from "@shared/wagePayroll";
 // Import master data for designations and salary assistants
 import designationsData from "@/lib/designations.json";
 import salaryAssistantsData from "@/lib/salary-assistants.json";
+import { EpfLetterUpload } from "@/components/forms/epf-letter-upload";
 
 // Prepare options for searchable selects
 const designationOptions: ComboboxOption[] = designationsData.map((d: string) => ({ value: d, label: d }));
@@ -1315,6 +1316,7 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
                 designation={watch("designation")}
                 departmentId={employee.departmentId}
                 bankAccountSlot={showBank ? bankAccountFields : undefined}
+                epfLetterSlot={<EpfLetterUpload employeeId={employee.id} url={(employee as any).epfLetterUrl} uploadedAt={(employee as any).epfLetterAt} isAdmin={isAdmin} disabled={isSubmitting} />}
               />
             )}
 

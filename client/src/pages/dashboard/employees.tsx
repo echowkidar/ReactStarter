@@ -21,6 +21,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { showsTermExpiry, isLetterEpid } from "@shared/employeeKind";
 import { fieldShown } from "@shared/fieldVisibility";
 import { ReportingEmployeesPanel } from "@/components/reporting-employees-panel";
+import { EpfLetterTick, uploadEpfLetter } from "@/components/forms/epf-letter-upload";
 
 const EmployeeDetails = ({ employee, fieldSettings }: { employee: Employee; fieldSettings?: Record<string, string> }) => {
   // Salary Section staff and Revolving Funds staff (letter Employee ID) have their own switches
@@ -404,7 +405,7 @@ export default function Employees() {
 
         // Add all other form fields
         Object.entries(data).forEach(([key, value]) => {
-          if (key.endsWith("Doc")) return; // Skip document fields, already handled
+          if (key.endsWith("Doc") || key === "epfLetterBlob") return; // Skip document fields, already handled
           if (value !== null && value !== undefined) {
             formData.append(key, String(value));
           }
@@ -416,7 +417,16 @@ export default function Employees() {
 
         // Make the API request with the FormData
         const result = await apiRequest("POST", `/api/departments/${department?.id}/employees`, formData, false);
-        return result.json();
+        const created = await result.json();
+        // EPF recommendation letter picked in the form: uploaded once the employee exists
+        if (data.epfLetterBlob instanceof Blob && created?.id) {
+          try {
+            await uploadEpfLetter(created.id, data.epfLetterBlob);
+          } catch (e) {
+            toast({ variant: "destructive", title: "EPF letter not uploaded", description: "The employee was added. Open Edit to upload the EPF letter again." });
+          }
+        }
+        return created;
       } catch (error) {
         if (error instanceof Error) {
           throw new Error(error.message);
@@ -557,6 +567,7 @@ export default function Employees() {
                     <TableCell>{employee.epid}</TableCell>
                     <TableCell>
                       {employee.name}
+                      {isLetterEpid(employee.epid) && <EpfLetterTick url={(employee as any).epfLetterUrl} />}
                       {(employee as any).reportingAt && (
                         <div className="mt-1">
                           <span className="inline-block rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800">

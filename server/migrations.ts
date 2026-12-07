@@ -1019,6 +1019,9 @@ export async function runMigrations() {
       await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_wage_slip_devices_employee ON wage_slip_devices (employee_id)`);
       // Profile kept by the employee on the Pay Slip page: photo + education
       await db.execute(sql`ALTER TABLE employees ADD COLUMN IF NOT EXISTS photo_url TEXT`);
+      // EPF recommendation letter from the Head of Department
+      await db.execute(sql`ALTER TABLE employees ADD COLUMN IF NOT EXISTS epf_letter_url TEXT`);
+      await db.execute(sql`ALTER TABLE employees ADD COLUMN IF NOT EXISTS epf_letter_at TIMESTAMPTZ`);
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS employee_education (
           id SERIAL PRIMARY KEY,

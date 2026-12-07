@@ -1400,6 +1400,7 @@ export async function registerRoutes(app: Express) {
         ...(files?.joiningReportDoc && { joiningReportUrl: `/uploads/${files.joiningReportDoc[0].filename}` }),
         ...(files?.termExtensionDoc && { termExtensionUrl: `/uploads/${files.termExtensionDoc[0].filename}` })
       };
+      delete (updates as any).epfLetterUrl; delete (updates as any).epfLetterAt; // only via /api/employees/:id/epf-letter
 
       // Guard: Block department change if employee has attendance in current month
       // The form may send departments.id (edit-employee-form) or department_names.id (admin employees page)
@@ -1589,6 +1590,7 @@ export async function registerRoutes(app: Express) {
         ...(files?.joiningReportDoc && { joiningReportUrl: `/uploads/${files.joiningReportDoc[0].filename}` }),
         ...(files?.termExtensionDoc && { termExtensionUrl: `/uploads/${files.termExtensionDoc[0].filename}` })
       };
+      delete updates.epfLetterUrl; delete updates.epfLetterAt; // only via /api/employees/:id/epf-letter
 
       // Hidden fields reach the form blank — never let that blank overwrite the stored value
       updates = stripHiddenUpdates(updates, await getFieldVisibility(), updates.epid ?? (employee as any)?.epid);
@@ -1665,6 +1667,68 @@ export async function registerRoutes(app: Express) {
           details: String(error)
         });
       }
+    }
+  });
+
+  // ── EPF recommendation letter (Head of Department → Accounts Section) ──────────
+  // Wage / fund staff (letter EPID) only. The department uploads it once (whether EPF is on
+  // or off); after that only an admin (Accounts Section) can replace or remove it.
+  async function epfLetterAccess(req: any, res: any): Promise<{ emp: any; isAdmin: boolean } | null> {
+    const admin = await sessionAdmin(req);
+    const deptId = admin ? null : await sessionDepartmentId(req);
+    if (!admin && !deptId) { res.status(401).json({ message: "Please log in again" }); return null; }
+    if (admin && admin.userCode === "VEW" && req.method !== "GET") { res.status(403).json({ message: "View-only account" }); return null; }
+    const emp = await storage.getEmployee(Number(req.params.id));
+    if (!emp || (!admin && Number(emp.departmentId) !== Number(deptId))) { res.status(404).json({ message: "Employee not found" }); return null; }
+    if (!isLetterEpid(String(emp.epid ?? ""))) { res.status(400).json({ message: "The EPF letter is only for wage / fund staff" }); return null; }
+    return { emp, isAdmin: !!admin };
+  }
+  const removeUpload = (url?: string | null) => {
+    if (!url || !url.startsWith("/uploads/")) return;
+    const f = path.join(uploadDir, path.basename(url));
+    fs.promises.unlink(f).catch(() => {});
+  };
+
+  app.post("/api/employees/:id/epf-letter", upload.single("file"), async (req: any, res) => {
+    const file = req.file as Express.Multer.File | undefined;
+    try {
+      const acc = await epfLetterAccess(req, res);
+      if (!acc) { if (file) removeUpload(`/uploads/${file.filename}`); return; }
+      if (!file) return res.status(400).json({ message: "Choose a picture of the letter" });
+      if (!file.mimetype.startsWith("image/")) {
+        removeUpload(`/uploads/${file.filename}`);
+        return res.status(400).json({ message: "Only image files are allowed" });
+      }
+      const old = (acc.emp as any).epfLetterUrl as string | null;
+      if (old && !acc.isAdmin) {
+        removeUpload(`/uploads/${file.filename}`);
+        return res.status(409).json({ message: "The EPF letter has already been uploaded. Only the Accounts Section can change it." });
+      }
+      const url = `/uploads/${file.filename}`;
+      const [row] = await db.update(employees).set({ epfLetterUrl: url, epfLetterAt: new Date() })
+        .where(eq(employees.id, acc.emp.id)).returning({ epfLetterUrl: employees.epfLetterUrl, epfLetterAt: employees.epfLetterAt });
+      if (old && old !== url) removeUpload(old);
+      console.log(`[EPF letter] ${acc.emp.epid}: uploaded by ${acc.isAdmin ? "admin" : "department"}`);
+      res.json(row);
+    } catch (error) {
+      console.error("Error uploading EPF letter:", error);
+      res.status(500).json({ message: "Could not save the EPF letter" });
+    }
+  });
+
+  app.delete("/api/employees/:id/epf-letter", async (req: any, res) => {
+    try {
+      const acc = await epfLetterAccess(req, res);
+      if (!acc) return;
+      if (!acc.isAdmin) return res.status(403).json({ message: "Only the Accounts Section can remove the EPF letter" });
+      const old = (acc.emp as any).epfLetterUrl as string | null;
+      await db.update(employees).set({ epfLetterUrl: null, epfLetterAt: null }).where(eq(employees.id, acc.emp.id));
+      removeUpload(old);
+      console.log(`[EPF letter] ${acc.emp.epid}: removed by admin`);
+      res.json({ epfLetterUrl: null, epfLetterAt: null });
+    } catch (error) {
+      console.error("Error removing EPF letter:", error);
+      res.status(500).json({ message: "Could not remove the EPF letter" });
     }
   });
 

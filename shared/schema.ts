@@ -90,6 +90,9 @@ export const employees = pgTable("employees", {
   address: text("address"),
   mobileNo: text("mobile_no"),
   personalEmail: text("personal_email"),
+  // Head of Department's letter recommending EPF (uploaded once by the department; Accounts may replace it)
+  epfLetterUrl: text("epf_letter_url"),
+  epfLetterAt: timestamp("epf_letter_at", { withTimezone: true }),
 });
 
 export const departmentNames = pgTable("department_names", {
@@ -155,7 +158,7 @@ export const attendanceEntries = pgTable("attendance_entries", {
 
 export const insertDepartmentSchema = createInsertSchema(departments).omit({ id: true });
 export const insertEmployeeSchema = createInsertSchema(employees)
-  .omit({ id: true })
+  .omit({ id: true, epfLetterUrl: true, epfLetterAt: true }) // set only by /api/employees/:id/epf-letter
   .extend({
     // 5 digits (regular staff) or 1 letter + 4 digits (wage / fund staff, e.g. R0001)
     epid: z.string().transform(v => v.trim().toUpperCase())
