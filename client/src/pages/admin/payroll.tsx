@@ -818,6 +818,7 @@ type ChequeGroupRow = {
   chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
   chequeAmount?: number | null; amountChanged?: boolean;
   people?: ChequePerson[];
+  paidFrom?: string; account?: string; // the bank account the cheque is drawn on ("" = AMU Deposit account)
 };
 type ChequePerson = { epid: string; name: string; department: string; paymentCode: string; account: string; net: number; rollId: number; supplementary?: boolean; batch?: number };
 type DuplicateRow = { kind: "employee" | "account" | "name"; text: string; lines: ChequePerson[] };
@@ -846,9 +847,9 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
   const put = (state: ChequeState) => { if (state && Array.isArray(state.groups)) queryClient.setQueryData(key, state); };
   const refresh = () => queryClient.invalidateQueries({ queryKey: [`${API}/exports`] });
   const save = async (g: ChequeGroupRow, chequeNo: string, chequeDate: string) => {
-    setBusy(g.branchKey);
+    setBusy(`${g.account || ""}|${g.branchKey}`);
     try {
-      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, batch: data?.batch ?? batch, branchKey: g.branchKey, chequeNo, chequeDate });
+      const r = await apiRequest("PUT", `${API}/exports/cheques`, { section, month: ym.month, year: ym.year, batch: data?.batch ?? batch, branchKey: g.branchKey, account: g.account || "", chequeNo, chequeDate });
       put(await r.json());
       refresh();
       toast({ title: "Cheque saved", description: `${chequeNo} — ${g.bankName} ${g.branch}` });
@@ -880,7 +881,7 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="font-semibold">Cheques &amp; pay slip release — {MONTHS[ym.month - 1]} {ym.year}</h2>
-            <p className="text-xs text-slate-500">One cheque per bank branch (paid from the AMU Deposit account). Enter each cheque's number and date; pay slips become visible to employees only after you release them.</p>
+            <p className="text-xs text-slate-500">One cheque per bank branch and paying account (AMU Deposit account, or the account set on the fund, e.g. Development Fund). Enter each cheque's number and date; pay slips become visible to employees only after you release them.</p>
             <p className="text-xs text-slate-500">Rolls passed after a release go into the next batch with their own cheques and files; release it when its cheques are entered.</p>
           </div>
           <div className="text-right space-y-1">
@@ -934,7 +935,7 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
             </TableHeader>
             <TableBody>
               {data.groups.map((g) => (
-                <ChequeRow key={`${g.branchKey}|${g.missingBank}`} g={g} busy={!g.missingBank && busy === g.branchKey} onSave={save} dupEpids={dupEpids} />
+                <ChequeRow key={`${g.account || ""}|${g.branchKey}|${g.missingBank}`} g={g} busy={!g.missingBank && busy === `${g.account || ""}|${g.branchKey}`} onSave={save} dupEpids={dupEpids} />
               ))}
             </TableBody>
           </Table>
@@ -1002,6 +1003,9 @@ function ChequeRow({ g, busy, onSave, dupEpids }: { g: ChequeGroupRow; busy: boo
           <>
             <div className="text-sm">{[g.bankName, g.branch].filter(Boolean).join(", ")}</div>
             <div className="font-mono text-xs text-slate-500">{g.ifsc || "IFSC not given"}</div>
+            <div className={`mt-0.5 inline-block rounded px-1.5 text-[11px] font-medium ${g.paidFrom ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}`}>
+              From: {g.paidFrom || "AMU Deposit account"}
+            </div>
           </>
         )}
       </TableCell>

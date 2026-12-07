@@ -202,7 +202,9 @@ function rateOf(category: string | null, rates: RatesSnapshot) {
 
 // ── Revolving funds (Payment Codes) ────────────────────────────────────────
 
-export type Fund = { id: number; deptCode: string; fundName: string; paymentCode: string; headName: string };
+export type Fund = { id: number; deptCode: string; fundName: string; paymentCode: string; headName: string; paidFrom?: string | null };
+/** dept_code of a fund that staff of any department may be paid from (e.g. the Development Fund) */
+export const ALL_DEPTS = "ALL";
 
 /** The department code (department list) of an app department, matched by name */
 const DEPT_CODE_OF = (deptIdSql: any) => sql`(
@@ -210,20 +212,28 @@ const DEPT_CODE_OF = (deptIdSql: any) => sql`(
   WHERE d.id = ${deptIdSql} AND UPPER(TRIM(dn.dept_name)) = UPPER(TRIM(d.name)) AND dn.dept_code IS NOT NULL
   ORDER BY dn.id LIMIT 1)`;
 
-/** Active funds of a department */
+/** Active funds of a department, and the funds open to every department (dept code ALL) */
 export async function fundsOfDepartment(departmentId: number): Promise<Fund[]> {
   const r = await db.execute(sql`
-    SELECT id, dept_code, fund_name, payment_code, head_name FROM revolving_funds
-    WHERE is_active AND UPPER(TRIM(dept_code)) = ${DEPT_CODE_OF(departmentId)}
-    ORDER BY fund_name`);
-  return (r.rows as any[]).map((f) => ({ id: Number(f.id), deptCode: f.dept_code, fundName: f.fund_name, paymentCode: f.payment_code, headName: f.head_name }));
+    SELECT id, dept_code, fund_name, payment_code, head_name, paid_from FROM revolving_funds
+    WHERE is_active AND (UPPER(TRIM(dept_code)) = ${DEPT_CODE_OF(departmentId)} OR UPPER(TRIM(dept_code)) = ${ALL_DEPTS})
+    ORDER BY (UPPER(TRIM(dept_code)) = ${ALL_DEPTS}), fund_name`);
+  return (r.rows as any[]).map((f) => ({ id: Number(f.id), deptCode: f.dept_code, fundName: f.fund_name, paymentCode: f.payment_code, headName: f.head_name, paidFrom: f.paid_from || null }));
+}
+/** A fund by its Payment Code, whatever its department (for the head name when the code is another department's) */
+async function fundByCode(code: string): Promise<Fund | null> {
+  if (!code) return null;
+  const f = (await db.execute(sql`SELECT id, dept_code, fund_name, payment_code, head_name, paid_from FROM revolving_funds
+    WHERE UPPER(payment_code) = ${code.toUpperCase()} LIMIT 1`)).rows[0] as any;
+  return f ? { id: Number(f.id), deptCode: f.dept_code, fundName: f.fund_name, paymentCode: f.payment_code, headName: f.head_name, paidFrom: f.paid_from || null } : null;
 }
 
 /** The fund an employee is paid from: their own Payment Code, or the department's only fund */
 export function effectiveFund(e: { fund_code?: string | null }, funds: Fund[]): Fund | null {
   const own = String(e.fund_code ?? "").trim().toUpperCase();
   if (own) return funds.find((f) => f.paymentCode.toUpperCase() === own) ?? { id: 0, deptCode: "", fundName: own, paymentCode: own, headName: `Revolving Fund (${own})` };
-  return funds.length === 1 ? funds[0] : null;
+  const deptOwn = funds.filter((f) => String(f.deptCode).toUpperCase() !== ALL_DEPTS);
+  return deptOwn.length === 1 ? deptOwn[0] : null;
 }
 const fundKey = (f: Fund | null) => (f ? f.paymentCode : "");
 
@@ -553,7 +563,7 @@ export function registerWagePayrollRoutes(app: Express) {
       ORDER BY f.fund_name`);
     const seen = new Set<number>();
     res.json((r.rows as any[]).filter((x) => !seen.has(Number(x.id)) && seen.add(Number(x.id))).map((x) => ({
-      id: Number(x.id), deptCode: x.dept_code, fundName: x.fund_name, paymentCode: x.payment_code, headName: x.head_name,
+      id: Number(x.id), deptCode: x.dept_code, fundName: x.fund_name, paymentCode: x.payment_code, headName: x.head_name, paidFrom: x.paid_from || "",
       isActive: x.is_active, departmentId: x.department_id ? Number(x.department_id) : null,
       departmentName: x.department_name || null, employees: x.employees, updatedBy: x.updated_by,
     })));
@@ -568,15 +578,17 @@ export function registerWagePayrollRoutes(app: Express) {
     const paymentCode = String(req.body?.paymentCode ?? "").replace(/\s+/g, "").toUpperCase();
     const headName = String(req.body?.headName ?? "").replace(/\s+/g, " ").trim().slice(0, 150) || defaultHeadName(fundName);
     const isActive = req.body?.isActive !== false;
+    // the bank account its wages are paid from; empty = AMU Deposit account (one cheque per branch per account)
+    const paidFrom = String(req.body?.paidFrom ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (!/^[A-Z0-9]{2,10}$/.test(deptCode)) return res.status(400).json({ message: "Enter the department code (e.g. PAT)." });
     if (!fundName) return res.status(400).json({ message: "Enter the fund name." });
     if (!/^[A-Z0-9/-]{3,20}$/.test(paymentCode)) return res.status(400).json({ message: "Enter the Payment Code (e.g. 4DE09665)." });
     await db.execute(sql`
-      INSERT INTO revolving_funds (dept_code, fund_name, payment_code, head_name, is_active, updated_by, updated_at)
-      VALUES (${deptCode}, ${fundName}, ${paymentCode}, ${headName}, ${isActive}, ${who.name}, NOW())
+      INSERT INTO revolving_funds (dept_code, fund_name, payment_code, head_name, is_active, paid_from, updated_by, updated_at)
+      VALUES (${deptCode}, ${fundName}, ${paymentCode}, ${headName}, ${isActive}, ${paidFrom || null}, ${who.name}, NOW())
       ON CONFLICT (payment_code) DO UPDATE SET dept_code = EXCLUDED.dept_code, fund_name = EXCLUDED.fund_name,
-        head_name = EXCLUDED.head_name, is_active = EXCLUDED.is_active, updated_by = EXCLUDED.updated_by, updated_at = NOW()`);
-    res.json({ deptCode, fundName, paymentCode, headName, isActive });
+        head_name = EXCLUDED.head_name, is_active = EXCLUDED.is_active, paid_from = EXCLUDED.paid_from, updated_by = EXCLUDED.updated_by, updated_at = NOW()`);
+    res.json({ deptCode, fundName, paymentCode, headName, isActive, paidFrom });
   }));
 
   // Import from the department list (columns DEPT, DEPT_NAME, DEPT_CODE_NO; rows without a code are skipped).
@@ -683,6 +695,8 @@ export function registerWagePayrollRoutes(app: Express) {
       g.staff++;
       groups.set(k, g);
     }
+    // a Payment Code of another department's fund: show that fund's name and head (not just the code)
+    for (const g of groups.values()) if (g.fund && g.fund.id === 0) g.fund = (await fundByCode(g.fund.paymentCode)) ?? g.fund;
     // Received = a sent report holds this section's staff (another section's paper entry does not count);
     // paper = this section's own paper entry of the month (with or without the scanned copy)
     const reports = await db.execute(sql`
@@ -834,7 +848,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const lines = (await buildLines(departmentId, who.section, fundCode, month, year, rates))
       .filter((l) => !held.has(Number(l.employee_id))).map((l, i): LineRow => ({ ...l, sno: i + 1 }));
     if (!lines.length) return res.status(400).json({ message: "No received Revolving Funds or Other Similar Funds attendance for this section's employees of this fund in this month." });
-    const fund = fundCode ? (await fundsOfDepartment(departmentId)).find((f) => f.paymentCode === fundCode) : null;
+    const fund = fundCode ? (await fundsOfDepartment(departmentId)).find((f) => f.paymentCode === fundCode) ?? await fundByCode(fundCode) : null;
     let id = 0;
     await db.transaction(async (tx) => {
       const ins = await tx.execute(sql`
@@ -1088,7 +1102,7 @@ export function registerWagePayrollRoutes(app: Express) {
     });
     const before = Number(((await db.execute(sql`SELECT COALESCE((totals->>'net')::numeric, 0) AS n FROM wage_rolls WHERE id = ${roll.id}`)).rows[0] as any)?.n) || 0;
     // the fund's current head name / code follow a rebuild
-    const fund = roll.fund_code ? (await fundsOfDepartment(roll.department_id)).find((f) => f.paymentCode === roll.fund_code) : null;
+    const fund = roll.fund_code ? (await fundsOfDepartment(roll.department_id)).find((f) => f.paymentCode === roll.fund_code) ?? await fundByCode(String(roll.fund_code)) : null;
     await db.transaction(async (tx) => {
       if (fund) await tx.execute(sql`UPDATE wage_rolls SET head_name = ${fund.headName}, payment_code = ${fund.paymentCode} WHERE id = ${roll.id}`);
       await tx.execute(sql`DELETE FROM wage_roll_lines WHERE roll_id = ${roll.id}`);
@@ -1317,6 +1331,10 @@ export function registerWagePayrollRoutes(app: Express) {
   // batch, with their own cheques, files and release — so late departments and held staff are paid the same month.
   type BatchSel = { kind: "all" } | { kind: "released"; no: number } | { kind: "pending"; no: number };
   const batchCode = (n: number) => (n > 1 ? `#${n}` : ""); // wage_cheques.payment_code of a batch's branch cheques
+  /** Key of the bank account a fund is paid from ("" = AMU Deposit account); same rule as chequeJoinSql */
+  const accountKey = (paidFrom: unknown) => String(paidFrom ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20);
+  /** wage_cheques.payment_code of a cheque: batch ('' / '#2') + paying account ('@DEVFUND'; none = AMU Deposit) */
+  const chequeCode = (batch: number, account: string) => batchCode(batch) + (account ? `@${account}` : "");
   const batchesOf = async (section: FundSection, month: number, year: number) => {
     const rows = (await db.execute(sql`
       SELECT pay_batch, MIN(released_at)::text AS released_at, MIN(released_by) AS released_by, COUNT(*)::int AS rolls
@@ -1350,9 +1368,10 @@ export function registerWagePayrollRoutes(app: Express) {
     return ((await db.execute(sql`
       SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name, ${LINE_IDS},
              w.head_name, w.payment_code, w.status, w.page_no, w.kind AS roll_kind, COALESCE(w.pay_batch, ${next}) AS batch_no,
-             d.name AS department_name
+             d.name AS department_name, COALESCE(NULLIF(TRIM(rf.paid_from), ''), '') AS paid_from
       FROM wage_roll_lines l
       JOIN wage_rolls w ON w.id = l.roll_id
+      LEFT JOIN revolving_funds rf ON UPPER(rf.payment_code) = UPPER(w.payment_code)
       LEFT JOIN departments d ON d.id = w.department_id
       LEFT JOIN employees e ON e.id = l.employee_id
       ${LINE_IDS_JOIN}
@@ -1365,6 +1384,7 @@ export function registerWagePayrollRoutes(app: Express) {
     bankName: string; branch: string; ifsc: string; key: string; lines: any[]; total: number; funds: FundPart[];
     missingBank: boolean; chequeNo: string | null; chequeDate: string | null; chequeBy: string | null; chequeAt: string | null;
     batch: number; chequeAmount: number | null; // the amount when the cheque was entered
+    paidFrom: string; account: string;          // the bank account the cheque is drawn on ("" = AMU Deposit account)
   };
   /**
    * Passed lines grouped per bank + branch name (IFSC only when no branch name): ONE cheque each, paid from the
@@ -1382,11 +1402,13 @@ export function registerWagePayrollRoutes(app: Express) {
       const bk = branchKeyOf(l);
       const ok = !!bk && !!String(l.bank_account || "").trim();
       const batch = Number(l.batch_no) || 1;
-      const key = `${batch}|${ok ? bk : "~missing"}`;
+      const account = accountKey(l.paid_from);
+      const key = `${batch}|${account}|${ok ? bk : "~missing"}`;
       const g = groups.get(key) || {
         bankName: ok ? String(l.bank_name || "").trim() : "", branch: ok ? String(l.bank_branch || "").trim() : "",
         ifsc: ok ? ifsc : "", key: ok ? bk : "", lines: [], total: 0, funds: [], missingBank: !ok,
         chequeNo: null, chequeDate: null, chequeBy: null, chequeAt: null, batch, chequeAmount: null,
+        paidFrom: String(l.paid_from || "").trim(), account,
       };
       if (ok && !g.branch && l.bank_branch) g.branch = String(l.bank_branch).trim();
       if (ok && !g.bankName && l.bank_name) g.bankName = String(l.bank_name).trim();
@@ -1402,10 +1424,10 @@ export function registerWagePayrollRoutes(app: Express) {
       g.funds.sort((x, y) => x.paymentCode.localeCompare(y.paymentCode));
       if (g.missingBank) continue;
       const keys = new Set([g.key, g.ifsc].filter(Boolean));
-      const code = batchCode(g.batch);
+      const code = chequeCode(g.batch, g.account);
       // the branch cheque of the batch; else (batch 1, saved before one cheque per branch) the per-fund cheques when they are one and the same
       let c = cheques.find((x) => x.payment_code === code && x.ifsc === g.key) ?? cheques.find((x) => x.payment_code === code && keys.has(x.ifsc));
-      if (!c && g.batch === 1) {
+      if (!c && g.batch === 1 && !g.account) {
         const old = g.funds.map((f) => cheques.find((x) => x.payment_code === f.paymentCode && x.ifsc === g.key)
           ?? cheques.find((x) => x.payment_code === f.paymentCode && keys.has(x.ifsc)));
         if (old.every(Boolean) && new Set(old.map((x) => `${x.cheque_no}|${x.cheque_date}`)).size === 1) c = old[0];
@@ -1415,7 +1437,7 @@ export function registerWagePayrollRoutes(app: Express) {
         g.chequeAmount = c.amount == null ? null : Number(c.amount);
       }
     }
-    return [...groups.values()].sort((x, y) => x.batch - y.batch ||
+    return [...groups.values()].sort((x, y) => x.batch - y.batch || x.account.localeCompare(y.account) ||
       Number(x.missingBank) - Number(y.missingBank) || `${x.bankName} ${x.branch}`.localeCompare(`${y.bankName} ${y.branch}`));
   };
   // " — batch 2" when the file holds more than one batch
@@ -1423,8 +1445,9 @@ export function registerWagePayrollRoutes(app: Express) {
     const multi = new Set(groups.map((g) => g.batch)).size > 1;
     return (g: ChequeGroup) => (multi ? ` - batch ${g.batch}` : "");
   };
-  const branchLabel = (g: { bankName: string; branch: string; ifsc: string; missingBank: boolean }) =>
-    g.missingBank ? "Bank details missing" : [g.bankName, g.branch].filter(Boolean).join(", ") + (g.ifsc ? ` (${g.ifsc})` : "");
+  const branchLabel = (g: { bankName: string; branch: string; ifsc: string; missingBank: boolean; paidFrom?: string }) =>
+    (g.missingBank ? "Bank details missing" : [g.bankName, g.branch].filter(Boolean).join(", ") + (g.ifsc ? ` (${g.ifsc})` : ""))
+    + (g.paidFrom ? ` — from ${g.paidFrom}` : "");
   const byName = (lines: any[]) => [...lines].sort((x, y) => String(x.name).localeCompare(String(y.name)) || String(x.epid).localeCompare(String(y.epid)));
   /** Excel sheet name: none of \ / ? * [ ] :, at most 31 */
   const sheetSafe = (t: string) => t.replace(/[\/?*[\]:]/g, " ").replace(/\s+/g, " ").trim().slice(0, 31) || "Sheet";
@@ -1581,7 +1604,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const bytes = await buildBankAdvicePdf(
       { sectionLabel: sectionLabel(a.who.section), month: a.month, year: a.year, printedAt: nowIst() },
       (await byBranch(a.who.section, a.month, a.year, lines)).filter((g) => !g.missingBank).map((g) => ({
-        bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, total: g.total,
+        bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, total: g.total, paidFrom: g.paidFrom,
         chequeNo: g.chequeNo, chequeDate: g.chequeDate ? fmtDmy(g.chequeDate) : null,
         lines: byName(g.lines).map((l, i) => ({
           sno: i + 1, epid: l.epid, name: l.name, accountNo: String(l.bank_account || ""), net: Number(l.net),
@@ -1637,7 +1660,7 @@ export function registerWagePayrollRoutes(app: Express) {
         [`Branch Name: ${g.branch || "-"}${g.ifsc ? `   (IFSC: ${g.ifsc})` : ""}`],
         [],
         [`Cheque No. ${g.chequeNo || "________"}   dated ${g.chequeDate ? fmtDmy(g.chequeDate) : "________"}   for Rs. ${g.total.toLocaleString("en-IN")}/-`],
-        [`Wages for ${MONTH_NAMES[a.month - 1]} ${a.year} — please credit the following accounts (AMU Deposit account):`],
+        [`Wages for ${MONTH_NAMES[a.month - 1]} ${a.year} — please credit the following accounts (${g.paidFrom || "AMU Deposit account"}):`],
         [],
         ["S.No.", "Emp ID", "Employee Name", "Account No", "Net Amount"],
         ...byName(g.lines).map((l, i) => [i + 1, l.epid, l.name, { t: "s", v: String(l.bank_account || "") }, Number(l.net)]),
@@ -1712,7 +1735,7 @@ export function registerWagePayrollRoutes(app: Express) {
         ...(b.pendingRolls > 0 || !b.released.length ? [{ no: b.next, released: false, releasedAt: null, releasedBy: null, rolls: b.pendingRolls }] : []),
       ],
       groups: groups.map((g) => ({
-        bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, branchKey: g.key, funds: g.funds,
+        bankName: g.bankName, branch: g.branch, ifsc: g.ifsc, branchKey: g.key, funds: g.funds, paidFrom: g.paidFrom, account: g.account,
         accounts: g.lines.length, amount: g.total, missingBank: g.missingBank,
         employees: g.missingBank ? g.lines.map((l) => ({ epid: l.epid, name: l.name })) : undefined,
         chequeNo: g.chequeNo, chequeDate: g.chequeDate, chequeBy: g.chequeBy, chequeAt: g.chequeAt,
@@ -1753,11 +1776,12 @@ export function registerWagePayrollRoutes(app: Express) {
     const sel = req.body?.batch == null ? await defaultBatch(who.section, month, year) : await batchSel(who.section, month, year, req.body.batch);
     if (sel.kind === "all") return res.status(400).json({ message: "Choose the batch." });
     const groups = await byBranch(who.section, month, year, await monthLines(who.section, month, year, sel));
-    const g = groups.find((x) => !x.missingBank && x.key === branchKey);
+    const account = accountKey(req.body?.account);
+    const g = groups.find((x) => !x.missingBank && x.key === branchKey && x.account === account);
     if (!g) return res.status(404).json({ message: "No passed payment for this bank branch in this batch." });
     await db.execute(sql`
       INSERT INTO wage_cheques (section, month, year, payment_code, ifsc, bank_name, branch, cheque_no, cheque_date, amount, accounts, updated_by, updated_at)
-      VALUES (${who.section}, ${month}, ${year}, ${batchCode(sel.no)}, ${g.key}, ${g.bankName || null}, ${g.branch || null}, ${chequeNo}, ${chequeDate},
+      VALUES (${who.section}, ${month}, ${year}, ${chequeCode(sel.no, g.account)}, ${g.key}, ${g.bankName || null}, ${g.branch || null}, ${chequeNo}, ${chequeDate},
         ${g.total}, ${g.lines.length}, ${who.name}, NOW())
       ON CONFLICT (section, year, month, payment_code, ifsc) DO UPDATE SET cheque_no = EXCLUDED.cheque_no, cheque_date = EXCLUDED.cheque_date,
         amount = EXCLUDED.amount, accounts = EXCLUDED.accounts, bank_name = EXCLUDED.bank_name, branch = EXCLUDED.branch,

@@ -248,11 +248,14 @@ export const chequeJoinSql = () => sql`LEFT JOIN LATERAL (
     SELECT cq.cheque_no, cq.cheque_date FROM wage_cheques cq,
       -- the roll's payment batch; not released yet = the next batch of its month
       (SELECT COALESCE(w.pay_batch, (SELECT COALESCE(MAX(x.pay_batch), 0) + 1 FROM wage_rolls x
-         WHERE x.section = w.section AND x.month = w.month AND x.year = w.year)) AS no) b
+         WHERE x.section = w.section AND x.month = w.month AND x.year = w.year)) AS no) b,
+      -- the bank account the roll's fund is paid from ('' = AMU Deposit account): '@KEY' on the cheque code
+      (SELECT COALESCE((SELECT LEFT(UPPER(REGEXP_REPLACE(COALESCE(rf.paid_from, ''), '[^A-Za-z0-9]', '', 'g')), 20)
+         FROM revolving_funds rf WHERE UPPER(rf.payment_code) = UPPER(w.payment_code) LIMIT 1), '') AS k) a
     WHERE cq.section = w.section AND cq.month = w.month AND cq.year = w.year
       -- the branch cheque of the roll's batch ('' = batch 1, '#2', ...); batch 1 also an older per-fund cheque
-      AND (cq.payment_code = (CASE WHEN b.no > 1 THEN '#' || b.no ELSE '' END)
-           OR (b.no = 1 AND cq.payment_code = UPPER(TRIM(COALESCE(w.payment_code, '')))))
+      AND (cq.payment_code = (CASE WHEN b.no > 1 THEN '#' || b.no ELSE '' END) || (CASE WHEN a.k <> '' THEN '@' || a.k ELSE '' END)
+           OR (b.no = 1 AND a.k = '' AND cq.payment_code = UPPER(TRIM(COALESCE(w.payment_code, '')))))
       AND cq.ifsc IN (${branchKeySql("l")}, UPPER(TRIM(COALESCE(l.ifsc, ''))))
     ORDER BY (cq.payment_code = '') DESC, (cq.ifsc = ${branchKeySql("l")}) DESC LIMIT 1) c ON true`;
 

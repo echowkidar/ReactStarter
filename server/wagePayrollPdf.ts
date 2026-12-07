@@ -520,6 +520,7 @@ export type BankAdviceLine = { sno: number; epid: string; name: string; accountN
 export type BankAdviceBranch = {
   bankName: string; branch: string; ifsc: string; lines: BankAdviceLine[]; total: number;
   chequeNo: string | null; chequeDate: string | null; // chequeDate already DD-MM-YYYY
+  paidFrom?: string; // the account the cheque is drawn on ("" = AMU Deposit account)
 };
 
 const PT = { w: 595.28, h: 841.89 };
@@ -607,7 +608,7 @@ export async function buildBankAdvicePdf(
       if (b.ifsc.trim()) { drawText(page, `IFSC: ${b.ifsc.trim()}`, BM, y(hy), regular, 10); hy += 14; }
       const chq = `Cheque No. ${b.chequeNo ? safe(b.chequeNo) : "________"} dated ${b.chequeDate ? safe(b.chequeDate) : "________"} for Rs. ${formatINR(b.total)}`;
       drawText(page, chq, BM, y(hy + 14), bold, 10.5);
-      const msg = wrap("Please credit the following accounts from the above cheque (AMU Deposit account):", regular, 9.5, PT.w - 2 * BM);
+      const msg = wrap(`Please credit the following accounts from the above cheque (${b.paidFrom || "AMU Deposit account"}):`, regular, 9.5, PT.w - 2 * BM);
       msg.forEach((ln, k) => drawText(page, ln, BM, y(hy + 34 + k * 12), regular, 9.5));
       tableTop = BA_FIRST_TOP;
     } else {

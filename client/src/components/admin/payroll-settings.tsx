@@ -194,7 +194,7 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
 // ── Funds (Payment Codes) ────────────────────────────────────────────────────
 
 type Fund = {
-  id: number; deptCode: string; fundName: string; paymentCode: string; headName: string; isActive: boolean;
+  id: number; deptCode: string; fundName: string; paymentCode: string; headName: string; isActive: boolean; paidFrom?: string;
   departmentId: number | null; departmentName: string | null; employees: number; updatedBy: string | null;
 };
 type FundImportRow = { row: number; deptCode: string; fundName: string; paymentCode: string; departmentName: string | null; status: "new" | "update" | "same" | "skip" | "error"; error?: string };
@@ -255,10 +255,11 @@ function FundsList({ section }: { section: string }) {
               {rows.map((f) => (
                 <TableRow key={f.id} className={f.isActive ? undefined : "opacity-60"}>
                   <TableCell className="font-mono">{f.deptCode}</TableCell>
-                  <TableCell>{f.departmentName || <span className="text-slate-400">not in app</span>}</TableCell>
+                  <TableCell>{f.deptCode === "ALL" ? <span className="text-slate-500">All departments</span> : f.departmentName || <span className="text-slate-400">not in app</span>}</TableCell>
                   <TableCell>{f.fundName}</TableCell>
                   <TableCell className="font-mono">{f.paymentCode}</TableCell>
-                  <TableCell>{f.headName}</TableCell>
+                  <TableCell>{f.headName}
+                    {f.paidFrom ? <div className="text-xs font-medium text-blue-700">Paid from: {f.paidFrom} (separate cheque)</div> : null}</TableCell>
                   <TableCell className="text-right">{f.employees}</TableCell>
                   <TableCell>{f.isActive ? "Yes" : "No"}</TableCell>
                   <TableCell className="text-right"><Button variant="ghost" size="sm" onClick={() => setEditing(f)} aria-label={`Edit fund ${f.paymentCode}`}><Pencil className="h-4 w-4" /></Button></TableCell>
@@ -464,11 +465,13 @@ function FundDialog({ fund, section, onClose }: { fund: Fund | null; section: st
   const [paymentCode, setPaymentCode] = useState(fund?.paymentCode || "");
   const [headName, setHeadName] = useState(fund?.headName || "");
   const [isActive, setIsActive] = useState(fund?.isActive ?? true);
+  const [paidFrom, setPaidFrom] = useState(fund?.paidFrom || "");
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
       await apiRequest("PUT", FUNDS_URL, {
+        paidFrom: paidFrom.trim(),
         deptCode: deptCode.trim().toUpperCase(), fundName: fundName.trim(), paymentCode: paymentCode.replace(/\s+/g, "").toUpperCase(),
         headName: headName.trim() || `Revolving Fund of ${fundName.trim()}`, isActive, section,
       });
@@ -486,12 +489,19 @@ function FundDialog({ fund, section, onClose }: { fund: Fund | null; section: st
       <DialogContent className="max-w-md">
         <DialogHeader><DialogTitle>{fund ? `Fund – ${fund.paymentCode}` : "Add fund"}</DialogTitle></DialogHeader>
         <div className="space-y-3 text-sm">
-          <div><Label>Department code</Label><Input value={deptCode} maxLength={10} disabled={!!fund} placeholder="e.g. MED" onChange={(e) => setDeptCode(e.target.value.toUpperCase())} /></div>
+          <div><Label>Department code</Label><Input value={deptCode} maxLength={10} disabled={!!fund} placeholder="e.g. MED" onChange={(e) => setDeptCode(e.target.value.toUpperCase())} />
+            <p className="mt-0.5 text-xs text-slate-500">ALL = a fund that staff of any department can be paid from.</p></div>
           <div><Label>Fund name</Label><Input value={fundName} maxLength={150} onChange={(e) => setFundName(e.target.value)} /></div>
           <div><Label>Payment Code</Label><Input value={paymentCode} maxLength={20} disabled={!!fund} placeholder="e.g. 4DE09645" onChange={(e) => setPaymentCode(e.target.value.toUpperCase())} /></div>
           <div>
             <Label>Payment Head (printed){!fund && " – optional"}</Label>
             <Input value={headName} maxLength={150} placeholder={fundName ? `Revolving Fund of ${fundName}` : "Revolving Fund of <fund name>"} onChange={(e) => setHeadName(e.target.value)} />
+          </div>
+          <div>
+            <Label>Paid from (bank account)</Label>
+            <Input value={paidFrom} maxLength={60} placeholder="AMU Deposit account" list="paid-from-options" onChange={(e) => setPaidFrom(e.target.value)} />
+            <datalist id="paid-from-options"><option value="Development Fund account" /></datalist>
+            <p className="mt-0.5 text-xs text-slate-500">Leave empty for the AMU Deposit account. Funds paid from another account (e.g. Development Fund account) get their own cheque per bank branch.</p>
           </div>
           {fund && <label className="flex items-center gap-2"><Switch checked={isActive} onCheckedChange={setIsActive} /> Active</label>}
           <div className="flex justify-end gap-2">

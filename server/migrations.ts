@@ -1069,6 +1069,9 @@ export async function runMigrations() {
           PRIMARY KEY (section, year, month)
         );
       `);
+      // The bank account a fund's wages are paid from (cheques are separate per account); empty = AMU Deposit account.
+      // A fund with dept_code 'ALL' (e.g. the Development Fund) can be used by staff of any department.
+      await db.execute(sql`ALTER TABLE revolving_funds ADD COLUMN IF NOT EXISTS paid_from TEXT`);
       // Revenue stamp deducted on a line (₹1 on a payment above ₹5,000, when the section switches it on)
       await db.execute(sql`ALTER TABLE wage_roll_lines ADD COLUMN IF NOT EXISTS rev_stamp INTEGER NOT NULL DEFAULT 0`);
       // Payment batches: the rolls released together (pay slips visible from then). Rolls passed after a release
