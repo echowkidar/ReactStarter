@@ -221,7 +221,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   const [batch, setBatch] = useState<number | null>(null);
   const [filesAll, setFilesAll] = useState(false);
   useEffect(() => { setBatch(null); setFilesAll(false); }, [ym.month, ym.year]);
-  const { data, isLoading } = useQuery<{ departments: MonthDept[]; revenueStamp?: RevenueStampState }>({
+  const { data, isLoading } = useQuery<{ departments: MonthDept[]; revenueStamp?: RevenueStampState; remittance?: { items: number; entered: number; closed: boolean } }>({
     queryKey: key,
     queryFn: async () => (await apiRequest("GET", `${API}/month?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
   });
@@ -325,6 +325,13 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
           </Select>
         </div>
         <RevenueStampControl section={section} ym={ym} stamp={data?.revenueStamp} />
+        {data?.remittance?.closed ? (
+          <Badge variant="outline" className="bg-green-100 text-green-800 border-green-200">Month closed — all paid</Badge>
+        ) : (data?.remittance?.items || 0) > 0 ? (
+          <Badge variant="outline" className="bg-slate-100 text-slate-700" title="Deduction payments entered, out of all to be entered">
+            Deduction payments: {data!.remittance!.entered}/{data!.remittance!.items}
+          </Badge>
+        ) : null}
         <div className="ml-auto">
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
             <FileSpreadsheet className="h-4 w-4 mr-2" /> Import paper attendance (Excel)
@@ -655,6 +662,8 @@ function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFiles
         hint: "The same bank letter as a printable PDF, to send with each branch's cheque." },
       { name: "bank.xlsx", label: "Bank payment sheet", icon: Banknote,
         hint: "Branch-wise list of every payment with all details, and a summary of the cheques." },
+      { name: "payment-statement.xlsx", label: "Payment & Remittance Statement", icon: Scale,
+        hint: "Per paying account: the net pay cheques and every deduction payment, with a check that all that is charged to the account is paid out; also a By fund sheet." },
     ] },
     { title: "EPF & ESI", tone: "violet", files: [
       { name: "esi.xlsx", label: "ESI / EPF sheet", icon: ShieldCheck,
@@ -845,7 +854,11 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
   const { data, isLoading, key } = useChequeState(section, ym, batch);
   const [busy, setBusy] = useState("");
   const put = (state: ChequeState) => { if (state && Array.isArray(state.groups)) queryClient.setQueryData(key, state); };
-  const refresh = () => queryClient.invalidateQueries({ queryKey: [`${API}/exports`] });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: [`${API}/exports`] });
+    queryClient.invalidateQueries({ queryKey: [`${API}/exports/remittances`] });
+    queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+  };
   const save = async (g: ChequeGroupRow, chequeNo: string, chequeDate: string) => {
     setBusy(`${g.account || ""}|${g.branchKey}`);
     try {
@@ -940,8 +953,139 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
             </TableBody>
           </Table>
         </div>
+        <RemittanceBlock section={section} ym={ym} batch={data.batch} />
       </CardContent>
     </Card>
+  );
+}
+
+// ── Deductions — payments (EPF, ESI, MAS, stamp, recoveries), paid from the same account as the net pay ──
+type RemitItem = {
+  head: string; label: string; employees: number; amount: number; parts: { label: string; amount: number }[];
+  defaultMode: "cheque" | "online" | "transfer";
+  mode: string | null; refNo: string | null; refDate: string | null; challanRef: string | null; remarks: string | null;
+  savedAmount: number | null; by: string | null; at: string | null; entered: boolean; amountChanged: boolean;
+};
+type RemitAccount = {
+  account: string; paidFrom: string; label: string;
+  employees: number; gross: number; net: number; employeeDeductions: number; employerShare: number; charged: number; toPay: number; paid: number; pending: number;
+  balanced: boolean;
+  netCheques: { count: number; entered: number; amount: number; paid: number };
+  items: RemitItem[];
+};
+type RemitState = { batch: number; released: boolean; batches: { no: number; released: boolean }[]; items: number; entered: number; allEntered: boolean; accounts: RemitAccount[] };
+
+function RemittanceBlock({ section, ym, batch }: { section: string; ym: { month: number; year: number }; batch: number | null }) {
+  const { toast } = useToast();
+  const key = [`${API}/exports/remittances`, section, ym.month, ym.year, batch];
+  const { data, isLoading } = useQuery<RemitState>({
+    queryKey: key,
+    queryFn: async () => (await apiRequest("GET", `${API}/exports/remittances?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}${batch ? `&batch=${batch}` : ""}`)).json(),
+  });
+  const [busy, setBusy] = useState("");
+  const send = async (acc: RemitAccount, item: RemitItem, payload: Record<string, unknown>, okTitle: string) => {
+    setBusy(`${acc.account}|${item.head}`);
+    try {
+      const r = await apiRequest("PUT", `${API}/exports/remittances`, { section, month: ym.month, year: ym.year, batch: data?.batch ?? batch, account: acc.account || "", head: item.head, ...payload });
+      const state = await r.json();
+      if (state && Array.isArray(state.accounts)) queryClient.setQueryData(key, state);
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] });
+      toast({ title: okTitle, description: `${item.label} — ${acc.label}` });
+    } catch (e: any) { toast({ title: "Not saved", description: e.message, variant: "destructive" }); }
+    setBusy("");
+  };
+  if (isLoading || !data || data.accounts.length === 0) return null;
+  return (
+    <div className="space-y-3 border-t pt-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <h3 className="font-semibold">Deductions — payments</h3>
+          <p className="text-xs text-slate-500">The deductions of staff paid from an account are paid from that same account. EPF / ESI: one challan for the section; each account pays its share.</p>
+        </div>
+        <span className="text-sm">Deduction payments entered: <b>{data.entered}</b> / {data.items}</span>
+      </div>
+      {data.accounts.map((a) => (
+        <div key={a.account || "amu"} className="rounded-md border p-3 space-y-2">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="font-medium">{a.label}</span>
+            <span className="text-xs text-slate-500">{num(a.employees)} employee{a.employees === 1 ? "" : "s"}</span>
+          </div>
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Head</TableHead><TableHead className="text-right">Employees</TableHead><TableHead className="text-right">Amount</TableHead>
+                  <TableHead>Mode</TableHead><TableHead>No.</TableHead><TableHead>Date</TableHead><TableHead>Challan / TRRN</TableHead><TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {a.items.map((it) => (
+                  <RemitRow key={it.head} item={it} busy={busy === `${a.account}|${it.head}`}
+                    onSave={(p) => send(a, it, p, "Payment saved")} onClear={() => send(a, it, { clear: true }, "Entry cleared")} />
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
+            <span>
+              Charged to this account {inr(a.charged)} (gross {inr(a.gross)} + employer share {inr(a.employerShare)}) · To pay {inr(a.toPay)} (net pay {inr(a.net)} + deductions) · Paid {inr(a.paid)} · Pending {inr(a.pending)}
+            </span>
+            {a.pending === 0 && <Badge variant="outline" className="bg-green-100 text-green-800 border-green-200">All paid</Badge>}
+          </div>
+          {!a.balanced && (
+            <div className="text-xs text-red-700"><AlertTriangle className="h-3 w-3 inline mr-0.5 -mt-0.5" />Check: charged and to-pay differ by {inr(a.charged - a.toPay)} — the roll lines do not add up</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const REMIT_MODES = [{ v: "cheque", t: "Cheque", ph: "Cheque No" }, { v: "online", t: "Online", ph: "UTR No" }, { v: "transfer", t: "Transfer", ph: "Voucher No" }];
+
+function RemitRow({ item, busy, onSave, onClear }: { item: RemitItem; busy: boolean; onSave: (p: Record<string, unknown>) => void; onClear: () => void }) {
+  const init = () => ({ mode: item.mode || item.defaultMode, no: item.refNo || "", date: item.refDate ? item.refDate.slice(0, 10) : "", challan: item.challanRef || "" });
+  const [f, setF] = useState(init);
+  useEffect(() => { setF(init()); }, [item.mode, item.refNo, item.refDate, item.challanRef]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hasChallan = item.head === "EPF" || item.head === "ESI";
+  const base = init();
+  const changed = !item.entered || f.mode !== base.mode || f.no.trim() !== base.no || f.date !== base.date || f.challan.trim() !== base.challan || item.amountChanged;
+  const ph = REMIT_MODES.find((m) => m.v === f.mode)?.ph || "No";
+  const tip = item.parts.map((p) => `${p.label}: ${inr(p.amount)}`).join("\n");
+  return (
+    <TableRow className={item.amountChanged ? "bg-amber-50" : undefined}>
+      <TableCell className="whitespace-nowrap">
+        <span title={tip || undefined} className={tip ? "underline decoration-dotted" : undefined}>{item.label}</span>
+        {item.entered && item.by && <div className="text-[11px] text-slate-500">by {item.by}{item.at ? `, ${dmy(item.at)}` : ""}</div>}
+        {item.amountChanged && (
+          <div className="mt-1 max-w-[16rem] text-[11px] text-amber-800">
+            <AlertTriangle className="h-3 w-3 inline mr-0.5 -mt-0.5" />Amount changed (was {inr(item.savedAmount)}) — save again
+          </div>
+        )}
+      </TableCell>
+      <TableCell className="text-right tabular-nums">{num(item.employees)}</TableCell>
+      <TableCell className="text-right tabular-nums">{inr(item.amount)}</TableCell>
+      <TableCell>
+        <Select value={f.mode} onValueChange={(v) => setF((s) => ({ ...s, mode: v }))}>
+          <SelectTrigger className="h-8 w-28" aria-label={`Mode for ${item.label}`}><SelectValue /></SelectTrigger>
+          <SelectContent>{REMIT_MODES.map((m) => <SelectItem key={m.v} value={m.v}>{m.t}</SelectItem>)}</SelectContent>
+        </Select>
+      </TableCell>
+      <TableCell><Input className="h-8 w-32" value={f.no} maxLength={30} placeholder={ph} aria-label={`${ph} for ${item.label}`} onChange={(e) => setF((s) => ({ ...s, no: e.target.value.toUpperCase() }))} /></TableCell>
+      <TableCell><Input className="h-8 w-36" type="date" value={f.date} aria-label={`Date for ${item.label}`} onChange={(e) => setF((s) => ({ ...s, date: e.target.value }))} /></TableCell>
+      <TableCell>
+        {hasChallan && <Input className="h-8 w-36" value={f.challan} maxLength={40} placeholder={item.head === "EPF" ? "TRRN" : "Challan No"} aria-label={`Challan for ${item.label}`} onChange={(e) => setF((s) => ({ ...s, challan: e.target.value.toUpperCase() }))} />}
+      </TableCell>
+      <TableCell>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant={changed ? "default" : "outline"} disabled={busy || !f.no.trim() || !f.date || !changed}
+            onClick={() => onSave({ mode: f.mode, refNo: f.no.trim(), refDate: f.date, challanRef: hasChallan ? f.challan.trim() : "", remarks: item.remarks || "" })}>
+            {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save
+          </Button>
+          {item.entered && <button type="button" className="text-xs text-slate-500 hover:underline disabled:opacity-50" disabled={busy} onClick={onClear}>Clear</button>}
+        </div>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -1161,6 +1305,10 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
   const [holdLine, setHoldLine] = useState<Line | null>(null);
 
   useEffect(() => { if (data) setLines(data.lines); }, [data]);
+  const { data: recoveryHeads } = useQuery<RecoveryHead[]>({
+    queryKey: [`${API}/recovery-heads`, section],
+    queryFn: async () => (await apiRequest("GET", `${API}/recovery-heads?${sectionQuery(section)}`)).json(),
+  });
 
   if (isLoading) return <div className="py-16 text-center"><Loader2 className="h-6 w-6 animate-spin inline text-slate-400" /></div>;
   if (error || !data) return (
@@ -1281,7 +1429,7 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
             </TableHeader>
             <TableBody>
               {lines.map((l) => (
-                <LineRow key={l.id} line={l} editable={draft} statutory={rates.statutory} revenueStamp={rates.stamp || null} showStamp={showStamp} showOther={showOther} rollId={id} section={section}
+                <LineRow key={l.id} line={l} editable={draft} statutory={rates.statutory} revenueStamp={rates.stamp || null} showStamp={showStamp} showOther={showOther} rollId={id} section={section} recoveryHeads={recoveryHeads || []}
                   canHold={canHold} canUnhold={canUnhold} busy={!!busy} onHold={setHoldLine} onUnhold={unhold}
                   slipUrl={`${slipsUrl}&line=${l.id}`}
                   onSaved={(u) => setLines((all) => all.map((x) => (x.id === u.id ? { ...x, ...u } : x)))}
@@ -1430,9 +1578,11 @@ function Collapse({ title, open, onToggle, children }: { title: string; open: bo
 
 // ── One line of the roll ─────────────────────────────────────────────────────
 
-function LineRow({ line, editable, statutory, revenueStamp, showStamp, showOther, rollId, section, slipUrl, canHold, canUnhold, busy: rollBusy, onHold, onUnhold, onSaved, onError }: {
+type RecoveryHead = { id: number; name: string; isActive: boolean; used: number; updatedBy: string | null; updatedAt: string | null };
+
+function LineRow({ line, editable, statutory, revenueStamp, showStamp, showOther, rollId, section, slipUrl, recoveryHeads, canHold, canUnhold, busy: rollBusy, onHold, onUnhold, onSaved, onError }: {
   line: Line; editable: boolean; statutory: StatutorySet; revenueStamp: { amount: number; above: number } | null; showStamp: boolean; showOther: boolean;
-  rollId: number; section: string; slipUrl: string;
+  rollId: number; section: string; slipUrl: string; recoveryHeads: RecoveryHead[];
   canHold: boolean; canUnhold: boolean; busy: boolean; onHold: (l: Line) => void; onUnhold: (l: Line) => void;
   onSaved: (l: Line) => void; onError: (e: any) => void;
 }) {
@@ -1442,7 +1592,8 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, showOther
   const [otherAmt, setOtherAmt] = useState(Number(line.other_ded) > 0 ? String(line.other_ded) : "");
   const [otherNote, setOtherNote] = useState(line.other_ded_note || "");
   useEffect(() => { setDays(String(line.days)); setReason(line.adjust_reason || ""); }, [line.days, line.adjust_reason]);
-  useEffect(() => { setOtherAmt(Number(line.other_ded) > 0 ? String(line.other_ded) : ""); setOtherNote(line.other_ded_note || ""); }, [line.other_ded, line.other_ded_note]);
+  const [otherHead, setOtherHead] = useState<string>(line.other_ded_head_id ? String(line.other_ded_head_id) : "");
+  useEffect(() => { setOtherAmt(Number(line.other_ded) > 0 ? String(line.other_ded) : ""); setOtherNote(line.other_ded_note || ""); setOtherHead(line.other_ded_head_id ? String(line.other_ded_head_id) : ""); }, [line.other_ded, line.other_ded_note, line.other_ded_head_id]);
 
   // Instant preview from the inputs while the save is in flight
   const fixedPm = Number(line.monthly_fixed) || 0;
@@ -1486,14 +1637,17 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, showOther
     const p = calculateLine({ ...rateIn, days: d, ...flags, revenueStamp }, statutory);
     patch({ days: d, adjustReason: reason }, { days: d, adjust_reason: reason, gross: p.gross, epf: p.epf, esi: p.esi, mas: p.mas, rev_stamp: p.stamp, net: p.net, er_epf_total: p.erEpfTotal, er_esi: p.erEsi });
   };
-  const saveOther = () => {
+  const saveOther = (headOverride?: string) => {
     const a = Number(otherAmt || 0);
     if (!Number.isInteger(a) || a < 0) { setOtherAmt(String(line.other_ded || "")); return; }
     const n = a > 0 ? otherNote.trim() : "";
-    if (a === (Number(line.other_ded) || 0) && n === String(line.other_ded_note || "").trim()) return;
-    if (a > 0 && !n) return; // saved once the reason is written (the reason box is shown in red until then)
+    const headStr = typeof headOverride === "string" ? headOverride : otherHead;
+    const h = a > 0 && headStr ? Number(headStr) : null;
+    if (a === (Number(line.other_ded) || 0) && n === String(line.other_ded_note || "").trim() && (h ?? null) === (line.other_ded_head_id ?? null)) return;
+    if (a > 0 && (!n || !h)) return; // saved once the head and the reason are filled (shown in red until then)
     const p = calculateLine({ ...rateIn, otherDeduction: a, days: Number(line.days), ...flags, revenueStamp }, statutory);
-    patch({ otherDeduction: a, otherDeductionNote: n }, { other_ded: a, other_ded_note: n || null, rev_stamp: p.stamp, net: p.net });
+    const headName = h ? recoveryHeads.find((x) => x.id === h)?.name ?? line.other_ded_head ?? null : null;
+    patch({ otherDeduction: a, otherDeductionNote: n, otherDeductionHead: h }, { other_ded: a, other_ded_note: n || null, other_ded_head_id: h, other_ded_head: headName, rev_stamp: p.stamp, net: p.net });
   };
   const toggle = (field: "epfOn" | "esiOn" | "esiCovered" | "masOn", col: string, v: boolean) => {
     const f = { ...flags, epf: field === "epfOn" ? v : flags.epf, esi: field === "esiOn" ? v : flags.esi, esiCovered: field === "esiCovered" ? v : flags.esiCovered, mas: field === "masOn" ? v : flags.mas };
@@ -1561,14 +1715,23 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, showOther
           {editable ? (
             <div className="space-y-1">
               <Input type="number" min={0} step={1} className="h-8 w-24" placeholder="0" value={otherAmt} aria-label={`Other deduction for ${line.epid}`}
-                onChange={(e) => setOtherAmt(e.target.value)} onBlur={saveOther} />
+                onChange={(e) => setOtherAmt(e.target.value)} onBlur={() => saveOther()} />
+              {Number(otherAmt) > 0 && (
+                <Select value={otherHead} onValueChange={(v) => { setOtherHead(v); saveOther(v); }}>
+                  <SelectTrigger className={`h-8 w-40 ${!otherHead ? "border-red-500" : ""}`} aria-label={`Recovery head for ${line.epid}`}><SelectValue placeholder="Recovery head" /></SelectTrigger>
+                  <SelectContent>
+                    {recoveryHeads.filter((h) => h.isActive || String(h.id) === otherHead).map((h) => <SelectItem key={h.id} value={String(h.id)}>{h.name}{h.isActive ? "" : " (off)"}</SelectItem>)}
+                    {otherHead && !recoveryHeads.some((h) => String(h.id) === otherHead) && <SelectItem value={otherHead}>{line.other_ded_head || "Current head"}</SelectItem>}
+                  </SelectContent>
+                </Select>
+              )}
               {(Number(otherAmt) > 0 || otherNote) && (
                 <Input className={`h-8 w-40 ${Number(otherAmt) > 0 && !otherNote.trim() ? "border-red-500" : ""}`} placeholder="For? e.g. advance recovery" maxLength={200} value={otherNote} aria-label={`Other deduction reason for ${line.epid}`}
-                  onChange={(e) => setOtherNote(e.target.value)} onBlur={saveOther} />
+                  onChange={(e) => setOtherNote(e.target.value)} onBlur={() => saveOther()} />
               )}
             </div>
           ) : otherDed > 0 ? (
-            <div className="tabular-nums">{inr(otherDed)}{line.other_ded_note && <div className="text-[11px] text-slate-500">{line.other_ded_note}</div>}</div>
+            <div className="tabular-nums">{inr(otherDed)}{(line.other_ded_head || line.other_ded_note) && <div className="text-[11px] text-slate-500">{[line.other_ded_head, line.other_ded_note].filter(Boolean).join(" — ")}</div>}</div>
           ) : "—"}
         </TableCell>
       )}

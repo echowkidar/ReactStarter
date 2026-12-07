@@ -101,6 +101,7 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
               <TabsTrigger value="stat">EPF / ESI / MAS</TabsTrigger>
               <TabsTrigger value="funds">Funds (Payment Codes)</TabsTrigger>
               <TabsTrigger value="banks">Banks</TabsTrigger>
+              <TabsTrigger value="recovery">Recovery heads</TabsTrigger>
             </TabsList>
 
             <TabsContent value="wage" className="space-y-3 text-sm">
@@ -184,6 +185,8 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
             <TabsContent value="funds"><FundsList section={section} /></TabsContent>
 
             <TabsContent value="banks"><BanksList section={section} /></TabsContent>
+
+            <TabsContent value="recovery"><RecoveryHeadsList section={section} /></TabsContent>
           </Tabs>
         )}
       </DialogContent>
@@ -421,6 +424,90 @@ function BanksList({ section }: { section: string }) {
       )}
       {draft && <BankDialog draft={draft} section={section} onClose={() => setDraft(null)} onSaved={refresh} />}
     </div>
+  );
+}
+
+// ── Recovery heads (what an "Other Deduction" on a roll line is for) ─────────
+
+type RecoveryHeadRow = { id: number; name: string; isActive: boolean; used: number; updatedBy: string | null; updatedAt: string | null };
+const RECOVERY_URL = "/api/admin/payroll/recovery-heads";
+
+function RecoveryHeadsList({ section }: { section: string }) {
+  const { toast } = useToast();
+  const { data, isLoading } = useQuery<RecoveryHeadRow[]>({
+    queryKey: [RECOVERY_URL, section],
+    queryFn: async () => (await apiRequest("GET", `${RECOVERY_URL}?${sectionQuery(section)}`)).json(),
+  });
+  const [dialog, setDialog] = useState<{ id?: number; name: string } | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const toggle = async (h: RecoveryHeadRow, isActive: boolean) => {
+    setBusyId(h.id);
+    try {
+      await apiRequest("PUT", RECOVERY_URL, { section, id: h.id, name: h.name, isActive });
+      queryClient.invalidateQueries({ queryKey: [RECOVERY_URL] });
+    } catch (e: any) { toast({ title: "Not saved", description: errMsg(e, "Not saved"), variant: "destructive" }); }
+    setBusyId(null);
+  };
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-slate-600 dark:text-slate-400">
+        Heads are never deleted; switch one off to stop using it. Each head is credited / paid separately in Deduction payments.
+      </p>
+      <div className="flex justify-end">
+        <Button size="sm" onClick={() => setDialog({ name: "" })}><Plus className="h-4 w-4 mr-2" /> Add recovery head</Button>
+      </div>
+      {isLoading ? <div className="py-6 text-center"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></div> : (
+        <div className="max-h-[50vh] overflow-auto border rounded-md">
+          <Table>
+            <TableHeader>
+              <TableRow><TableHead>Name</TableHead><TableHead className="text-right">In use</TableHead><TableHead>Active</TableHead><TableHead /></TableRow>
+            </TableHeader>
+            <TableBody>
+              {(data || []).map((h) => (
+                <TableRow key={h.id} className={h.isActive ? undefined : "opacity-60"}>
+                  <TableCell>{h.name}</TableCell>
+                  <TableCell className="text-right">{h.used}</TableCell>
+                  <TableCell><Switch checked={h.isActive} disabled={busyId === h.id} onCheckedChange={(v) => toggle(h, v)} aria-label={`Active: ${h.name}`} /></TableCell>
+                  <TableCell className="text-right"><Button variant="ghost" size="sm" onClick={() => setDialog({ id: h.id, name: h.name })} aria-label={`Rename ${h.name}`}><Pencil className="h-4 w-4" /></Button></TableCell>
+                </TableRow>
+              ))}
+              {(data || []).length === 0 && <TableRow><TableCell colSpan={4} className="text-center text-slate-500">No recovery heads yet. Add one to use Other Deduction on a roll.</TableCell></TableRow>}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      {dialog && <RecoveryHeadDialog draft={dialog} section={section} isActive={(data || []).find((h) => h.id === dialog.id)?.isActive ?? true} onClose={() => setDialog(null)} />}
+    </div>
+  );
+}
+
+function RecoveryHeadDialog({ draft, section, isActive, onClose }: { draft: { id?: number; name: string }; section: string; isActive: boolean; onClose: () => void }) {
+  const { toast } = useToast();
+  const [name, setName] = useState(draft.name);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await apiRequest("PUT", RECOVERY_URL, { section, id: draft.id, name: name.trim(), isActive });
+      queryClient.invalidateQueries({ queryKey: [RECOVERY_URL] });
+      toast({ title: "Saved" });
+      onClose();
+    } catch (e: any) { toast({ title: "Not saved", description: errMsg(e, "Not saved"), variant: "destructive" }); }
+    setBusy(false);
+  };
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader><DialogTitle>{draft.id != null ? "Rename recovery head" : "Add recovery head"}</DialogTitle></DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div><Label>Name</Label><Input value={name} maxLength={80} placeholder="e.g. Advance Recovery" onChange={(e) => setName(e.target.value)} /></div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onClose}>Cancel</Button>
+            <Button disabled={busy || !name.trim()} onClick={save}>{busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

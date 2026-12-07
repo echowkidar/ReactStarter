@@ -18,7 +18,7 @@ import { regenerateKeeping, saveSession, sessionAdmin } from "./auth";
 import { sectionCodes, sectionOfAdmin } from "../shared/sections";
 import { rateLimit } from "./security";
 import { touchEmployee, endActive } from "./activeUsers";
-import { WAGE_CATEGORY_LABELS, type WageCategory } from "../shared/wagePayroll";
+import { WAGE_CATEGORY_LABELS, recoveryLabel, type WageCategory } from "../shared/wagePayroll";
 import { sectionLabel } from "../shared/sections";
 import { buildWageSlipPdf, type WageSlip } from "./wagePayrollPdf";
 
@@ -262,7 +262,7 @@ export const chequeJoinSql = () => sql`LEFT JOIN LATERAL (
 /** Slip data of one line of a PASSED roll (also used by the admin side) */
 export async function slipOfLine(lineId: number, employeeId?: number): Promise<WageSlip | null> {
   const r = await db.execute(sql`
-    SELECT l.*, w.month, w.year, w.head_name, w.payment_code, w.page_no, w.passed_on::text AS passed_on, w.status,
+    SELECT l.*, (SELECT rh.name FROM wage_recovery_heads rh WHERE rh.id = l.other_ded_head_id) AS other_ded_head, w.month, w.year, w.head_name, w.payment_code, w.page_no, w.passed_on::text AS passed_on, w.status,
            w.section, w.department_id AS roll_department_id, d.name AS department_name,
            e.salary_asstt, e.pan_number, e.salary_register_no, e.pay_level, e.bank_branch AS employee_bank_branch,
            c.cheque_no, c.cheque_date::text AS cheque_date,
@@ -283,7 +283,7 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
     category: WAGE_CATEGORY_LABELS[l.category as WageCategory] || clean(l.category),
     basic: Number(l.basic), vda: Number(l.vda), days: Number(l.days),
     gross: Number(l.gross), epf: Number(l.epf), esi: Number(l.esi), mas: Number(l.mas), revStamp: Number(l.rev_stamp) || 0,
-    otherDed: Number(l.other_ded) || 0, otherDedNote: clean(l.other_ded_note) || null,
+    otherDed: Number(l.other_ded) || 0, otherDedNote: recoveryLabel(l) || null,
     totalDeductions: Number(l.gross) - Number(l.net), net: Number(l.net),
     erEpf: Number(l.er_epf_total), erEsi: Number(l.er_esi),
     uanNo: l.uan_no, esiNo: l.esi_no, bankName: l.bank_name, bankAccountMasked: maskAccount(l.bank_account), ifsc: l.ifsc,

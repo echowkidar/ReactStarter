@@ -310,6 +310,13 @@ export function normalizePayrollFields(body: Record<string, any>, letterEpid: bo
   return null;
 }
 
+/** Other Deduction label: its recovery head (lines with an amount and no head: "Other Recovery") and the remark */
+export const recoveryLabel = (l: { other_ded_head?: unknown; other_ded_note?: unknown; other_ded?: unknown }) => {
+  const head = String(l.other_ded_head || "").trim() || (Number(l.other_ded) > 0 ? "Other Recovery" : "");
+  const note = String(l.other_ded_note || "").trim();
+  return [head, note].filter(Boolean).join(" - ");
+};
+
 export const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 /** "Yes" / "Y" / "True" / "1" → true, "No" / "N" / "False" / "0" → false, empty → null (Excel import) */

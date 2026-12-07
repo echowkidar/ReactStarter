@@ -1114,6 +1114,48 @@ export async function runMigrations() {
         WHERE UPPER(f.payment_code) = UPPER(w.payment_code) AND w.released_at IS NULL
           AND COALESCE(TRIM(f.head_name), '') <> '' AND UPPER(TRIM(f.head_name)) <> UPPER(f.payment_code)
           AND (COALESCE(TRIM(w.head_name), '') = '' OR UPPER(TRIM(w.head_name)) = UPPER(w.payment_code))`);
+      // Recovery heads (Other Deduction is entered under one; each head is paid / credited separately)
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS wage_recovery_heads (
+          id SERIAL PRIMARY KEY,
+          section TEXT NOT NULL,
+          name TEXT NOT NULL,
+          is_active BOOLEAN NOT NULL DEFAULT true,
+          updated_by TEXT,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_wage_recovery_heads ON wage_recovery_heads (section, UPPER(name))`);
+      // a section's first heads (only while it has none, so renamed / switched-off heads are not added back)
+      for (const sec of ["accounts", "bill", "students"]) {
+        await db.execute(sql`
+          INSERT INTO wage_recovery_heads (section, name, updated_by)
+          SELECT ${sec}, n, 'system' FROM (VALUES ('Advance Recovery'), ('Excess Payment Recovery'), ('Other Recovery')) AS v(n)
+          WHERE NOT EXISTS (SELECT 1 FROM wage_recovery_heads WHERE section = ${sec})`);
+      }
+      await db.execute(sql`ALTER TABLE wage_roll_lines ADD COLUMN IF NOT EXISTS other_ded_head_id INTEGER`);
+      // Payments of the deductions (EPF, ESI, MAS, revenue stamp, each recovery head): one per batch, paying account and head
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS wage_remittances (
+          id SERIAL PRIMARY KEY,
+          section TEXT NOT NULL,
+          month INTEGER NOT NULL,
+          year INTEGER NOT NULL,
+          batch INTEGER NOT NULL,
+          account TEXT NOT NULL DEFAULT '',
+          head TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          ref_no TEXT NOT NULL,
+          ref_date DATE NOT NULL,
+          challan_ref TEXT,
+          amount INTEGER,
+          employees INTEGER,
+          remarks TEXT,
+          updated_by TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_wage_remittances ON wage_remittances (section, year, month, batch, account, head)`);
       // Bank branches list (letter-EPID staff pick bank + branch from it; IFSC kept here)
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS bank_branches (

@@ -18,7 +18,7 @@ import { sessionAdmin, sessionDepartmentId } from "./auth";
 import { sectionOfAdmin, sectionCodes, sectionLabel, type SectionKey } from "../shared/sections";
 import {
   calculateLine, categoryFromDesignation, inForceOn, monthStart, sortSets, defaultHeadName,
-  validateStatutory, validateWageRates, DEFAULT_STATUTORY, DEFAULT_WAGE_RATES, WAGE_CATEGORIES, REVENUE_STAMP,
+  validateStatutory, validateWageRates, DEFAULT_STATUTORY, DEFAULT_WAGE_RATES, WAGE_CATEGORIES, REVENUE_STAMP, recoveryLabel,
   type StatutorySet, type RevenueStamp, type WageCategory, type WageRateSet,
 } from "../shared/wagePayroll";
 
@@ -171,6 +171,9 @@ async function ratesFor(month: number, year: number, section?: string): Promise<
 
 type LineRow = Record<string, any>;
 
+/** Name of a line's recovery head (Other Deduction); lines with an amount and no head count as "Other Recovery" */
+const REC_HEAD = sql`(SELECT rh.name FROM wage_recovery_heads rh WHERE rh.id = l.other_ded_head_id) AS other_ded_head`;
+
 /** Compute the money columns of a line from its inputs and the roll's rates */
 function computeLine(line: LineRow, rates: RatesSnapshot): LineRow {
   const r = calculateLine({
@@ -270,13 +273,13 @@ async function insertLines(tx: any, rollId: number, lines: LineRow[]) {
       INSERT INTO wage_roll_lines (roll_id, employee_id, sno, epid, name, designation, category, basic, vda, days,
         attendance_days, adjust_reason, epf_on, esi_on, esi_covered, mas_on, gross, epf_base, epf, esi_base, esi, mas, net,
         er_eps, er_epf, er_edli, er_admin, er_epf_total, er_esi, uan_no, esi_no, bank_account, bank_name, ifsc, bank_branch,
-        monthly_fixed, days_in_month, rev_stamp, other_ded, other_ded_note)
+        monthly_fixed, days_in_month, rev_stamp, other_ded, other_ded_note, other_ded_head_id)
       VALUES (${rollId}, ${l.employee_id}, ${l.sno}, ${l.epid}, ${l.name}, ${l.designation}, ${l.category}, ${l.basic}, ${l.vda},
         ${l.days}, ${l.attendance_days}, ${l.adjust_reason}, ${l.epf_on}, ${l.esi_on}, ${l.esi_covered}, ${l.mas_on},
         ${l.gross}, ${l.epf_base}, ${l.epf}, ${l.esi_base}, ${l.esi}, ${l.mas}, ${l.net},
         ${l.er_eps}, ${l.er_epf}, ${l.er_edli}, ${l.er_admin}, ${l.er_epf_total}, ${l.er_esi},
         ${l.uan_no}, ${l.esi_no}, ${l.bank_account}, ${l.bank_name}, ${l.ifsc}, ${l.bank_branch ?? null},
-        ${l.monthly_fixed ?? null}, ${l.days_in_month ?? null}, ${l.rev_stamp ?? 0}, ${l.other_ded ?? 0}, ${l.other_ded_note ?? null})`);
+        ${l.monthly_fixed ?? null}, ${l.days_in_month ?? null}, ${l.rev_stamp ?? 0}, ${l.other_ded ?? 0}, ${l.other_ded_note ?? null}, ${l.other_ded_head_id ?? null})`);
   }
 }
 
@@ -554,7 +557,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const who = await actor(req, res, req.query.section);
     if (!who) return;
     const r = await db.execute(sql`
-      SELECT f.id, f.dept_code, f.fund_name, f.payment_code, f.head_name, f.is_active, f.updated_by,
+      SELECT f.id, f.dept_code, f.fund_name, f.payment_code, f.head_name, f.is_active, f.updated_by, f.paid_from,
              d.id AS department_id, d.name AS department_name,
              (SELECT COUNT(*)::int FROM employees e WHERE e.is_active = 'active' AND e.epid ~ '^[A-Za-z]'
                 AND UPPER(TRIM(COALESCE(e.fund_code, ''))) = UPPER(f.payment_code)) AS employees
@@ -596,6 +599,39 @@ export function registerWagePayrollRoutes(app: Express) {
       RETURNING id`);
     for (const r of rolls.rows as any[]) await log(db, Number(r.id), "head", who.name, `Payment head from the fund: ${headName}`);
     res.json({ deptCode, fundName, paymentCode, headName, isActive, paidFrom, rollsUpdated: rolls.rows.length });
+  }));
+
+  // ── Recovery heads of a section (Other Deduction is entered under one; each head is credited / paid separately) ──
+  app.get(`${base}/recovery-heads`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.query.section);
+    if (!who) return;
+    const r = await db.execute(sql`
+      SELECT h.id, h.name, h.is_active, h.updated_by, h.updated_at::text AS updated_at,
+             (SELECT COUNT(*)::int FROM wage_roll_lines l WHERE l.other_ded_head_id = h.id) AS used
+      FROM wage_recovery_heads h WHERE h.section = ${who.section} ORDER BY h.is_active DESC, h.name`);
+    res.json((r.rows as any[]).map((h) => ({ id: Number(h.id), name: h.name, isActive: !!h.is_active, used: Number(h.used) || 0,
+      updatedBy: h.updated_by, updatedAt: h.updated_at })));
+  }));
+
+  // Add (no id) or rename / switch on-off a head. Heads are never deleted (rolls keep pointing to them).
+  app.put(`${base}/recovery-heads`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.body?.section);
+    if (!who) return;
+    const name = String(req.body?.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const isActive = req.body?.isActive !== false;
+    const id = req.body?.id == null ? null : int(req.body.id);
+    if (name.length < 3) return res.status(400).json({ message: "Enter the name of the recovery head (e.g. Advance Recovery)." });
+    const clash = (await db.execute(sql`SELECT id FROM wage_recovery_heads WHERE section = ${who.section} AND UPPER(name) = UPPER(${name})
+      ${id != null ? sql`AND id <> ${id}` : sql``}`)).rows[0];
+    if (clash) return res.status(409).json({ message: `There is already a recovery head named ${name}.` });
+    if (id != null) {
+      const r = await db.execute(sql`UPDATE wage_recovery_heads SET name = ${name}, is_active = ${isActive}, updated_by = ${who.name}, updated_at = NOW()
+        WHERE id = ${id} AND section = ${who.section} RETURNING id`);
+      if (!r.rows.length) return res.status(404).json({ message: "Recovery head not found." });
+      return res.json({ id, name, isActive });
+    }
+    const r = await db.execute(sql`INSERT INTO wage_recovery_heads (section, name, is_active, updated_by) VALUES (${who.section}, ${name}, ${isActive}, ${who.name}) RETURNING id`);
+    res.json({ id: Number((r.rows[0] as any).id), name, isActive });
   }));
 
   // Import from the department list (columns DEPT, DEPT_NAME, DEPT_CODE_NO; rows without a code are skipped).
@@ -835,7 +871,7 @@ export function registerWagePayrollRoutes(app: Express) {
       };
     }).sort((a, b) => a.departmentName.localeCompare(b.departmentName) || a.fundName.localeCompare(b.fundName));
     const sw = (await stampSwitches())[who.section];
-    res.json({ section: who.section, month, year, departments: out,
+    res.json({ section: who.section, month, year, departments: out, remittance: await monthRemittance(who.section, month, year),
       revenueStamp: { on: !!sw?.on, amount: REVENUE_STAMP.amount, above: REVENUE_STAMP.above, by: sw?.by ?? null, at: sw?.at ?? null } });
   }));
 
@@ -877,7 +913,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const got = await rollFor(req, res);
     if (!got) return;
     const { roll } = got;
-    const lines = (await db.execute(sql`SELECT l.*, ${LINE_IDS} FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
+    const lines = (await db.execute(sql`SELECT l.*, ${LINE_IDS}, ${REC_HEAD} FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
     const history = (await db.execute(sql`SELECT action, detail, by_user, at FROM wage_roll_log WHERE roll_id = ${roll.id} ORDER BY id`)).rows;
     const rates: RatesSnapshot = roll.rates;
     // Section staff of this roll's fund with no attendance this month (information only);
@@ -943,22 +979,33 @@ export function registerWagePayrollRoutes(app: Express) {
         next[col] = v;
       }
     }
-    if (b.otherDeduction !== undefined || b.otherDeductionNote !== undefined) {
+    if (b.otherDeduction !== undefined || b.otherDeductionNote !== undefined || b.otherDeductionHead !== undefined) {
       const raw = String(b.otherDeduction ?? cur.other_ded ?? "").replace(/[,\s₹]/g, "");
       const amt = raw === "" ? 0 : Number(raw);
       if (!Number.isInteger(amt) || amt < 0 || amt > 1000000) return res.status(400).json({ message: "Other deduction must be a whole amount in rupees (0 or more)." });
       const note = amt > 0 ? String(b.otherDeductionNote ?? cur.other_ded_note ?? "").replace(/\s+/g, " ").trim().slice(0, 200) : "";
       if (amt > 0 && !note) return res.status(400).json({ message: "Write what the other deduction is for (e.g. advance recovery)." });
-      if (amt !== (Number(cur.other_ded) || 0) || note !== (cur.other_ded_note || "")) changes.push(`other deduction ₹${amt}${note ? ` (${note})` : ""}`);
+      // the recovery head it is credited to (one of the section's heads)
+      let headId: number | null = null, headName = "";
+      if (amt > 0) {
+        const want = int(b.otherDeductionHead ?? cur.other_ded_head_id);
+        const h = Number.isInteger(want) ? (await db.execute(sql`SELECT id, name, is_active FROM wage_recovery_heads WHERE id = ${want} AND section = ${roll.section}`)).rows[0] as any : null;
+        if (!h) return res.status(400).json({ message: "Choose the recovery head of the other deduction." });
+        if (!h.is_active && Number(h.id) !== Number(cur.other_ded_head_id)) return res.status(400).json({ message: `The recovery head ${h.name} is switched off.` });
+        headId = Number(h.id); headName = h.name;
+      }
+      if (amt !== (Number(cur.other_ded) || 0) || note !== (cur.other_ded_note || "") || headId !== (cur.other_ded_head_id == null ? null : Number(cur.other_ded_head_id)))
+        changes.push(`other deduction ₹${amt}${headName ? ` ${headName}` : ""}${note ? ` (${note})` : ""}`);
       next.other_ded = amt;
       next.other_ded_note = note || null;
+      next.other_ded_head_id = headId;
     }
     const calc = computeLine(next, roll.rates);
     if (calc.net < 0) return res.status(400).json({ message: `Deductions are more than the gross wages (net would be ₹${calc.net}). Lower the other deduction.` });
     await db.transaction(async (tx) => {
       await tx.execute(sql`
         UPDATE wage_roll_lines SET days = ${calc.days}, adjust_reason = ${calc.adjust_reason},
-          other_ded = ${calc.other_ded}, other_ded_note = ${calc.other_ded_note ?? null},
+          other_ded = ${calc.other_ded}, other_ded_note = ${calc.other_ded_note ?? null}, other_ded_head_id = ${calc.other_ded_head_id ?? null},
           epf_on = ${calc.epf_on}, esi_on = ${calc.esi_on}, esi_covered = ${calc.esi_covered}, mas_on = ${calc.mas_on},
           gross = ${calc.gross}, epf_base = ${calc.epf_base}, epf = ${calc.epf}, esi_base = ${calc.esi_base}, esi = ${calc.esi},
           mas = ${calc.mas}, rev_stamp = ${calc.rev_stamp}, net = ${calc.net}, er_eps = ${calc.er_eps}, er_epf = ${calc.er_epf}, er_edli = ${calc.er_edli},
@@ -1106,13 +1153,13 @@ export function registerWagePayrollRoutes(app: Express) {
     built = built.map((l, i): LineRow => ({ ...l, sno: i + 1 }));
     if (!built.length) throw Object.assign(new Error("No received attendance for this roll now (report cancelled or moved?), so the roll is left as it was."), { status: 400 });
     const old = new Map(((await db.execute(sql`
-      SELECT employee_id, days, attendance_days, adjust_reason, other_ded, other_ded_note FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[])
+      SELECT employee_id, days, attendance_days, adjust_reason, other_ded, other_ded_note, other_ded_head_id FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[])
       .map((l) => [Number(l.employee_id), l]));
     let kept = 0;
     const lines = built.map((b) => {
       const o = old.get(Number(b.employee_id));
       // an other deduction (recovery) entered on the roll stays with the employee
-      const l = o && Number(o.other_ded) > 0 ? computeLine({ ...b, other_ded: Number(o.other_ded), other_ded_note: o.other_ded_note }, rates) : b;
+      const l = o && Number(o.other_ded) > 0 ? computeLine({ ...b, other_ded: Number(o.other_ded), other_ded_note: o.other_ded_note, other_ded_head_id: o.other_ded_head_id ?? null }, rates) : b;
       const reason = String(o?.adjust_reason || "").trim();
       // a manual change of days: keep it while the attendance days are still what they were when it was made
       if (o && reason && Number(o.days) !== Number(o.attendance_days) && Number(o.attendance_days) === Number(l.attendance_days)) {
@@ -1313,7 +1360,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const got = await rollFor(req, res);
     if (!got) return;
     const { roll } = got;
-    const lines = (await db.execute(sql`SELECT l.*, ${LINE_IDS} FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
+    const lines = (await db.execute(sql`SELECT l.*, ${LINE_IDS}, ${REC_HEAD} FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
     const bytes = await buildMusterRollPdf({
       departmentName: roll.department_name || "", sectionLabel: sectionLabel(roll.section),
       month: roll.month, year: roll.year, headName: roll.head_name || "", paymentCode: roll.payment_code || "",
@@ -1322,7 +1369,7 @@ export function registerWagePayrollRoutes(app: Express) {
     }, lines.map((l) => ({
       sno: l.sno, epid: l.epid, name: l.name, designation: l.designation, basic: Number(l.basic), vda: Number(l.vda),
       monthlyFixed: l.monthly_fixed == null ? null : Number(l.monthly_fixed),
-      days: Number(l.days), gross: l.gross, epf: l.epf, esi: l.esi, mas: l.mas, revStamp: Number(l.rev_stamp) || 0, otherDed: Number(l.other_ded) || 0, otherDedNote: l.other_ded_note || null, net: l.net,
+      days: Number(l.days), gross: l.gross, epf: l.epf, esi: l.esi, mas: l.mas, revStamp: Number(l.rev_stamp) || 0, otherDed: Number(l.other_ded) || 0, otherDedNote: recoveryLabel(l) || null, net: l.net,
       erEpf: Number(l.er_epf_total) || 0, erEsi: Number(l.er_esi) || 0,
     })));
     sendPdf(res, bytes, `muster-roll-${roll.payment_code || roll.id}-${roll.year}-${String(roll.month).padStart(2, "0")}.pdf`, req.query.download === "1");
@@ -1387,7 +1434,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const next = (await batchesOf(section, month, year)).next;
     const cond = sel.kind === "released" ? sql`AND w.pay_batch = ${sel.no}` : sel.kind === "pending" ? sql`AND w.pay_batch IS NULL` : sql``;
     return ((await db.execute(sql`
-      SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name, ${LINE_IDS},
+      SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name, ${LINE_IDS}, ${REC_HEAD},
              w.head_name, w.payment_code, w.status, w.page_no, w.kind AS roll_kind, COALESCE(w.pay_batch, ${next}) AS batch_no,
              d.name AS department_name, COALESCE(NULLIF(TRIM(rf.paid_from), ''), '') AS paid_from
       FROM wage_roll_lines l
@@ -1504,7 +1551,7 @@ export function registerWagePayrollRoutes(app: Express) {
         "Basic / day": Number(l.basic), "VDA / day": Number(l.vda), "Days": days,
         "Basic": basicAmt, "VDA": Number(l.gross) - basicAmt, "Gross Wages": Number(l.gross),
         "EPF (12%)": Number(l.epf), "ESI (0.75%)": Number(l.esi), "MAS": Number(l.mas), "Revenue Stamp": Number(l.rev_stamp) || 0,
-        "Other Deduction": Number(l.other_ded) || 0, "Other Deduction For": l.other_ded_note || "",
+        "Other Deduction": Number(l.other_ded) || 0, "Other Deduction For": recoveryLabel(l),
         "Total Deductions": Number(l.gross) - Number(l.net), "Net Payable": Number(l.net),
         "Employer EPS 8.33%": Number(l.er_eps), "Employer EPF 3.67%": Number(l.er_epf), "EDLI 0.5%": Number(l.er_edli),
         "EPF Admin 0.5%": Number(l.er_admin), "Employer EPF Total": Number(l.er_epf_total), "Employer ESI 3.25%": Number(l.er_esi),
@@ -1538,7 +1585,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const { roll } = got;
     const lines = (await db.execute(sql`
       SELECT l.*, ${roll.head_name} AS head_name, ${roll.payment_code} AS payment_code, ${roll.status} AS status,
-             ${roll.department_name} AS department_name, ${LINE_IDS}
+             ${roll.department_name} AS department_name, ${LINE_IDS}, ${REC_HEAD}
       FROM wage_roll_lines l ${LINE_IDS_JOIN} WHERE l.roll_id = ${roll.id} ORDER BY l.sno, l.id`)).rows as any[];
     sendXlsx(res, registerSheets(lines), `pay-register-${roll.payment_code || roll.id}-${roll.year}-${String(roll.month).padStart(2, "0")}.xlsx`);
   }));
@@ -1661,7 +1708,35 @@ export function registerWagePayrollRoutes(app: Express) {
       "Cheque No": [...x.cheques, ...(x.missing ? ["bank details missing"] : [])].join(", "), "Cheque Dated": x.dates.join(", "),
     }));
     rows.push({ "Code No": "", "Description": "TOTAL", "Amount": lines.reduce((s, l) => s + Number(l.net), 0), "Cheque No": "", "Cheque Dated": "" });
-    sendXlsx(res, [["Cash-Book Wise", rows]], `cash-book-wise-${a.tag}.xlsx`);
+    // Deductions of each fund and the payment that took each one (from the fund's paying account)
+    const rem = await remLookup(a.who.section, a.month, a.year, lines);
+    const ded = new Map<string, Record<string, any>>();
+    const addRef = (f: Record<string, any>, col: string, ref: string) => {
+      if (!ref) ref = "(not entered)";
+      const list = String(f[col] || "").split(", ").filter(Boolean);
+      if (!list.includes(ref)) f[col] = [...list, ref].join(", ");
+    };
+    for (const l of lines) {
+      const code = String(l.payment_code || "").toUpperCase();
+      const f = ded.get(code) || { "Code No": l.payment_code || "-", "Description": l.head_name || "", "Paid from": accountLabel(String(l.paid_from || "").trim()),
+        "EPF (employee + employer)": 0, "EPF paid by": "", "ESI (employee + employer)": 0, "ESI paid by": "", "MAS": 0, "MAS paid by": "",
+        "Revenue Stamp": 0, "Stamp credited by": "", "Recoveries": 0, "Recoveries credited by": "" };
+      const epf = +l.epf + +l.er_epf_total, esi = +l.esi + +l.er_esi, mas = +l.mas, st = +l.rev_stamp || 0, rc = +l.other_ded || 0;
+      if (epf) { f["EPF (employee + employer)"] += epf; addRef(f, "EPF paid by", remRef(rem(l, "EPF"))); }
+      if (esi) { f["ESI (employee + employer)"] += esi; addRef(f, "ESI paid by", remRef(rem(l, "ESI"))); }
+      if (mas) { f["MAS"] += mas; addRef(f, "MAS paid by", remRef(rem(l, "MAS"))); }
+      if (st) { f["Revenue Stamp"] += st; addRef(f, "Stamp credited by", remRef(rem(l, "STAMP"))); }
+      if (rc) { f["Recoveries"] += rc; addRef(f, "Recoveries credited by", `${recoveryLabel(l).split(" - ")[0]}: ${remRef(rem(l, recHeadOf(l))) || "(not entered)"}`); }
+      ded.set(code, f);
+    }
+    const dedRows = [...ded.values()].filter((f) => f["EPF (employee + employer)"] || f["ESI (employee + employer)"] || f["MAS"] || f["Revenue Stamp"] || f["Recoveries"])
+      .sort((x, y) => String(x["Code No"]).localeCompare(String(y["Code No"])));
+    if (dedRows.length) {
+      const t: Record<string, any> = { "Code No": "", "Description": "TOTAL" };
+      for (const k of ["EPF (employee + employer)", "ESI (employee + employer)", "MAS", "Revenue Stamp", "Recoveries"]) t[k] = dedRows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+      dedRows.push(t);
+    }
+    sendXlsx(res, [["Cash-Book Wise", rows], ...(dedRows.length ? [["Deductions", dedRows] as [string, Record<string, unknown>[]]] : [])], `cash-book-wise-${a.tag}.xlsx`);
   }));
 
   // Bank-Wise (Accounts Section format): a letter sheet per bank branch — the cheque once at the top, then each account
@@ -1813,6 +1888,230 @@ export function registerWagePayrollRoutes(app: Express) {
     res.json(state);
   }));
 
+  // ── Deduction payments (remittances): EPF, ESI, MAS, revenue stamp and each recovery head, per batch and paying account ──
+  // The deductions of staff paid from an account (AMU Deposit / Development Fund ...) are paid from that same account.
+  // One EPF / ESI challan for the section; each account pays its share by its own cheque (or online / transfer).
+  type RemPart = { label: string; amount: number };
+  type RemItem = {
+    head: string; label: string; employees: number; amount: number; parts: RemPart[]; defaultMode: "cheque" | "online" | "transfer";
+    mode: string | null; refNo: string | null; refDate: string | null; challanRef: string | null; remarks: string | null;
+    savedAmount: number | null; by: string | null; at: string | null; entered: boolean; amountChanged: boolean;
+  };
+  const REM_MODES = ["cheque", "online", "transfer"] as const;
+  const remModeLabel: Record<string, string> = { cheque: "Cheque", online: "Online", transfer: "Transfer" };
+  const accountLabel = (paidFrom: string) => paidFrom || "AMU Deposit account";
+  /** "Cheque 123456 dt 05-12-2026 (TRRN 123)" */
+  const remRef = (it: { mode: string | null; refNo: string | null; refDate: string | null; challanRef?: string | null } | undefined) =>
+    it && it.refNo ? `${remModeLabel[it.mode || ""] || ""} ${it.refNo}${it.refDate ? ` dt ${fmtDmy(it.refDate)}` : ""}${it.challanRef ? ` (${it.challanRef})` : ""}`.trim() : "";
+
+  /** Deduction items of a set of lines (one paying account of one batch) */
+  const remItemsOf = (lines: any[]) => {
+    const n = (l: any, k: string) => Number(l[k]) || 0;
+    const sum = (k: string) => lines.reduce((s, l) => s + n(l, k), 0);
+    const count = (f: (l: any) => number) => lines.filter((l) => f(l) > 0).length;
+    const items: Omit<RemItem, "mode" | "refNo" | "refDate" | "challanRef" | "remarks" | "savedAmount" | "by" | "at" | "entered" | "amountChanged">[] = [];
+    const epfEmp = sum("epf"), eps = sum("er_eps"), erEpf = sum("er_epf"), edli = sum("er_edli"), erTot = sum("er_epf_total");
+    if (epfEmp + erTot > 0) items.push({ head: "EPF", label: "EPF (EPFO challan)", employees: count((l) => n(l, "epf") + n(l, "er_epf_total")),
+      amount: epfEmp + erTot, defaultMode: "online", parts: [
+        { label: "A/c 1: employee EPF + employer EPF 3.67%", amount: epfEmp + erEpf },
+        { label: "A/c 2: EPF admin", amount: erTot - eps - erEpf - edli },
+        { label: "A/c 10: EPS 8.33%", amount: eps },
+        { label: "A/c 21: EDLI", amount: edli },
+        { label: "of which employee share", amount: epfEmp },
+      ] });
+    const esiEmp = sum("esi"), esiEr = sum("er_esi");
+    if (esiEmp + esiEr > 0) items.push({ head: "ESI", label: "ESI (ESIC challan)", employees: count((l) => n(l, "esi") + n(l, "er_esi")),
+      amount: esiEmp + esiEr, defaultMode: "online", parts: [{ label: "Employee 0.75%", amount: esiEmp }, { label: "Employer 3.25%", amount: esiEr }] });
+    const mas = sum("mas");
+    if (mas > 0) items.push({ head: "MAS", label: "MAS", employees: count((l) => n(l, "mas")), amount: mas, defaultMode: "cheque", parts: [] });
+    const stamp = sum("rev_stamp");
+    if (stamp > 0) items.push({ head: "STAMP", label: "Revenue Stamp", employees: count((l) => n(l, "rev_stamp")), amount: stamp, defaultMode: "transfer", parts: [] });
+    const rec = new Map<string, { label: string; amount: number; employees: number }>();
+    for (const l of lines) if (n(l, "other_ded") > 0) {
+      const id = l.other_ded_head_id == null ? 0 : Number(l.other_ded_head_id);
+      const k = `REC:${id}`;
+      const x = rec.get(k) || { label: String(l.other_ded_head || "").trim() || "Other Recovery", amount: 0, employees: 0 };
+      x.amount += n(l, "other_ded"); x.employees += 1;
+      rec.set(k, x);
+    }
+    for (const [head, x] of [...rec.entries()].sort((a, b) => a[1].label.localeCompare(b[1].label)))
+      items.push({ head, label: x.label, employees: x.employees, amount: x.amount, defaultMode: "transfer", parts: [] });
+    return items;
+  };
+
+  const remittanceState = async (section: FundSection, month: number, year: number, want?: BatchSel) => {
+    const b = await batchesOf(section, month, year);
+    const sel = (want && want.kind !== "all" ? want : await defaultBatch(section, month, year)) as Exclude<BatchSel, { kind: "all" }>;
+    const lines = await monthLines(section, month, year, sel);
+    const groups = await byBranch(section, month, year, lines);
+    const saved = (await db.execute(sql`
+      SELECT account, head, mode, ref_no, ref_date::text AS ref_date, challan_ref, remarks, amount, updated_by, updated_at::text AS updated_at
+      FROM wage_remittances WHERE section = ${section} AND month = ${month} AND year = ${year} AND batch = ${sel.no}`)).rows as any[];
+    const byAcct = new Map<string, any[]>();
+    for (const l of lines) { const k = accountKey(l.paid_from); byAcct.set(k, [...(byAcct.get(k) || []), l]); }
+    const accounts = [...byAcct.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([account, ls]) => {
+      const paidFrom = String(ls[0].paid_from || "").trim();
+      const items: RemItem[] = remItemsOf(ls).map((it) => {
+        const r = saved.find((x) => x.account === account && x.head === it.head);
+        const savedAmount = r && r.amount != null ? Number(r.amount) : null;
+        return { ...it, mode: r?.mode ?? null, refNo: r?.ref_no ?? null, refDate: r?.ref_date ?? null, challanRef: r?.challan_ref ?? null,
+          remarks: r?.remarks ?? null, savedAmount, by: r?.updated_by ?? null, at: r?.updated_at ?? null,
+          entered: !!r, amountChanged: !!r && savedAmount != null && savedAmount !== it.amount };
+      });
+      const sum = (k: string) => ls.reduce((s, l) => s + (Number(l[k]) || 0), 0);
+      const gross = sum("gross"), net = sum("net"), employer = sum("er_epf_total") + sum("er_esi");
+      const cheques = groups.filter((g) => g.account === account);
+      const netPaid = cheques.filter((g) => !g.missingBank && g.chequeNo && g.chequeDate).reduce((s, g) => s + g.total, 0);
+      const toPay = net + items.reduce((s, it) => s + it.amount, 0);
+      const paid = netPaid + items.filter((it) => it.entered && !it.amountChanged).reduce((s, it) => s + it.amount, 0);
+      return {
+        account, paidFrom, label: accountLabel(paidFrom), employees: ls.length,
+        gross, net, employeeDeductions: gross - net, employerShare: employer, charged: gross + employer,
+        netCheques: { count: cheques.filter((g) => !g.missingBank).length, entered: cheques.filter((g) => !g.missingBank && g.chequeNo).length, amount: net, paid: netPaid },
+        items, toPay, paid, pending: toPay - paid,
+        // Charged to the account = net pay + every deduction payment (a check that nothing is left out)
+        balanced: gross + employer === toPay,
+      };
+    });
+    const all = accounts.flatMap((a) => a.items);
+    return {
+      batch: sel.no, released: sel.kind === "released",
+      batches: [
+        ...b.released.map((x) => ({ no: x.no, released: true })),
+        ...(b.pendingRolls > 0 || !b.released.length ? [{ no: b.next, released: false }] : []),
+      ],
+      accounts, items: all.length, entered: all.filter((it) => it.entered && !it.amountChanged).length,
+      allEntered: all.length > 0 && all.every((it) => it.entered && !it.amountChanged),
+    };
+  };
+  /** Payments of the whole month (every batch): how many deduction payments are entered, and whether the month is closed */
+  const monthRemittance = async (section: FundSection, month: number, year: number) => {
+    const b = await batchesOf(section, month, year);
+    const sels: BatchSel[] = [...b.released.map((x) => ({ kind: "released", no: x.no }) as BatchSel), ...(b.pendingRolls > 0 ? [{ kind: "pending", no: b.next } as BatchSel] : [])];
+    let items = 0, entered = 0;
+    for (const sel of sels) { const st = await remittanceState(section, month, year, sel); items += st.items; entered += st.entered; }
+    // closed: every passed roll released and every deduction paid
+    return { items, entered, closed: b.released.length > 0 && b.pendingRolls === 0 && entered === items };
+  };
+
+  app.get(`${base}/exports/remittances`, wrap(async (req, res) => {
+    const a = await monthArgs(req, res);
+    if (!a) return;
+    res.json(await remittanceState(a.who.section, a.month, a.year, a.sel));
+  }));
+
+  // Enter / change (or clear) the payment of one deduction of a batch and paying account
+  app.put(`${base}/exports/remittances`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.body?.section);
+    if (!who) return;
+    const month = int(req.body?.month), year = int(req.body?.year);
+    if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
+    const sel = req.body?.batch == null ? await defaultBatch(who.section, month, year) : await batchSel(who.section, month, year, req.body.batch);
+    if (sel.kind === "all") return res.status(400).json({ message: "Choose the batch." });
+    const account = accountKey(req.body?.account);
+    const head = String(req.body?.head ?? "").trim().toUpperCase();
+    const st = await remittanceState(who.section, month, year, sel);
+    const acct = st.accounts.find((x) => x.account === account);
+    const it = acct?.items.find((x) => x.head === head);
+    if (!acct || !it) return res.status(404).json({ message: "No such deduction in this batch for this account." });
+    if (req.body?.clear === true) {
+      await db.execute(sql`DELETE FROM wage_remittances WHERE section = ${who.section} AND month = ${month} AND year = ${year}
+        AND batch = ${sel.no} AND account = ${account} AND head = ${head}`);
+      console.log(`[WagePayroll] payment of ${head} (${acct.label}) ${month}/${year} batch ${sel.no} cleared by ${who.name}`);
+      return res.json(await remittanceState(who.section, month, year, sel));
+    }
+    const mode = String(req.body?.mode ?? "").trim().toLowerCase();
+    if (!(REM_MODES as readonly string[]).includes(mode)) return res.status(400).json({ message: "Choose how it is paid: cheque, online or transfer." });
+    const refNo = String(req.body?.refNo ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+    const refDate = String(req.body?.refDate ?? "").trim();
+    const challanRef = String(req.body?.challanRef ?? "").replace(/\s+/g, "").toUpperCase().slice(0, 30);
+    const remarks = String(req.body?.remarks ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (!/^[A-Z0-9/ -]{1,30}$/.test(refNo)) return res.status(400).json({ message: mode === "cheque" ? "Enter the cheque number." : mode === "online" ? "Enter the UTR / transaction number." : "Enter the transfer voucher number." });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(refDate) || isNaN(Date.parse(refDate))) return res.status(400).json({ message: "Enter the date of payment." });
+    if (challanRef && !/^[A-Z0-9/-]{1,30}$/.test(challanRef)) return res.status(400).json({ message: "The challan / TRRN number may have only letters, digits, / and -." });
+    await db.execute(sql`
+      INSERT INTO wage_remittances (section, month, year, batch, account, head, mode, ref_no, ref_date, challan_ref, amount, employees, remarks, updated_by, updated_at)
+      VALUES (${who.section}, ${month}, ${year}, ${sel.no}, ${account}, ${head}, ${mode}, ${refNo}, ${refDate}, ${challanRef || null},
+        ${it.amount}, ${it.employees}, ${remarks || null}, ${who.name}, NOW())
+      ON CONFLICT (section, year, month, batch, account, head) DO UPDATE SET mode = EXCLUDED.mode, ref_no = EXCLUDED.ref_no,
+        ref_date = EXCLUDED.ref_date, challan_ref = EXCLUDED.challan_ref, amount = EXCLUDED.amount, employees = EXCLUDED.employees,
+        remarks = EXCLUDED.remarks, updated_by = EXCLUDED.updated_by, updated_at = NOW()`);
+    console.log(`[WagePayroll] payment of ${head} ${it.amount} (${acct.label}) ${month}/${year} batch ${sel.no}: ${mode} ${refNo} by ${who.name}`);
+    res.json(await remittanceState(who.section, month, year, sel));
+  }));
+
+  /** Saved deduction payments of the batches these lines belong to: (batch, paying account, head) → the item */
+  const remLookup = async (section: FundSection, month: number, year: number, lines: any[]) => {
+    const b = await batchesOf(section, month, year);
+    const m = new Map<string, RemItem>();
+    for (const no of new Set(lines.map((l) => Number(l.batch_no) || 1))) {
+      const sel: BatchSel = b.released.some((x) => x.no === no) ? { kind: "released", no } : { kind: "pending", no };
+      for (const a of (await remittanceState(section, month, year, sel)).accounts) for (const it of a.items) m.set(`${no}|${a.account}|${it.head}`, it);
+    }
+    return (l: any, head: string) => m.get(`${Number(l.batch_no) || 1}|${accountKey(l.paid_from)}|${head}`);
+  };
+  const recHeadOf = (l: any) => `REC:${l.other_ded_head_id == null ? 0 : Number(l.other_ded_head_id)}`;
+
+  // Payment & Remittance Statement: per paying account, the net pay cheques and every deduction payment, with the check
+  // that what is charged to the account (gross + employer share) is all paid out
+  app.get(`${base}/exports/payment-statement.xlsx`, wrap(async (req, res) => {
+    const a = await monthArgs(req, res);
+    if (!a) return;
+    const b = await batchesOf(a.who.section, a.month, a.year);
+    const sels: BatchSel[] = a.sel.kind !== "all" ? [a.sel] : [
+      ...b.released.map((x) => ({ kind: "released", no: x.no }) as BatchSel), ...(b.pendingRolls > 0 ? [{ kind: "pending", no: b.next } as BatchSel] : [])];
+    const rows: Record<string, unknown>[] = [];
+    const blank = () => rows.push({});
+    for (const sel of sels) {
+      const lines = await monthLines(a.who.section, a.month, a.year, sel);
+      if (!lines.length) continue;
+      const groups = await byBranch(a.who.section, a.month, a.year, lines);
+      const st = await remittanceState(a.who.section, a.month, a.year, sel);
+      const batchName = `Batch ${st.batch}${st.released ? "" : " (not released)"}`;
+      for (const acct of st.accounts) {
+        const row = (type: string, particulars: string, employees: number | "", amount: number | "", it?: Partial<RemItem> | null, details = "", status = "") => rows.push({
+          "Paying account": acct.label, "Batch": batchName, "Type": type, "Particulars": particulars, "Employees": employees, "Amount": amount,
+          "Mode": it?.mode ? remModeLabel[it.mode] : "", "Cheque / UTR / Voucher No": it?.refNo || "", "Date": it?.refDate ? fmtDmy(it.refDate) : "",
+          "Challan / TRRN": it?.challanRef || "", "Details": details, "Status": status,
+        });
+        for (const g of groups.filter((x) => x.account === acct.account)) {
+          row("Net pay", g.missingBank ? "Net pay - bank details missing (no cheque)" : `Net pay - ${branchLabel({ ...g, paidFrom: "" })}`, g.lines.length, g.total,
+            g.missingBank ? null : { mode: "cheque", refNo: g.chequeNo, refDate: g.chequeDate }, "",
+            g.missingBank ? "Bank details missing" : g.chequeNo ? (g.chequeAmount != null && g.chequeAmount !== g.total ? "Amount changed - enter again" : "Paid") : "Pending");
+        }
+        for (const it of acct.items) {
+          row("Deduction", it.label, it.employees, it.amount, it, it.parts.map((p) => `${p.label}: ${p.amount}`).join("; ") + (it.remarks ? `${it.parts.length ? "; " : ""}${it.remarks}` : ""),
+            it.entered ? (it.amountChanged ? `Amount changed (entered for ${it.savedAmount}) - enter again` : "Paid") : "Pending");
+        }
+        rows.push({ "Paying account": acct.label, "Batch": batchName, "Type": "TOTAL", "Particulars": "To be paid (net pay + deductions)", "Amount": acct.toPay });
+        rows.push({ "Paying account": acct.label, "Batch": batchName, "Type": "CHECK", "Particulars": "Charged to the account (gross wages + employer EPF / ESI)", "Amount": acct.charged,
+          "Status": acct.balanced ? "Matches" : `Differs by ${acct.charged - acct.toPay}` });
+        rows.push({ "Paying account": acct.label, "Batch": batchName, "Type": "PAID", "Particulars": "Paid so far (entered)", "Amount": acct.paid });
+        rows.push({ "Paying account": acct.label, "Batch": batchName, "Type": "PENDING", "Particulars": "Still to be paid", "Amount": acct.pending, "Status": acct.pending === 0 ? "Closed" : "Open" });
+        blank();
+      }
+    }
+    if (!rows.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
+    // By fund: what each Payment Code is charged, part by part
+    const all = sels.length === 1 ? await monthLines(a.who.section, a.month, a.year, sels[0]) : (await Promise.all(sels.map((x) => monthLines(a.who.section, a.month, a.year, x)))).flat();
+    const fund = new Map<string, Record<string, any>>();
+    for (const l of all) {
+      const k = `${String(l.payment_code || "").toUpperCase()}|${accountKey(l.paid_from)}`;
+      const f = fund.get(k) || { "Code No": l.payment_code || "-", "Description": l.head_name || "", "Paid from": accountLabel(String(l.paid_from || "").trim()),
+        "Employees": 0, "Gross": 0, "Net pay": 0, "EPF employee": 0, "EPF employer": 0, "ESI employee": 0, "ESI employer": 0, "MAS": 0,
+        "Revenue Stamp": 0, "Recoveries": 0, "Total cost (gross + employer)": 0 };
+      f["Employees"] += 1; f["Gross"] += +l.gross; f["Net pay"] += +l.net; f["EPF employee"] += +l.epf; f["EPF employer"] += +l.er_epf_total;
+      f["ESI employee"] += +l.esi; f["ESI employer"] += +l.er_esi; f["MAS"] += +l.mas; f["Revenue Stamp"] += +l.rev_stamp || 0;
+      f["Recoveries"] += +l.other_ded || 0; f["Total cost (gross + employer)"] += +l.gross + +l.er_epf_total + +l.er_esi;
+      fund.set(k, f);
+    }
+    const byFund = [...fund.values()].sort((x, y) => String(x["Code No"]).localeCompare(String(y["Code No"])));
+    const tot: Record<string, any> = { "Code No": "", "Description": "TOTAL" };
+    for (const k of ["Employees", "Gross", "Net pay", "EPF employee", "EPF employer", "ESI employee", "ESI employer", "MAS", "Revenue Stamp", "Recoveries", "Total cost (gross + employer)"])
+      tot[k] = byFund.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+    sendXlsx(res, [["Payment statement", rows], ["By fund", [...byFund, tot]]], `payment-statement-${a.tag}.xlsx`);
+  }));
+
   // Release the batch waiting for release (pay slips visible to its employees; its rolls are locked), or withdraw the
   // last released batch. Rolls passed later go into the next batch.
   app.post(`${base}/exports/release`, wrap(async (req, res) => {
@@ -1893,6 +2192,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const lines = all.filter((l) => (l.epf_on && Number(l.epf) > 0) || (l.esi_on && Number(l.esi) > 0));
     if (!lines.length) return res.status(404).json({ message: "No EPF or ESI member in the rolls passed this month." });
     const chq = chequeOfLine(await byBranch(a.who.section, a.month, a.year, all));
+    const rem = await remLookup(a.who.section, a.month, a.year, lines);
     const rows: Record<string, unknown>[] = byName(lines).map((l) => {
       const g = chq(l);
       return {
@@ -1900,12 +2200,15 @@ export function registerWagePayrollRoutes(app: Express) {
         "Salary Payable": Number(l.gross), "Employee EPF": Number(l.epf), "Employer EPF": Number(l.er_epf_total),
         "Employee ESI": Number(l.esi), "Employer ESI": Number(l.er_esi),
         "Cheque No": g && !g.missingBank ? g.chequeNo || "" : "", "Dated": g?.chequeDate ? fmtDmy(g.chequeDate) : "",
+        "Paid from": accountLabel(String(l.paid_from || "").trim()),
+        "EPF paid by": Number(l.epf) + Number(l.er_epf_total) > 0 ? remRef(rem(l, "EPF")) : "",
+        "ESI paid by": Number(l.esi) + Number(l.er_esi) > 0 ? remRef(rem(l, "ESI")) : "",
       };
     });
     const sum = (k: string) => rows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
     rows.push({ "UAN": "", "Emp ID": "", "Employee Name": "TOTAL", "Father Name": "", "Salary Payable": sum("Salary Payable"),
       "Employee EPF": sum("Employee EPF"), "Employer EPF": sum("Employer EPF"), "Employee ESI": sum("Employee ESI"),
-      "Employer ESI": sum("Employer ESI"), "Cheque No": "", "Dated": "" });
+      "Employer ESI": sum("Employer ESI"), "Cheque No": "", "Dated": "", "Paid from": "", "EPF paid by": "", "ESI paid by": "" });
     const esic = lines.filter((l) => l.esi_on && Number(l.esi) > 0).map((l) => ({
       "IP Number": l.esi_no || "", "IP Name": l.name, "No. of Days": Number(l.days), "Total Monthly Wages": Number(l.esi_base),
       "Reason Code for Zero Working Days": Number(l.days) > 0 ? "" : 0, "Last Working Day": "",
@@ -1994,7 +2297,7 @@ export function registerWagePayrollRoutes(app: Express) {
            d.name AS department_name, l.epid, l.name, l.designation, l.category, l.days, l.basic, l.vda, l.monthly_fixed,
            l.gross, l.epf, l.esi, l.mas, l.net, l.er_epf_total, l.er_esi, ${LINE_IDS},
            l.bank_account, l.bank_name, l.ifsc, c.cheque_no, c.cheque_date,
-           (w.released_at IS NOT NULL) AS released, w.pay_batch, l.rev_stamp, l.other_ded, l.other_ded_note
+           (w.released_at IS NOT NULL) AS released, w.pay_batch, l.rev_stamp, l.other_ded, l.other_ded_note, ${REC_HEAD}
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id
@@ -2039,7 +2342,7 @@ export function registerWagePayrollRoutes(app: Express) {
         pageNo: l.page_no, passedOn: l.passed_on ? isoDate(l.passed_on) : null,
         departmentName: l.department_name, paymentCode: l.payment_code, headName: l.head_name,
         epid: l.epid, name: l.name, designation: l.designation, category: l.category, days: +l.days,
-        gross: +l.gross, epf: +l.epf, esi: +l.esi, mas: +l.mas, revStamp: +l.rev_stamp || 0, otherDed: +l.other_ded || 0, otherDedNote: l.other_ded_note || null,
+        gross: +l.gross, epf: +l.epf, esi: +l.esi, mas: +l.mas, revStamp: +l.rev_stamp || 0, otherDed: +l.other_ded || 0, otherDedNote: recoveryLabel(l) || null,
         deductions: +l.gross - +l.net, net: +l.net, payBatch: l.pay_batch ?? null,
         employerEpf: +l.er_epf_total, employerEsi: +l.er_esi, uanNo: l.uan_no, esiNo: l.esi_no,
         bankAccount: l.bank_account, bankName: l.bank_name, ifsc: l.ifsc,
@@ -2057,7 +2360,7 @@ export function registerWagePayrollRoutes(app: Express) {
       "Month": `${MON[l.month]} ${l.year}`, "Emp ID": l.epid, "Name": l.name, "Designation": l.designation || "",
       "Department": l.department_name || "", "Payment Code": l.payment_code || "", "Payment Head": l.head_name || "",
       "Days": +l.days, "Rate": Number(l.monthly_fixed) > 0 ? `${Number(l.monthly_fixed)} per month` : +l.basic + +l.vda, "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas, "Revenue Stamp": +l.rev_stamp || 0,
-      "Other Deduction": +l.other_ded || 0, "Other Deduction For": l.other_ded_note || "", "Total Deductions": +l.gross - +l.net, "Net": +l.net, "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi,
+      "Other Deduction": +l.other_ded || 0, "Other Deduction For": recoveryLabel(l), "Total Deductions": +l.gross - +l.net, "Net": +l.net, "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi,
       "UAN": l.uan_no || "", "ESI No.": l.esi_no || "", "Bank": l.bank_name || "", "Account No.": l.bank_account || "", "IFSC": l.ifsc || "",
       "Cheque No.": l.cheque_no || "", "Cheque Date": l.cheque_date ? fmtDmy(isoDate(l.cheque_date)) : "",
       "Status": l.status, "Pay slip released": l.released ? `Yes (batch ${l.pay_batch ?? 1})` : "No", "Page No.": l.page_no || "",
