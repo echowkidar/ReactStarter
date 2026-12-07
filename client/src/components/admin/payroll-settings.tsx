@@ -215,6 +215,19 @@ function errMsg(e: any, fallback: string) {
   return msg;
 }
 
+const DEV_FUND_ACCOUNT = "Development Fund account";
+const AMU_DEPOSIT = "__amu_deposit__";
+const OTHER_ACCOUNT = "__other_account__";
+/** Accounts other funds are already paid from (one spelling each), Development Fund account first */
+function paidFromAccounts(funds: Fund[] | undefined): string[] {
+  const seen = new Map<string, string>([[DEV_FUND_ACCOUNT.toUpperCase(), DEV_FUND_ACCOUNT]]);
+  for (const f of Array.isArray(funds) ? funds : []) {
+    const a = String(f.paidFrom || "").trim();
+    if (a && !seen.has(a.toUpperCase())) seen.set(a.toUpperCase(), a);
+  }
+  return [...seen.values()];
+}
+
 function FundsList({ section }: { section: string }) {
   const { toast } = useToast();
   const { data, isLoading } = useQuery<Fund[]>({
@@ -270,8 +283,8 @@ function FundsList({ section }: { section: string }) {
           </Table>
         </div>
       )}
-      {editing && <FundDialog fund={editing} section={section} onClose={() => setEditing(null)} />}
-      {adding && <FundDialog fund={null} section={section} onClose={() => setAdding(false)} />}
+      {editing && <FundDialog fund={editing} section={section} accounts={paidFromAccounts(data)} onClose={() => setEditing(null)} />}
+      {adding && <FundDialog fund={null} section={section} accounts={paidFromAccounts(data)} onClose={() => setAdding(false)} />}
       {importing && <FundImport section={section} onClose={() => setImporting(false)} onDone={(n) => toast({ title: "Funds imported", description: `${n} funds added or updated` })} />}
     </div>
   );
@@ -458,7 +471,7 @@ function BankDialog({ draft, section, onClose, onSaved }: { draft: BankDraft; se
   );
 }
 
-function FundDialog({ fund, section, onClose }: { fund: Fund | null; section: string; onClose: () => void }) {
+function FundDialog({ fund, section, accounts, onClose }: { fund: Fund | null; section: string; accounts: string[]; onClose: () => void }) {
   const { toast } = useToast();
   const [deptCode, setDeptCode] = useState(fund?.deptCode || "");
   const [fundName, setFundName] = useState(fund?.fundName || "");
@@ -466,6 +479,10 @@ function FundDialog({ fund, section, onClose }: { fund: Fund | null; section: st
   const [headName, setHeadName] = useState(fund?.headName || "");
   const [isActive, setIsActive] = useState(fund?.isActive ?? true);
   const [paidFrom, setPaidFrom] = useState(fund?.paidFrom || "");
+  // the dropdown: AMU Deposit (empty), a known account, or another one typed in
+  const known = accounts.find((a) => a.toUpperCase() === paidFrom.trim().toUpperCase());
+  const [otherAcct, setOtherAcct] = useState(!!paidFrom.trim() && !known);
+  const acctSel = otherAcct ? OTHER_ACCOUNT : !paidFrom.trim() ? AMU_DEPOSIT : known ?? OTHER_ACCOUNT;
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
@@ -499,9 +516,24 @@ function FundDialog({ fund, section, onClose }: { fund: Fund | null; section: st
           </div>
           <div>
             <Label>Paid from (bank account)</Label>
-            <Input value={paidFrom} maxLength={60} placeholder="AMU Deposit account" list="paid-from-options" onChange={(e) => setPaidFrom(e.target.value)} />
-            <datalist id="paid-from-options"><option value="Development Fund account" /></datalist>
-            <p className="mt-0.5 text-xs text-slate-500">Leave empty for the AMU Deposit account. Funds paid from another account (e.g. Development Fund account) get their own cheque per bank branch.</p>
+            <Select value={acctSel} onValueChange={(v) => {
+              if (!v) return;
+              if (v === OTHER_ACCOUNT) { setOtherAcct(true); if (!otherAcct) setPaidFrom(""); return; }
+              setOtherAcct(false);
+              setPaidFrom(v === AMU_DEPOSIT ? "" : v);
+            }}>
+              <SelectTrigger data-testid="select-paid-from"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={AMU_DEPOSIT}>AMU Deposit account (normal cheque)</SelectItem>
+                {accounts.map((a) => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+                <SelectItem value={OTHER_ACCOUNT}>Other account… (type its name)</SelectItem>
+              </SelectContent>
+            </Select>
+            {otherAcct && (
+              <Input className="mt-2" value={paidFrom} maxLength={60} placeholder="Name of the bank account, e.g. Hostel Fund account" autoFocus
+                onChange={(e) => setPaidFrom(e.target.value)} data-testid="input-paid-from-other" />
+            )}
+            <p className="mt-0.5 text-xs text-slate-500">Funds paid from an account other than the AMU Deposit account (e.g. Development Fund account) get their own cheque per bank branch. Funds with the same account share a cheque.</p>
           </div>
           {fund && <label className="flex items-center gap-2"><Switch checked={isActive} onCheckedChange={setIsActive} /> Active</label>}
           <div className="flex justify-end gap-2">
