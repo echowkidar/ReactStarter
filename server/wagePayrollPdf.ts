@@ -7,7 +7,7 @@ import { passedAmountText } from "../shared/amountInWords";
 export type MusterRoll = {
   departmentName: string; sectionLabel: string; month: number; year: number; headName: string; paymentCode: string;
   status: "draft" | "finalised" | "passed"; pageNo?: string | null; passedOn?: string | null; printedAt: string;
-  totals: { gross: number; epf: number; esi: number; mas: number; net: number; er_epf_total: number; er_esi: number; days: number; employees: number; rev_stamp?: number };
+  totals: { gross: number; epf: number; esi: number; mas: number; net: number; er_epf_total: number; er_esi: number; days: number; employees: number; rev_stamp?: number; other_ded?: number };
   supplementary?: boolean; // a supplementary roll (staff held out of the main roll, paid later)
 };
 export type MusterLine = {
@@ -15,12 +15,14 @@ export type MusterLine = {
   monthlyFixed?: number | null; // fixed wages per month (Basic column shows it "p.m.", VDA "-")
   gross: number; epf: number; esi: number; mas: number; net: number;
   revStamp?: number;          // revenue stamp (₹1 on a payment above ₹5,000, when the section switched it on)
+  otherDed?: number; otherDedNote?: string | null; // other deduction (recovery) and what it is for
   erEpf?: number; erEsi?: number; // employer's share (EPF ~13% total, ESI 3.25%)
 };
 export type WageSlip = {
   epid: string; name: string; designation: string | null; departmentName: string; month: number; year: number; category: string;
   basic: number; vda: number; days: number; gross: number; epf: number; esi: number; mas: number; totalDeductions: number; net: number;
   revStamp?: number; // revenue stamp
+  otherDed?: number; otherDedNote?: string | null; // other deduction (recovery) and what it is for
   erEpf: number; erEsi: number; uanNo?: string | null; esiNo?: string | null; bankName?: string | null; bankBranch?: string | null; bankAccountMasked?: string | null;
   ifsc?: string | null; headName?: string | null; paymentCode?: string | null; pageNo?: string | null; passedOn?: string | null; generatedAt: string;
   dealingCode?: string | null; sectionLabel?: string | null; panNumber?: string | null; salaryRegisterNo?: string | null; payLevel?: string | null;
@@ -149,11 +151,11 @@ const MARGIN = 28;
 
 // Columns: S.No, Emp ID, Name, Designation, Basic, VDA, Days, Gross, EPF, ESI, MAS, [Revenue Stamp], Net, Employer EPF, Employer ESI.
 // The Revenue Stamp column exists only when some employee has a stamp. Relative widths are scaled to the usable width.
-function makeCols(hasStamp: boolean) {
-  const rel = [28, 46, 104, 88, 48, 42, 36, 56, 54, 54, 50, ...(hasStamp ? [42] : []), 60, 56, 56];
+function makeCols(hasStamp: boolean, hasOther = false) {
+  const rel = [28, 46, 104, 88, 48, 42, 36, 56, 54, 54, 50, ...(hasStamp ? [42] : []), ...(hasOther ? [46] : []), 60, 56, 56];
   const headers = ["S. No.", "Emp ID", "Name of the Employee", "Designation", "Basic Rate per Day (Rs.)", "VDA per Day (Rs.)",
     "Total Days Worked", "Gross Wages (Rs.)", "EPF deduction (if any) Rs.", "ESI deduction (if any) Rs.",
-    "MAS deduction (if any) Rs.", ...(hasStamp ? ["Revenue Stamp Rs."] : []), "Net Payable Amount (Rs.)",
+    "MAS deduction (if any) Rs.", ...(hasStamp ? ["Revenue Stamp Rs."] : []), ...(hasOther ? ["Other Deduction Rs."] : []), "Net Payable Amount (Rs.)",
     "Employer EPF Rs.", "Employer ESI Rs."];
   const usable = LS.w - 2 * MARGIN;
   const total = rel.reduce((a, b) => a + b, 0);
@@ -163,7 +165,7 @@ function makeCols(hasStamp: boolean) {
   for (const w of widths) { xs.push(x); x += w; }
   xs.push(x);
   const n = widths.length;
-  return { widths, xs, headers, n, dedFirst: 8, dedLast: hasStamp ? 11 : 10, netIdx: hasStamp ? 12 : 11, erFirst: n - 2, erLast: n - 1 };
+  return { widths, xs, headers, n, dedFirst: 8, dedLast: 10 + (hasStamp ? 1 : 0) + (hasOther ? 1 : 0), netIdx: 11 + (hasStamp ? 1 : 0) + (hasOther ? 1 : 0), erFirst: n - 2, erLast: n - 1 };
 }
 
 const FS = 8;       // cell font size
@@ -180,7 +182,8 @@ export async function buildMusterRollPdf(roll: MusterRoll, lines: MusterLine[]):
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const hasStamp = lines.some((l) => Number(l.revStamp) > 0);
-  const COLS = makeCols(hasStamp);
+  const hasOther = lines.some((l) => Number(l.otherDed) > 0);
+  const COLS = makeCols(hasStamp, hasOther);
   const NC = COLS.n;
 
   // wrap every row first: the row height depends on its longest wrapped cell
@@ -277,7 +280,7 @@ export async function buildMusterRollPdf(roll: MusterRoll, lines: MusterLine[]):
       r.desL.forEach((ln, k) => drawText(page, ln, xs[3] + 3, y(base + k * LH), regular, FS));
       const fixedPm = Number(l.monthlyFixed) > 0;
       const nums = [fixedPm ? `${formatINR(Number(l.monthlyFixed))} p.m.` : formatINR(l.basic, 2), fixedPm ? "-" : formatINR(l.vda, 2), formatINR(l.days, Number.isInteger(l.days) ? 0 : 1), formatINR(l.gross), formatINR(l.epf), formatINR(l.esi), formatINR(l.mas),
-        ...(hasStamp ? [formatINR(Number(l.revStamp) || 0)] : []), formatINR(l.net), formatINR(Number(l.erEpf) || 0), formatINR(Number(l.erEsi) || 0)];
+        ...(hasStamp ? [formatINR(Number(l.revStamp) || 0)] : []), ...(hasOther ? [formatINR(Number(l.otherDed) || 0)] : []), formatINR(l.net), formatINR(Number(l.erEpf) || 0), formatINR(Number(l.erEsi) || 0)];
       nums.forEach((v, k) => rightAt(page, v, xs[4 + k + 1] - 4, y(base), regular, FS));
       top += r.h;
       page.drawLine({ start: { x: xs[0], y: y(top) }, end: { x: xs[NC], y: y(top) }, thickness: LINE, color: BLACK });
@@ -293,6 +296,7 @@ export async function buildMusterRollPdf(roll: MusterRoll, lines: MusterLine[]):
       const sumEr = (f: "erEpf" | "erEsi") => lines.reduce((s, l) => s + (Number(l[f]) || 0), 0);
       const tot = [formatINR(t.days, Number.isInteger(t.days) ? 0 : 1), formatINR(t.gross), formatINR(t.epf), formatINR(t.esi), formatINR(t.mas),
         ...(hasStamp ? [formatINR(Number(t.rev_stamp) || lines.reduce((s, l) => s + (Number(l.revStamp) || 0), 0))] : []),
+        ...(hasOther ? [formatINR(Number(t.other_ded) || lines.reduce((s, l) => s + (Number(l.otherDed) || 0), 0))] : []),
         formatINR(t.net), formatINR(sumEr("erEpf")), formatINR(sumEr("erEsi"))];
       tot.forEach((v, k) => rightAt(page, v, xs[6 + k + 1] - 4, y(base), bold, 9));
       for (let c = 1; c < NC; c++) {
@@ -455,6 +459,11 @@ export async function buildWageSlipPdf(s: WageSlip): Promise<Uint8Array> {
     : [[`Basic (${amt(s.basic)} x ${dayTxt(s.days)} days)`, amt(basicAmt)], [`VDA (${amt(s.vda)} x ${dayTxt(s.days)} days)`, amt(vdaAmt)]];
   const ded: [string, string][] = [["EPF", amt(s.epf)], ["ESI", amt(s.esi)], ["MAS", amt(s.mas)]];
   if (Number(s.revStamp) > 0) ded.push(["Revenue Stamp", amt(Number(s.revStamp))]);
+  if (Number(s.otherDed) > 0) {
+    const note = (s.otherDedNote ?? "").trim();
+    const short = note.length > 40 ? `${note.slice(0, 37)}...` : note;
+    ded.push(["Other Deduction" + (short ? ` (${short})` : ""), amt(Number(s.otherDed))]);
+  }
   const nRows = Math.max(earn.length, ded.length);
   const th = drawTable(c, M, top, tW, "EARNINGS", earn, nRows, "Gross Earnings", amt(s.gross));
   drawTable(c, M + tW + tGap, top, tW, "DEDUCTIONS", ded, nRows, "Total Deductions", amt(s.totalDeductions));

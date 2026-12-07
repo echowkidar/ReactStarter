@@ -9,7 +9,8 @@
  *  ESI     = 0.75% of Gross                            — employee, when ESI applies and Gross
  *            employer 3.25%                              ≤ ceiling (or already covered this period)
  *  MAS     = fixed amount                              — when the employee is a MAS member
- *  Net     = Gross − EPF − ESI − MAS
+ *  Other   = recovery etc. entered on the roll (with a remark)
+ *  Net     = Gross − EPF − ESI − MAS − Other − Revenue stamp
  *
  * All money is worked out in paise with integer arithmetic, so 12% of ₹17,600 is exactly
  * ₹2,112 (no floating-point surprises), then rounded to whole rupees by the chosen rule.
@@ -129,6 +130,7 @@ export type LineInput = {
   monthlyFixed?: number | null; // fixed wages per month: replaces basic + VDA per day
   daysInMonth?: number;       // needed with monthlyFixed (pro rata for fewer days)
   revenueStamp?: RevenueStamp | null; // the section's revenue stamp rule, when switched on
+  otherDeduction?: number;    // a recovery etc. entered on the roll (whole rupees)
 };
 
 /** Revenue stamp on the payment receipt: `amount` deducted when the payment is more than `above` */
@@ -144,6 +146,7 @@ export type LineResult = {
   esi: number;                // employee ESI
   mas: number;
   stamp: number;              // revenue stamp
+  other: number;              // other deduction (recovery)
   totalDeductions: number;
   net: number;
   // employer's share (University's liability, met from the fund)
@@ -194,11 +197,12 @@ export function calculateLine(input: LineInput, s: StatutorySet): LineResult {
   const mas = input.mas && gross > 0 ? Math.round(s.masAmount) : 0;
   // revenue stamp: on a payment (net before the stamp) of more than the limit
   const rs = input.revenueStamp;
-  const stamp = rs && gross - epf - esi - mas > rs.above ? Math.round(rs.amount) : 0;
-  const totalDeductions = epf + esi + mas + stamp;
+  const other = Math.max(0, Math.round(Number(input.otherDeduction) || 0));
+  const stamp = rs && gross - epf - esi - mas - other > rs.above ? Math.round(rs.amount) : 0;
+  const totalDeductions = epf + esi + mas + other + stamp;
   return {
     ratePerDay: ratePaise / 100,
-    gross, epfBase, epf, esiBase, esi, mas, stamp, totalDeductions,
+    gross, epfBase, epf, esiBase, esi, mas, stamp, other, totalDeductions,
     net: gross - totalDeductions,
     erEps, erEpf, erEdli, erAdmin, erEpfTotal, erEsi,
     esiAboveCeiling: input.esi && esiAboveCeiling,

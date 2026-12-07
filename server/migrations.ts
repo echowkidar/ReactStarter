@@ -1074,6 +1074,8 @@ export async function runMigrations() {
       await db.execute(sql`ALTER TABLE revolving_funds ADD COLUMN IF NOT EXISTS paid_from TEXT`);
       // Revenue stamp deducted on a line (₹1 on a payment above ₹5,000, when the section switches it on)
       await db.execute(sql`ALTER TABLE wage_roll_lines ADD COLUMN IF NOT EXISTS rev_stamp INTEGER NOT NULL DEFAULT 0`);
+      // Other deduction on a line (a recovery etc.), with its remark
+      await db.execute(sql`ALTER TABLE wage_roll_lines ADD COLUMN IF NOT EXISTS other_ded INTEGER NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS other_ded_note TEXT`);
       // Payment batches: the rolls released together (pay slips visible from then). Rolls passed after a release
       // go into the next batch, with their own cheques (wage_cheques.payment_code '#2', '#3', ...; batch 1 = '').
       await db.execute(sql`

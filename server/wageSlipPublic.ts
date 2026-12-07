@@ -283,7 +283,8 @@ export async function slipOfLine(lineId: number, employeeId?: number): Promise<W
     category: WAGE_CATEGORY_LABELS[l.category as WageCategory] || clean(l.category),
     basic: Number(l.basic), vda: Number(l.vda), days: Number(l.days),
     gross: Number(l.gross), epf: Number(l.epf), esi: Number(l.esi), mas: Number(l.mas), revStamp: Number(l.rev_stamp) || 0,
-    totalDeductions: Number(l.epf) + Number(l.esi) + Number(l.mas) + (Number(l.rev_stamp) || 0), net: Number(l.net),
+    otherDed: Number(l.other_ded) || 0, otherDedNote: clean(l.other_ded_note) || null,
+    totalDeductions: Number(l.gross) - Number(l.net), net: Number(l.net),
     erEpf: Number(l.er_epf_total), erEsi: Number(l.er_esi),
     uanNo: l.uan_no, esiNo: l.esi_no, bankName: l.bank_name, bankAccountMasked: maskAccount(l.bank_account), ifsc: l.ifsc,
     // branch as on the roll; older lines without it fall back to the employee record

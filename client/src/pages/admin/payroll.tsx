@@ -1180,7 +1180,8 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
   const canHold = draft && !isSupp;
   const canUnhold = draft && isSupp && mainRel?.status === "draft";
   const showStamp = !!rates.stamp || lines.some((l) => Number(l.rev_stamp) > 0);
-  const colCount = 13 + (showStamp ? 1 : 0) + 1;
+  const showOther = draft || lines.some((l) => Number(l.other_ded) > 0);
+  const colCount = 13 + (showStamp ? 1 : 0) + (showOther ? 1 : 0) + 1;
   const blocking = lines.some((l) => l.warnings?.some((w) => w.block));
   const headMissing = !roll.head_name || !roll.payment_code;
   const sum = (k: string) => lines.reduce((s, l) => s + (Number(l[k]) || 0), 0);
@@ -1247,7 +1248,7 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
           <div className="flex flex-wrap gap-x-5 gap-y-1 ml-auto">
             <span>Employees <b>{lines.length}</b></span>
             <span>Gross <b>{inr(sum("gross"))}</b></span>
-            <span>Deductions <b>{inr(sum("epf") + sum("esi") + sum("mas") + sum("rev_stamp"))}</b></span>
+            <span>Deductions <b>{inr(sum("epf") + sum("esi") + sum("mas") + sum("rev_stamp") + sum("other_ded"))}</b></span>
             <span>Net <b>{inr(sum("net"))}</b></span>
             <span title="Employer EPF + Employer ESI">Employer <b>{inr(sum("er_epf_total") + sum("er_esi"))}</b></span>
             <span title="Gross + employer EPF + employer ESI">Total cost <b>{inr(sum("gross") + sum("er_epf_total") + sum("er_esi"))}</b></span>
@@ -1274,12 +1275,13 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
                 <TableHead>Category</TableHead><TableHead className="text-right">Rate</TableHead><TableHead>Days</TableHead>
                 <TableHead className="text-right">Gross</TableHead><TableHead>EPF</TableHead><TableHead>ESI</TableHead><TableHead>MAS</TableHead>
                 {showStamp && <TableHead>Stamp</TableHead>}
+                {showOther && <TableHead>Other Ded.</TableHead>}
                 <TableHead className="text-right">Net</TableHead><TableHead className="text-right">Employer</TableHead><TableHead>Checks</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {lines.map((l) => (
-                <LineRow key={l.id} line={l} editable={draft} statutory={rates.statutory} revenueStamp={rates.stamp || null} showStamp={showStamp} rollId={id} section={section}
+                <LineRow key={l.id} line={l} editable={draft} statutory={rates.statutory} revenueStamp={rates.stamp || null} showStamp={showStamp} showOther={showOther} rollId={id} section={section}
                   canHold={canHold} canUnhold={canUnhold} busy={!!busy} onHold={setHoldLine} onUnhold={unhold}
                   slipUrl={`${slipsUrl}&line=${l.id}`}
                   onSaved={(u) => setLines((all) => all.map((x) => (x.id === u.id ? { ...x, ...u } : x)))}
@@ -1296,6 +1298,7 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
                 <TableCell className="tabular-nums">{inr(sum("esi"))}</TableCell>
                 <TableCell className="tabular-nums">{inr(sum("mas"))}</TableCell>
                 {showStamp && <TableCell className="tabular-nums">{inr(sum("rev_stamp"))}</TableCell>}
+                {showOther && <TableCell className="tabular-nums">{inr(sum("other_ded"))}</TableCell>}
                 <TableCell className="text-right tabular-nums">{inr(sum("net"))}</TableCell>
                 <TableCell className="text-right tabular-nums" title={`Employer EPF ${inr(sum("er_epf_total"))} + Employer ESI ${inr(sum("er_esi"))}`}>{inr(sum("er_epf_total") + sum("er_esi"))}</TableCell>
                 <TableCell />
@@ -1427,8 +1430,8 @@ function Collapse({ title, open, onToggle, children }: { title: string; open: bo
 
 // ── One line of the roll ─────────────────────────────────────────────────────
 
-function LineRow({ line, editable, statutory, revenueStamp, showStamp, rollId, section, slipUrl, canHold, canUnhold, busy: rollBusy, onHold, onUnhold, onSaved, onError }: {
-  line: Line; editable: boolean; statutory: StatutorySet; revenueStamp: { amount: number; above: number } | null; showStamp: boolean;
+function LineRow({ line, editable, statutory, revenueStamp, showStamp, showOther, rollId, section, slipUrl, canHold, canUnhold, busy: rollBusy, onHold, onUnhold, onSaved, onError }: {
+  line: Line; editable: boolean; statutory: StatutorySet; revenueStamp: { amount: number; above: number } | null; showStamp: boolean; showOther: boolean;
   rollId: number; section: string; slipUrl: string;
   canHold: boolean; canUnhold: boolean; busy: boolean; onHold: (l: Line) => void; onUnhold: (l: Line) => void;
   onSaved: (l: Line) => void; onError: (e: any) => void;
@@ -1436,11 +1439,14 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, rollId, s
   const [days, setDays] = useState(String(line.days));
   const [reason, setReason] = useState(line.adjust_reason || "");
   const [saving, setSaving] = useState(false);
+  const [otherAmt, setOtherAmt] = useState(Number(line.other_ded) > 0 ? String(line.other_ded) : "");
+  const [otherNote, setOtherNote] = useState(line.other_ded_note || "");
   useEffect(() => { setDays(String(line.days)); setReason(line.adjust_reason || ""); }, [line.days, line.adjust_reason]);
+  useEffect(() => { setOtherAmt(Number(line.other_ded) > 0 ? String(line.other_ded) : ""); setOtherNote(line.other_ded_note || ""); }, [line.other_ded, line.other_ded_note]);
 
   // Instant preview from the inputs while the save is in flight
   const fixedPm = Number(line.monthly_fixed) || 0;
-  const rateIn = { basic: Number(line.basic), vda: Number(line.vda), monthlyFixed: fixedPm || null, daysInMonth: Number(line.days_in_month) || undefined };
+  const rateIn = { basic: Number(line.basic), vda: Number(line.vda), monthlyFixed: fixedPm || null, daysInMonth: Number(line.days_in_month) || undefined, otherDeduction: Number(line.other_ded) || 0 };
   const flags = { epf: !!line.epf_on, esi: !!line.esi_on, esiCovered: !!line.esi_covered, mas: !!line.mas_on };
   const preview = (over: Partial<typeof flags> & { days?: number } = {}) =>
     calculateLine({ ...rateIn, days: over.days ?? (Number(days) || 0), ...flags, ...over, revenueStamp }, statutory);
@@ -1449,6 +1455,7 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, rollId, s
   const epf = shown ? shown.epf : Number(line.epf);
   const esi = shown ? shown.esi : Number(line.esi);
   const mas = shown ? shown.mas : Number(line.mas);
+  const otherDed = Number(line.other_ded) || 0;
   const net = shown ? shown.net : Number(line.net);
   const stamp = shown ? shown.stamp : Number(line.rev_stamp) || 0;
   const erEpf = shown ? shown.erEpfTotal : Number(line.er_epf_total) || 0;
@@ -1478,6 +1485,15 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, rollId, s
     if (d === Number(line.days) && reason.trim() === String(line.adjust_reason || "").trim()) return;
     const p = calculateLine({ ...rateIn, days: d, ...flags, revenueStamp }, statutory);
     patch({ days: d, adjustReason: reason }, { days: d, adjust_reason: reason, gross: p.gross, epf: p.epf, esi: p.esi, mas: p.mas, rev_stamp: p.stamp, net: p.net, er_epf_total: p.erEpfTotal, er_esi: p.erEsi });
+  };
+  const saveOther = () => {
+    const a = Number(otherAmt || 0);
+    if (!Number.isInteger(a) || a < 0) { setOtherAmt(String(line.other_ded || "")); return; }
+    const n = a > 0 ? otherNote.trim() : "";
+    if (a === (Number(line.other_ded) || 0) && n === String(line.other_ded_note || "").trim()) return;
+    if (a > 0 && !n) return; // saved once the reason is written (the reason box is shown in red until then)
+    const p = calculateLine({ ...rateIn, otherDeduction: a, days: Number(line.days), ...flags, revenueStamp }, statutory);
+    patch({ otherDeduction: a, otherDeductionNote: n }, { other_ded: a, other_ded_note: n || null, rev_stamp: p.stamp, net: p.net });
   };
   const toggle = (field: "epfOn" | "esiOn" | "esiCovered" | "masOn", col: string, v: boolean) => {
     const f = { ...flags, epf: field === "epfOn" ? v : flags.epf, esi: field === "esiOn" ? v : flags.esi, esiCovered: field === "esiCovered" ? v : flags.esiCovered, mas: field === "masOn" ? v : flags.mas };
@@ -1540,6 +1556,22 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, rollId, s
         </div>
       </TableCell>
       {showStamp && <TableCell className="tabular-nums">{inr(stamp)}</TableCell>}
+      {showOther && (
+        <TableCell className="min-w-[130px]">
+          {editable ? (
+            <div className="space-y-1">
+              <Input type="number" min={0} step={1} className="h-8 w-24" placeholder="0" value={otherAmt} aria-label={`Other deduction for ${line.epid}`}
+                onChange={(e) => setOtherAmt(e.target.value)} onBlur={saveOther} />
+              {(Number(otherAmt) > 0 || otherNote) && (
+                <Input className={`h-8 w-40 ${Number(otherAmt) > 0 && !otherNote.trim() ? "border-red-500" : ""}`} placeholder="For? e.g. advance recovery" maxLength={200} value={otherNote} aria-label={`Other deduction reason for ${line.epid}`}
+                  onChange={(e) => setOtherNote(e.target.value)} onBlur={saveOther} />
+              )}
+            </div>
+          ) : otherDed > 0 ? (
+            <div className="tabular-nums">{inr(otherDed)}{line.other_ded_note && <div className="text-[11px] text-slate-500">{line.other_ded_note}</div>}</div>
+          ) : "—"}
+        </TableCell>
+      )}
       <TableCell className="text-right font-medium tabular-nums">{inr(net)}</TableCell>
       <TableCell className="text-right tabular-nums" title={`Employer EPF ${inr(erEpf)} + Employer ESI ${inr(erEsi)}`}>{inr(erEpf + erEsi)}</TableCell>
       <TableCell>

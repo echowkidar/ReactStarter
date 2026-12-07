@@ -25,6 +25,8 @@ type Slip = {
   epid: string; name: string; designation: string; departmentName: string; month: number; year: number; category: string;
   basic: number; vda: number; days: number; gross: number; epf: number; esi: number; mas: number; totalDeductions: number; net: number;
   revStamp?: number;
+  otherDed?: number;
+  otherDedNote?: string | null;
   erEpf: number; erEsi: number; uanNo: string | null; esiNo: string | null; bankName: string | null; bankBranch?: string | null; bankAccountMasked: string | null; ifsc: string | null;
   headName: string | null; paymentCode: string | null; pageNo: string | null; passedOn: string | null; generatedAt: string;
   dealingCode?: string | null; sectionLabel?: string | null; panNumber?: string | null; salaryRegisterNo?: string | null; payLevel?: string | null;
@@ -786,7 +788,8 @@ function SlipDocument({ slip }: { slip: Slip }) {
               : [[`Basic Wages (₹${amt(slip.basic)} × ${days} days)`, slip.basic * slip.days], [`VDA (₹${amt(slip.vda)} × ${days} days)`, slip.vda * slip.days]]} />
           <AmountTable title="Deductions" accent="rose" totalLabel="Total Deductions" total={slip.totalDeductions}
             rows={[["EPF (Employee)", slip.epf], ["ESI (Employee)", slip.esi], ["MAS", slip.mas],
-              ...(Number(slip.revStamp) > 0 ? [["Revenue Stamp", Number(slip.revStamp)] as [string, number]] : [])]} />
+              ...(Number(slip.revStamp) > 0 ? [["Revenue Stamp", Number(slip.revStamp)] as [string, number]] : []),
+              ...(Number(slip.otherDed) > 0 ? [[`Other Deduction${slip.otherDedNote ? ` (${slip.otherDedNote})` : ""}`, Number(slip.otherDed)] as [string, number]] : [])]} />
         </section>
 
         {/* Net pay */}

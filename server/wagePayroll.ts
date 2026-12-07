@@ -177,11 +177,11 @@ function computeLine(line: LineRow, rates: RatesSnapshot): LineRow {
     basic: Number(line.basic), vda: Number(line.vda), days: Number(line.days),
     monthlyFixed: line.monthly_fixed == null ? null : Number(line.monthly_fixed), daysInMonth: Number(line.days_in_month) || undefined,
     epf: !!line.epf_on, esi: !!line.esi_on, esiCovered: !!line.esi_covered, mas: !!line.mas_on,
-    revenueStamp: rates.stamp ?? null,
+    revenueStamp: rates.stamp ?? null, otherDeduction: Number(line.other_ded) || 0,
   }, rates.statutory);
   return {
     ...line,
-    gross: r.gross, epf_base: r.epfBase, epf: r.epf, esi_base: r.esiBase, esi: r.esi, mas: r.mas, rev_stamp: r.stamp, net: r.net,
+    gross: r.gross, epf_base: r.epfBase, epf: r.epf, esi_base: r.esiBase, esi: r.esi, mas: r.mas, rev_stamp: r.stamp, other_ded: r.other, net: r.net,
     er_eps: r.erEps, er_epf: r.erEpf, er_edli: r.erEdli, er_admin: r.erAdmin, er_epf_total: r.erEpfTotal, er_esi: r.erEsi,
   };
 }
@@ -270,17 +270,17 @@ async function insertLines(tx: any, rollId: number, lines: LineRow[]) {
       INSERT INTO wage_roll_lines (roll_id, employee_id, sno, epid, name, designation, category, basic, vda, days,
         attendance_days, adjust_reason, epf_on, esi_on, esi_covered, mas_on, gross, epf_base, epf, esi_base, esi, mas, net,
         er_eps, er_epf, er_edli, er_admin, er_epf_total, er_esi, uan_no, esi_no, bank_account, bank_name, ifsc, bank_branch,
-        monthly_fixed, days_in_month, rev_stamp)
+        monthly_fixed, days_in_month, rev_stamp, other_ded, other_ded_note)
       VALUES (${rollId}, ${l.employee_id}, ${l.sno}, ${l.epid}, ${l.name}, ${l.designation}, ${l.category}, ${l.basic}, ${l.vda},
         ${l.days}, ${l.attendance_days}, ${l.adjust_reason}, ${l.epf_on}, ${l.esi_on}, ${l.esi_covered}, ${l.mas_on},
         ${l.gross}, ${l.epf_base}, ${l.epf}, ${l.esi_base}, ${l.esi}, ${l.mas}, ${l.net},
         ${l.er_eps}, ${l.er_epf}, ${l.er_edli}, ${l.er_admin}, ${l.er_epf_total}, ${l.er_esi},
         ${l.uan_no}, ${l.esi_no}, ${l.bank_account}, ${l.bank_name}, ${l.ifsc}, ${l.bank_branch ?? null},
-        ${l.monthly_fixed ?? null}, ${l.days_in_month ?? null}, ${l.rev_stamp ?? 0})`);
+        ${l.monthly_fixed ?? null}, ${l.days_in_month ?? null}, ${l.rev_stamp ?? 0}, ${l.other_ded ?? 0}, ${l.other_ded_note ?? null})`);
   }
 }
 
-const TOTAL_KEYS = ["days", "gross", "epf", "esi", "mas", "rev_stamp", "net", "er_epf_total", "er_esi", "er_eps", "er_epf", "er_edli", "er_admin"] as const;
+const TOTAL_KEYS = ["days", "gross", "epf", "esi", "mas", "rev_stamp", "other_ded", "net", "er_epf_total", "er_esi", "er_eps", "er_epf", "er_edli", "er_admin"] as const;
 function totalsOf(lines: LineRow[]) {
   const t: Record<string, number> = { employees: lines.length };
   for (const k of TOTAL_KEYS) t[k] = lines.reduce((s, l) => s + (Number(l[k]) || 0), 0);
@@ -380,6 +380,7 @@ function lineWarnings(l: LineRow, month: number, year: number, rates: RatesSnaps
   if (ch.esi) w.push({ code: "esi_no_changed", text: `ESI number changed in the employee record: ${l.roll_esi_no} → ${l.esi_no}. The new number is used in the files and pay slip — check it is right.` });
   if (l.esi_on && !l.esi_covered && Number(l.gross) > rates.statutory.esiCeiling)
     w.push({ code: "esi_above_ceiling", text: `Gross above ₹${rates.statutory.esiCeiling} — ESI not deducted (tick "covered" if still covered)` });
+  if (Number(l.net) < 0) w.push({ code: "net_negative", text: `Deductions are more than the gross wages (net ₹${l.net}) — lower the other deduction`, block: true });
   if (!l.bank_account) w.push({ code: "no_bank", text: "Bank account missing" });
   else if (!branchKeyOf(l)) w.push({ code: "no_ifsc", text: "IFSC or bank branch missing" });
   return w;
@@ -403,10 +404,10 @@ async function heldIds(section: string, month: number, year: number): Promise<Se
 /** Apply a revenue stamp rule to every line of a roll: only the stamp and the net change (gross, EPF, ESI, MAS
  *  and the employer's share stay exactly as they are). The rule is kept in the roll's rates for later edits. */
 async function stampRoll(tx: any, rollId: number, stamp: RevenueStamp | null) {
-  const lines = (await tx.execute(sql`SELECT id, gross, epf, esi, mas, rev_stamp, net FROM wage_roll_lines WHERE roll_id = ${rollId}`)).rows as any[];
+  const lines = (await tx.execute(sql`SELECT id, gross, epf, esi, mas, other_ded, rev_stamp, net FROM wage_roll_lines WHERE roll_id = ${rollId}`)).rows as any[];
   let changed = 0;
   for (const l of lines) {
-    const before = Number(l.gross) - Number(l.epf) - Number(l.esi) - Number(l.mas);
+    const before = Number(l.gross) - Number(l.epf) - Number(l.esi) - Number(l.mas) - (Number(l.other_ded) || 0);
     const st = stamp && before > stamp.above ? Math.round(stamp.amount) : 0;
     if (st === Number(l.rev_stamp) && before - st === Number(l.net)) continue;
     changed++;
@@ -936,10 +937,22 @@ export function registerWagePayrollRoutes(app: Express) {
         next[col] = v;
       }
     }
+    if (b.otherDeduction !== undefined || b.otherDeductionNote !== undefined) {
+      const raw = String(b.otherDeduction ?? cur.other_ded ?? "").replace(/[,\s₹]/g, "");
+      const amt = raw === "" ? 0 : Number(raw);
+      if (!Number.isInteger(amt) || amt < 0 || amt > 1000000) return res.status(400).json({ message: "Other deduction must be a whole amount in rupees (0 or more)." });
+      const note = amt > 0 ? String(b.otherDeductionNote ?? cur.other_ded_note ?? "").replace(/\s+/g, " ").trim().slice(0, 200) : "";
+      if (amt > 0 && !note) return res.status(400).json({ message: "Write what the other deduction is for (e.g. advance recovery)." });
+      if (amt !== (Number(cur.other_ded) || 0) || note !== (cur.other_ded_note || "")) changes.push(`other deduction ₹${amt}${note ? ` (${note})` : ""}`);
+      next.other_ded = amt;
+      next.other_ded_note = note || null;
+    }
     const calc = computeLine(next, roll.rates);
+    if (calc.net < 0) return res.status(400).json({ message: `Deductions are more than the gross wages (net would be ₹${calc.net}). Lower the other deduction.` });
     await db.transaction(async (tx) => {
       await tx.execute(sql`
         UPDATE wage_roll_lines SET days = ${calc.days}, adjust_reason = ${calc.adjust_reason},
+          other_ded = ${calc.other_ded}, other_ded_note = ${calc.other_ded_note ?? null},
           epf_on = ${calc.epf_on}, esi_on = ${calc.esi_on}, esi_covered = ${calc.esi_covered}, mas_on = ${calc.mas_on},
           gross = ${calc.gross}, epf_base = ${calc.epf_base}, epf = ${calc.epf}, esi_base = ${calc.esi_base}, esi = ${calc.esi},
           mas = ${calc.mas}, rev_stamp = ${calc.rev_stamp}, net = ${calc.net}, er_eps = ${calc.er_eps}, er_epf = ${calc.er_epf}, er_edli = ${calc.er_edli},
@@ -1087,11 +1100,13 @@ export function registerWagePayrollRoutes(app: Express) {
     built = built.map((l, i): LineRow => ({ ...l, sno: i + 1 }));
     if (!built.length) throw Object.assign(new Error("No received attendance for this roll now (report cancelled or moved?), so the roll is left as it was."), { status: 400 });
     const old = new Map(((await db.execute(sql`
-      SELECT employee_id, days, attendance_days, adjust_reason FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[])
+      SELECT employee_id, days, attendance_days, adjust_reason, other_ded, other_ded_note FROM wage_roll_lines WHERE roll_id = ${roll.id}`)).rows as any[])
       .map((l) => [Number(l.employee_id), l]));
     let kept = 0;
-    const lines = built.map((l) => {
-      const o = old.get(Number(l.employee_id));
+    const lines = built.map((b) => {
+      const o = old.get(Number(b.employee_id));
+      // an other deduction (recovery) entered on the roll stays with the employee
+      const l = o && Number(o.other_ded) > 0 ? computeLine({ ...b, other_ded: Number(o.other_ded), other_ded_note: o.other_ded_note }, rates) : b;
       const reason = String(o?.adjust_reason || "").trim();
       // a manual change of days: keep it while the attendance days are still what they were when it was made
       if (o && reason && Number(o.days) !== Number(o.attendance_days) && Number(o.attendance_days) === Number(l.attendance_days)) {
@@ -1301,7 +1316,7 @@ export function registerWagePayrollRoutes(app: Express) {
     }, lines.map((l) => ({
       sno: l.sno, epid: l.epid, name: l.name, designation: l.designation, basic: Number(l.basic), vda: Number(l.vda),
       monthlyFixed: l.monthly_fixed == null ? null : Number(l.monthly_fixed),
-      days: Number(l.days), gross: l.gross, epf: l.epf, esi: l.esi, mas: l.mas, revStamp: Number(l.rev_stamp) || 0, net: l.net,
+      days: Number(l.days), gross: l.gross, epf: l.epf, esi: l.esi, mas: l.mas, revStamp: Number(l.rev_stamp) || 0, otherDed: Number(l.other_ded) || 0, otherDedNote: l.other_ded_note || null, net: l.net,
       erEpf: Number(l.er_epf_total) || 0, erEsi: Number(l.er_esi) || 0,
     })));
     sendPdf(res, bytes, `muster-roll-${roll.payment_code || roll.id}-${roll.year}-${String(roll.month).padStart(2, "0")}.pdf`, req.query.download === "1");
@@ -1483,7 +1498,8 @@ export function registerWagePayrollRoutes(app: Express) {
         "Basic / day": Number(l.basic), "VDA / day": Number(l.vda), "Days": days,
         "Basic": basicAmt, "VDA": Number(l.gross) - basicAmt, "Gross Wages": Number(l.gross),
         "EPF (12%)": Number(l.epf), "ESI (0.75%)": Number(l.esi), "MAS": Number(l.mas), "Revenue Stamp": Number(l.rev_stamp) || 0,
-        "Total Deductions": Number(l.epf) + Number(l.esi) + Number(l.mas) + (Number(l.rev_stamp) || 0), "Net Payable": Number(l.net),
+        "Other Deduction": Number(l.other_ded) || 0, "Other Deduction For": l.other_ded_note || "",
+        "Total Deductions": Number(l.gross) - Number(l.net), "Net Payable": Number(l.net),
         "Employer EPS 8.33%": Number(l.er_eps), "Employer EPF 3.67%": Number(l.er_epf), "EDLI 0.5%": Number(l.er_edli),
         "EPF Admin 0.5%": Number(l.er_admin), "Employer EPF Total": Number(l.er_epf_total), "Employer ESI 3.25%": Number(l.er_esi),
         "Total Cost (Gross + Employer share)": Number(l.gross) + Number(l.er_epf_total) + Number(l.er_esi),
@@ -1491,7 +1507,7 @@ export function registerWagePayrollRoutes(app: Express) {
         "Bank": l.bank_name || "", "Branch": l.bank_branch || "", "A/c No.": l.bank_account || "", "IFSC": l.ifsc || "",
       };
     });
-    const SUM = ["Days", "Basic", "VDA", "Gross Wages", "EPF (12%)", "ESI (0.75%)", "MAS", "Revenue Stamp", "Total Deductions", "Net Payable",
+    const SUM = ["Days", "Basic", "VDA", "Gross Wages", "EPF (12%)", "ESI (0.75%)", "MAS", "Revenue Stamp", "Other Deduction", "Total Deductions", "Net Payable",
       "Employer EPS 8.33%", "Employer EPF 3.67%", "EDLI 0.5%", "EPF Admin 0.5%", "Employer EPF Total", "Employer ESI 3.25%",
       "Total Cost (Gross + Employer share)"];
     const total = (list: any[]) => Object.fromEntries(SUM.map((k) => [k, list.reduce((s, r) => s + (Number(r[k]) || 0), 0)]));
@@ -1917,10 +1933,10 @@ export function registerWagePayrollRoutes(app: Express) {
     for (const l of lines) {
       const k = `${l.department_name}|${l.head_name}|${l.payment_code}`;
       const h = heads.get(k) || { "Department": l.department_name, "Payment Head": l.head_name, "Payment Code": l.payment_code,
-        "Employees": 0, "Gross": 0, "EPF (employee)": 0, "ESI (employee)": 0, "MAS": 0, "Revenue Stamp": 0, "Net Payable": 0,
+        "Employees": 0, "Gross": 0, "EPF (employee)": 0, "ESI (employee)": 0, "MAS": 0, "Revenue Stamp": 0, "Other Deduction": 0, "Net Payable": 0,
         "EPF employer - EPS 8.33%": 0, "EPF employer - EPF 3.67%": 0, "EDLI 0.5%": 0, "EPF admin 0.5%": 0,
         "Employer EPF total": 0, "Employer ESI": 0, "Total from fund (Net + employee dues + employer share)": 0 };
-      h["Employees"] += 1; h["Gross"] += +l.gross; h["EPF (employee)"] += +l.epf; h["ESI (employee)"] += +l.esi; h["MAS"] += +l.mas; h["Revenue Stamp"] += +l.rev_stamp || 0;
+      h["Employees"] += 1; h["Gross"] += +l.gross; h["EPF (employee)"] += +l.epf; h["ESI (employee)"] += +l.esi; h["MAS"] += +l.mas; h["Revenue Stamp"] += +l.rev_stamp || 0; h["Other Deduction"] += +l.other_ded || 0;
       h["Net Payable"] += +l.net; h["EPF employer - EPS 8.33%"] += +l.er_eps; h["EPF employer - EPF 3.67%"] += +l.er_epf;
       h["EDLI 0.5%"] += +l.er_edli; h["EPF admin 0.5%"] += +l.er_admin; h["Employer EPF total"] += +l.er_epf_total; h["Employer ESI"] += +l.er_esi;
       h["Total from fund (Net + employee dues + employer share)"] += +l.gross + +l.er_epf_total + +l.er_esi;
@@ -1928,7 +1944,7 @@ export function registerWagePayrollRoutes(app: Express) {
     }
     const detail = lines.map((l) => ({
       "Department": l.department_name, "Payment Code": l.payment_code, "Emp ID": l.epid, "Name": l.name, "Days": +l.days,
-      "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas, "Revenue Stamp": +l.rev_stamp || 0, "Net": +l.net,
+      "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas, "Revenue Stamp": +l.rev_stamp || 0, "Other Deduction": +l.other_ded || 0, "Net": +l.net,
       "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi, "UAN": l.uan_no || "", "ESI No.": l.esi_no || "",
     }));
     sendXlsx(res, [["By payment head", [...heads.values()]], ["Employees", detail]], `employer-liability-${a.tag}.xlsx`);
@@ -1972,7 +1988,7 @@ export function registerWagePayrollRoutes(app: Express) {
            d.name AS department_name, l.epid, l.name, l.designation, l.category, l.days, l.basic, l.vda, l.monthly_fixed,
            l.gross, l.epf, l.esi, l.mas, l.net, l.er_epf_total, l.er_esi, ${LINE_IDS},
            l.bank_account, l.bank_name, l.ifsc, c.cheque_no, c.cheque_date,
-           (w.released_at IS NOT NULL) AS released, w.pay_batch, l.rev_stamp
+           (w.released_at IS NOT NULL) AS released, w.pay_batch, l.rev_stamp, l.other_ded, l.other_ded_note
     FROM wage_roll_lines l
     JOIN wage_rolls w ON w.id = l.roll_id
     LEFT JOIN departments d ON d.id = w.department_id
@@ -2006,7 +2022,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const rows = (await db.execute(historySelect(f.where, pageSize, (page - 1) * pageSize))).rows as any[];
     const t = (await db.execute(sql`
       SELECT COUNT(*)::int AS lines, COUNT(DISTINCT l.employee_id)::int AS employees,
-             COALESCE(SUM(l.gross), 0)::bigint AS gross, COALESCE(SUM(l.epf + l.esi + l.mas + l.rev_stamp), 0)::bigint AS deductions,
+             COALESCE(SUM(l.gross), 0)::bigint AS gross, COALESCE(SUM(l.gross - l.net), 0)::bigint AS deductions,
              COALESCE(SUM(l.net), 0)::bigint AS net, COALESCE(SUM(l.er_epf_total + l.er_esi), 0)::bigint AS employer
       FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id WHERE ${f.where}`)).rows[0] as any;
     res.json({
@@ -2017,8 +2033,8 @@ export function registerWagePayrollRoutes(app: Express) {
         pageNo: l.page_no, passedOn: l.passed_on ? isoDate(l.passed_on) : null,
         departmentName: l.department_name, paymentCode: l.payment_code, headName: l.head_name,
         epid: l.epid, name: l.name, designation: l.designation, category: l.category, days: +l.days,
-        gross: +l.gross, epf: +l.epf, esi: +l.esi, mas: +l.mas, revStamp: +l.rev_stamp || 0,
-        deductions: +l.epf + +l.esi + +l.mas + (+l.rev_stamp || 0), net: +l.net, payBatch: l.pay_batch ?? null,
+        gross: +l.gross, epf: +l.epf, esi: +l.esi, mas: +l.mas, revStamp: +l.rev_stamp || 0, otherDed: +l.other_ded || 0, otherDedNote: l.other_ded_note || null,
+        deductions: +l.gross - +l.net, net: +l.net, payBatch: l.pay_batch ?? null,
         employerEpf: +l.er_epf_total, employerEsi: +l.er_esi, uanNo: l.uan_no, esiNo: l.esi_no,
         bankAccount: l.bank_account, bankName: l.bank_name, ifsc: l.ifsc,
         chequeNo: l.cheque_no, chequeDate: l.cheque_date ? isoDate(l.cheque_date) : null,
@@ -2035,7 +2051,7 @@ export function registerWagePayrollRoutes(app: Express) {
       "Month": `${MON[l.month]} ${l.year}`, "Emp ID": l.epid, "Name": l.name, "Designation": l.designation || "",
       "Department": l.department_name || "", "Payment Code": l.payment_code || "", "Payment Head": l.head_name || "",
       "Days": +l.days, "Rate": Number(l.monthly_fixed) > 0 ? `${Number(l.monthly_fixed)} per month` : +l.basic + +l.vda, "Gross": +l.gross, "EPF": +l.epf, "ESI": +l.esi, "MAS": +l.mas, "Revenue Stamp": +l.rev_stamp || 0,
-      "Total Deductions": +l.epf + +l.esi + +l.mas + (+l.rev_stamp || 0), "Net": +l.net, "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi,
+      "Other Deduction": +l.other_ded || 0, "Other Deduction For": l.other_ded_note || "", "Total Deductions": +l.gross - +l.net, "Net": +l.net, "Employer EPF": +l.er_epf_total, "Employer ESI": +l.er_esi,
       "UAN": l.uan_no || "", "ESI No.": l.esi_no || "", "Bank": l.bank_name || "", "Account No.": l.bank_account || "", "IFSC": l.ifsc || "",
       "Cheque No.": l.cheque_no || "", "Cheque Date": l.cheque_date ? fmtDmy(isoDate(l.cheque_date)) : "",
       "Status": l.status, "Pay slip released": l.released ? `Yes (batch ${l.pay_batch ?? 1})` : "No", "Page No.": l.page_no || "",

@@ -56,7 +56,7 @@ type Row = {
   gross: number; epf: number; esi: number; mas: number; deductions: number; net: number; employerEpf: number; employerEsi: number;
   uanNo: string | null; esiNo: string | null; bankAccount: string | null; bankName: string | null; ifsc: string | null;
   chequeNo: string | null; chequeDate: string | null;
-  revStamp: number; payBatch: number | null;
+  revStamp: number; otherDed?: number; otherDedNote?: string | null; payBatch: number | null;
 };
 type HistoryResult = {
   page: number; pageSize: number;
@@ -274,7 +274,7 @@ export function PayrollHistory({ section, onOpenRoll }: { section: string; onOpe
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{r.days ?? "—"}</TableCell>
                   <TableCell className="text-right tabular-nums">{inr(r.gross)}</TableCell>
-                  <TableCell className="text-right tabular-nums" title={`EPF ${num(r.epf)} · ESI ${num(r.esi)} · MAS ${num(r.mas)}${Number(r.revStamp) > 0 ? ` · Stamp ${num(r.revStamp)}` : ""}`}>{inr(r.deductions)}</TableCell>
+                  <TableCell className="text-right tabular-nums" title={`EPF ${num(r.epf)} · ESI ${num(r.esi)} · MAS ${num(r.mas)}${Number(r.revStamp) > 0 ? ` · Stamp ${num(r.revStamp)}` : ""}${Number(r.otherDed) > 0 ? ` · Other deduction ${num(r.otherDed)}${r.otherDedNote ? ` (${r.otherDedNote})` : ""}` : ""}`}>{inr(r.deductions)}</TableCell>
                   <TableCell className="text-right tabular-nums font-semibold">{inr(r.net)}</TableCell>
                   <TableCell>
                     {r.bankAccount || r.bankName ? (
