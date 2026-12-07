@@ -15,7 +15,7 @@ import crypto from "crypto";
 import multer from "multer";
 import { fileURLToPath } from "url";
 import { db } from "./db";
-import { actor, codesSql, LETTER, type Actor } from "./wagePayroll";
+import { actor, codesSql, LETTER, mayDept, NOT_YOUR_DEPT, type Actor } from "./wagePayroll";
 import { sectionLabel, sectionCodes } from "../shared/sections";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -189,7 +189,7 @@ export function registerPaperAttendanceRoutes(app: Express) {
         AND ar.month = ${month} AND ar.year = ${year} AND ar.status <> 'cancelled'
       GROUP BY ar.id, d.name ORDER BY d.name`)).rows as any[];
     res.json({
-      reports: r.map((x) => ({
+      reports: r.filter((x) => mayDept(who, x.department_id)).map((x) => ({
         id: Number(x.id), departmentId: Number(x.department_id), departmentName: x.department_name || "",
         scanUrl: x.file_url || null, enteredBy: x.entered_by, enteredAt: x.finalized_at,
         letterNo: x.despatch_no || null, letterDate: x.despatch_date || null,
@@ -205,6 +205,7 @@ export function registerPaperAttendanceRoutes(app: Express) {
     const departmentId = int(req.params.departmentId);
     const month = int(req.query.month), year = int(req.query.year);
     if (!Number.isInteger(departmentId) || !validMonth(month, year)) return res.status(400).json({ message: "Choose the department and month" });
+    if (!mayDept(who, departmentId)) return res.status(403).json({ message: NOT_YOUR_DEPT });
     const st = await departmentState(who, departmentId, month, year);
     if (!st.department) return res.status(404).json({ message: "Department not found" });
     res.json(st);
@@ -223,7 +224,10 @@ export function registerPaperAttendanceRoutes(app: Express) {
     const rows: InRow[] = Array.isArray(body?.rows) ? body.rows.slice(0, 5000) : [];
     const onlyDept = body?.departmentId ? int(body.departmentId) : undefined;
     if (onlyDept !== undefined && !Number.isInteger(onlyDept)) return res.status(400).json({ message: "Choose the department" });
+    if (onlyDept !== undefined && !mayDept(who, onlyDept)) return res.status(403).json({ message: NOT_YOUR_DEPT });
     const checked = await checkRows(who, month, year, rows, onlyDept);
+    // a dealing assistant: only the departments given to them
+    for (const d of checked.departments) if (!mayDept(who, d.departmentId)) checked.errors.push(`${d.departmentName}: ${NOT_YOUR_DEPT}`);
     if (!checked.departments.length && !checked.errors.length) checked.errors.push("Enter the attendance of at least one employee.");
     if (req.file && checked.departments.length > 1) checked.errors.push("A scanned copy can be attached when one department is entered; upload the others' copies afterwards.");
     const letterNo = String(body?.letterNo ?? "").trim().slice(0, 60) || null;
@@ -308,6 +312,7 @@ async function paperReport(req: Request, res: Response) {
   const who = await actor(req, res, rep.entered_section);
   if (!who) return null;
   if (who.section !== rep.entered_section) { res.status(403).json({ message: `This entry belongs to the ${sectionLabel(rep.entered_section)}.` }); return null; }
+  if (!mayDept(who, rep.department_id)) { res.status(403).json({ message: NOT_YOUR_DEPT }); return null; }
   return rep;
 }
 

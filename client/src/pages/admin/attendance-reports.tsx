@@ -5,6 +5,7 @@ import { useAdminSection, getAdminSection, isSectionLogin } from "@/lib/admin-ac
 import { reportForSection, sectionCodes, codesForUserCode, SECTIONS, defaultMonthOfSection } from "@shared/sections";
 import { isLetterEpid } from "@shared/employeeKind";
 import { useLocation } from "wouter";
+import { useMyDepartments, canTouchDept } from "@/hooks/use-my-departments";
 
 import {
   Table,
@@ -412,6 +413,9 @@ export default function AttendanceReports() {
   const [skipExported, setSkipExported] = useTabState<boolean>("skipExported", true); // default: checked — skip already-exported rows on export
   const [isSalaryAdmin, setIsSalaryAdmin] = useState(false);
   const section = useAdminSection();
+  // Dealing assistant of a fund section: sees and works on the given departments only
+  const { isAssistant, ids: myDeptIds } = useMyDepartments();
+  const [myDeptOnly, setMyDeptOnly] = useState(true);
   // Salary registers belong to the Salary Section only: fund staff (Accounts / Bill / Students) have none
   const showRegister = section === "salary";
   // A register filter left from earlier would hide rows without a visible filter
@@ -1062,6 +1066,8 @@ export default function AttendanceReports() {
   const filteredEntries = useMemo(() => {
     let result = [...allEntries];
 
+    if (isAssistant && myDeptOnly) result = result.filter(entry => canTouchDept(myDeptIds, entry.departmentId));
+
     // Apply search filter
     if (searchTerm) {
       const lowerSearchTerm = searchTerm.toLowerCase();
@@ -1291,7 +1297,7 @@ export default function AttendanceReports() {
     }
 
     return result;
-  }, [allEntries, missingEmployees, departments, searchTerm, departmentFilter, monthFilter, salaryRegisterFilter, salaryAssistantFilter, designationFilter, analysisFilter, verifiedFilter, exportFilter]);
+  }, [allEntries, missingEmployees, departments, searchTerm, departmentFilter, monthFilter, salaryRegisterFilter, salaryAssistantFilter, designationFilter, analysisFilter, verifiedFilter, exportFilter, isAssistant, myDeptOnly, myDeptIds]);
 
   // Process entries to show department name only once
   const processedEntries = useMemo(() => {
@@ -1929,7 +1935,7 @@ export default function AttendanceReports() {
       return;
     }
 
-    const validEntries = paginatedEntries.filter(e => e.entryId > 0);
+    const validEntries = paginatedEntries.filter(e => e.entryId > 0 && canTouchDept(myDeptIds, e.departmentId));
     if (validEntries.length === 0) {
       toast({ title: "Info", description: "No valid records available on this page." });
       return;
@@ -2118,6 +2124,17 @@ export default function AttendanceReports() {
             )}
 
             <div className="flex flex-col md:flex-row flex-wrap gap-4 mb-6">
+              {isAssistant && (
+                <label className="flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 cursor-pointer accent-green-600"
+                    checked={myDeptOnly}
+                    onChange={(e) => { setMyDeptOnly(e.target.checked); setCurrentPage(1); }}
+                  />
+                  My departments only
+                </label>
+              )}
               <div className="relative flex-1 min-w-[300px]">
                 <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -2606,7 +2623,7 @@ export default function AttendanceReports() {
                             </TableCell>
                             <TableCell className="text-xs">
                               <div className="flex items-center gap-1.5">
-                              {(canExport || isSalaryAdmin) && entry.entryId > 0 && !entry.period.startsWith("MISSING") && (
+                              {(canExport || isSalaryAdmin) && canTouchDept(myDeptIds, entry.departmentId) && entry.entryId > 0 && !entry.period.startsWith("MISSING") && (
                                 <input
                                   type="checkbox"
                                   className="h-3.5 w-3.5 accent-green-600 cursor-pointer shrink-0"
@@ -2759,13 +2776,17 @@ export default function AttendanceReports() {
                                       });
                                       return;
                                     }
+                                    if (!canTouchDept(myDeptIds, entry.departmentId)) {
+                                      toast({ variant: "destructive", title: "Not allowed", description: "This department is not given to you." });
+                                      return;
+                                    }
                                     toggleVerify.mutate(entry.entryId);
                                   }}
                                   className={`h-6 w-6 rounded border-2 flex items-center justify-center transition-colors flex-shrink-0 ${entry.verified
                                     ? 'bg-green-500 border-green-500'
                                     : (() => {
                                       const adminData = JSON.parse(localStorage.getItem("admin") || "{}");
-                                      if (adminData.userCode === 'VEW' || (adminData.role === 'salary' && adminData.userCode === 'ALL')) {
+                                      if (adminData.userCode === 'VEW' || (adminData.role === 'salary' && adminData.userCode === 'ALL') || !canTouchDept(myDeptIds, entry.departmentId)) {
                                         return 'border-gray-200 cursor-not-allowed opacity-50';
                                       }
                                       return 'border-gray-300 hover:border-green-400';

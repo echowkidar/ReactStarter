@@ -13,6 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useMyDepartments, canTouchDept } from "@/hooks/use-my-departments";
 import { sectionQuery } from "@/components/admin/payroll-settings";
 
 const API = "/api/admin/payroll";
@@ -98,6 +99,8 @@ export function PaperActions({ section, ym, departmentId, departmentName, attend
   attendance: string; online: boolean; hasRoll: boolean; paper: { id: number; scan: boolean } | null;
 }) {
   const { toast } = useToast();
+  // A dealing assistant works only on the departments given to them
+  const { ids: myDeptIds } = useMyDepartments();
   const [entryOpen, setEntryOpen] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -139,6 +142,7 @@ export function PaperActions({ section, ym, departmentId, departmentName, attend
     setConfirmDel(false);
   };
 
+  if (!canTouchDept(myDeptIds, departmentId)) return null;
   if (!canEnter && !paper) return null;
 
   return (

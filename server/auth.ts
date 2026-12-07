@@ -15,6 +15,7 @@ import crypto from "crypto";
 import { sql } from "drizzle-orm";
 import { db, pool } from "./db";
 import { isSectionLoginCode } from "../shared/sections";
+import { assistantRefusal, isSectionAssistant } from "./assistantGate";
 
 declare module "express-session" {
   interface SessionData {
@@ -422,6 +423,11 @@ export async function apiAuthGate(req: Request, res: Response, next: NextFunctio
     const admin = await sessionAdmin(req);
     if (admin) {
       if (!adminMayAccess(req, admin)) return forbidden(res);
+      // a dealing assistant of a fund section changes only the departments given to them
+      if (isSectionAssistant(admin)) {
+        const why = await assistantRefusal(req, admin);
+        if (why) return res.status(403).json({ message: why });
+      }
       // /api/admin/* keeps the view-only (VEW) write block for every admin route
       if (req.path.startsWith("/api/admin/")) return verifyAdminSession(req, res, next);
       // View-only (VEW) admins cannot change anything elsewhere either

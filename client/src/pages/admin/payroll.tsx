@@ -638,6 +638,7 @@ function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFiles
   batch: number | null; setBatch: (n: number | null) => void; filesAll: boolean; setFilesAll: (v: boolean) => void;
 }) {
   const [openList, setOpenList] = useState<string | null>(null);
+  const assistantView = useIsSectionAssistant();
   // the batch of the cheque panel (shared query), unless the whole month is chosen
   const cheq = useChequeState(section, ym, batch);
   const batches = cheq.data?.batches || [];
@@ -697,6 +698,9 @@ function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFiles
         <div>
           <h2 className="font-semibold">Monthly files — {MONTHS[ym.month - 1]} {ym.year}</h2>
           <p className="text-xs text-slate-500">The Pay Register lists every roll of the month with its status; the bank, EPF, ESI and liability files include only rolls passed for payment.</p>
+          {assistantView && (
+            <p className="mt-1 text-xs text-slate-500">Pay Register, Cash-Book, Bank-wise, ESI / EPF sheet and Liability have only your departments; the bank files, ECR and Payment Statement are of the whole section.</p>
+          )}
         </div>
 
         {isLoading ? (

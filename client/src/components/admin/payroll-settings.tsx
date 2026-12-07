@@ -445,11 +445,15 @@ function BanksList({ section, readOnly = false }: { section: string; readOnly?: 
 
 // ── Dealing assistants (which assistant handles which department) ───────────
 
+type RollCounts = { draft: number; finalised: number; passed: number };
 type AssistantsData = {
   me: { isAssistant: boolean; departmentIds: number[] | null };
-  assistants: Array<{ id: number; name: string; departments: number }>;
-  departments: Array<{ departmentId: number; name: string; staff: number; adminId: number | null; updatedBy: string | null; updatedAt: string | null }>;
+  month?: number; year?: number;
+  assistants: Array<{ id: number; name: string; departments: number; rolls?: RollCounts }>;
+  unassigned?: { departments: number; rolls: RollCounts };
+  departments: Array<{ departmentId: number; name: string; staff: number; adminId: number | null; updatedBy: string | null; updatedAt: string | null; rolls?: RollCounts }>;
 };
+const rollsText = (r?: RollCounts) => `Draft ${r?.draft ?? 0} · Finalised ${r?.finalised ?? 0} · Passed ${r?.passed ?? 0}`;
 const ASSISTANTS_URL = "/api/admin/payroll/assistants";
 const SECTION_ADMIN = "__admin__";
 
@@ -502,9 +506,11 @@ function AssistantsTab({ section }: { section: string }) {
       )}
       {!readOnly && assistants.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {assistants.map((a) => <Badge key={a.id} variant="secondary">{a.name} — {a.departments} department{a.departments === 1 ? "" : "s"}</Badge>)}
+          {assistants.map((a) => <Badge key={a.id} variant="secondary">{a.name} — {a.departments} department{a.departments === 1 ? "" : "s"} — {rollsText(a.rolls)}</Badge>)}
+          {data?.unassigned && <Badge variant="outline">Not assigned — {data.unassigned.departments} department{data.unassigned.departments === 1 ? "" : "s"} — {rollsText(data.unassigned.rolls)}</Badge>}
         </div>
       )}
+      {data?.month && data?.year && <p className="text-xs text-slate-500">Rolls of {new Date(data.year, data.month - 1, 1).toLocaleString("en-IN", { month: "long", year: "numeric" })}.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Input className="w-56" placeholder="Search department" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search departments" />
         {!readOnly && (
@@ -531,7 +537,8 @@ function AssistantsTab({ section }: { section: string }) {
           <TableHeader>
             <TableRow>
               {!readOnly && <TableHead className="w-8"><Checkbox checked={allShown} onCheckedChange={(v) => setPicked((s) => { const n = new Set(s); rows.forEach((d) => (v === true ? n.add(d.departmentId) : n.delete(d.departmentId))); return n; })} aria-label="Select all shown" /></TableHead>}
-              <TableHead>Department</TableHead><TableHead className="text-right">Staff</TableHead>{!readOnly && <TableHead>Assistant</TableHead>}
+              <TableHead>Department</TableHead><TableHead className="text-right">Staff</TableHead>
+              <TableHead className="text-right">Draft</TableHead><TableHead className="text-right">Finalised</TableHead><TableHead className="text-right">Passed</TableHead>{!readOnly && <TableHead>Assistant</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -540,6 +547,9 @@ function AssistantsTab({ section }: { section: string }) {
                 {!readOnly && <TableCell><Checkbox checked={picked.has(d.departmentId)} onCheckedChange={(v) => toggle(d.departmentId, v === true)} aria-label={`Select ${d.name}`} /></TableCell>}
                 <TableCell>{d.name}</TableCell>
                 <TableCell className="text-right">{d.staff}</TableCell>
+                <TableCell className="text-right">{d.rolls?.draft ?? 0}</TableCell>
+                <TableCell className="text-right">{d.rolls?.finalised ?? 0}</TableCell>
+                <TableCell className="text-right">{d.rolls?.passed ?? 0}</TableCell>
                 {!readOnly && (
                   <TableCell>
                     <Select value={d.adminId == null ? SECTION_ADMIN : String(d.adminId)} disabled={busy}
@@ -554,7 +564,7 @@ function AssistantsTab({ section }: { section: string }) {
                 )}
               </TableRow>
             ))}
-            {rows.length === 0 && <TableRow><TableCell colSpan={4} className="text-center text-slate-500">{departments.length ? "No department matches." : "No departments."}</TableCell></TableRow>}
+            {rows.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-slate-500">{departments.length ? "No department matches." : "No departments."}</TableCell></TableRow>}
           </TableBody>
         </Table>
       </div>

@@ -46,6 +46,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
+import { useMyDepartments, canTouchDept } from "@/hooks/use-my-departments";
 import { MultiSelect, Option } from "@/components/ui/multi-select";
 import {
   DropdownMenu,
@@ -192,6 +193,24 @@ export default function AdminDashboard() {
 
   const section = useAdminSection();
   const sectionLogin = isSectionLogin();
+  // Dealing assistant of a fund section: works on the reports of the given departments only
+  const { isAssistant, ids: myDeptIds } = useMyDepartments();
+  const [myDeptOnly, setMyDeptOnly] = useState(true);
+  // Payroll work (Draft / Finalised / Passed rolls) per dealing assistant, for fund sections
+  interface PayrollRolls { draft: number; finalised: number; passed: number }
+  interface PayrollWork {
+    month?: number; year?: number;
+    assistants: { id: number; name: string; departments: number; rolls: PayrollRolls }[];
+    unassigned: { departments: number; rolls: PayrollRolls };
+    departments: { departmentId: number; rolls: PayrollRolls }[];
+  }
+  const showPayrollWork = section !== "salary" && (sectionLogin || isSuperAdmin);
+  const { data: payrollWork } = useQuery<PayrollWork>({
+    queryKey: ["/api/admin/payroll/assistants", section],
+    queryFn: async () => (await apiRequest("GET", `/api/admin/payroll/assistants?section=${encodeURIComponent(section)}`)).json(),
+    enabled: showPayrollWork,
+    refetchInterval: 120000,
+  });
   // Super Admin switched the section: that section's own default month, and the other filters reset
   const lastSection = useRef(section);
   useEffect(() => {
@@ -224,8 +243,9 @@ export default function AdminDashboard() {
 
   // Only the reports that belong to the section being viewed (salary view = regular + reporting)
   const reports = useMemo(
-    () => (allReports as ReportWithDepartment[]).filter((r) => reportForSection(r as any, section)),
-    [allReports, section],
+    () => (allReports as ReportWithDepartment[]).filter((r) =>
+      reportForSection(r as any, section) && (!isAssistant || !myDeptOnly || canTouchDept(myDeptIds, r.departmentId))),
+    [allReports, section, isAssistant, myDeptOnly, myDeptIds],
   );
 
   // Revolving Funds or Other Similar Funds attendance: open flag + departments with letter-EPID staff
@@ -295,7 +315,7 @@ export default function AdminDashboard() {
     if (a.userCode === 'VEW') return false;
     const isSuper = a.role === 'superadmin';
     const isSectionAdmin = a.role === 'salary' && isSectionLoginCode(a.userCode);
-    if (isFundReport(report.reportType)) return isSuper || isSectionAdmin;
+    if (isFundReport(report.reportType)) return isSuper || (isSectionAdmin && (!isAssistant || canTouchDept(myDeptIds, report.departmentId)));
     if (isSectionAdmin) return false;
     return isSuper || (a.role === 'salary' && (a.userCode === 'ALL' || report.department?.dealingAssistantCode === a.userCode));
   };
@@ -894,6 +914,7 @@ export default function AdminDashboard() {
     // Filter relevant departments based on ACTIVE employees
     // We use deptStats.totalActive as the source of truth because d.employeeCount includes disabled employees
     const relevantDepts = departments.filter(d => {
+      if (isAssistant && myDeptOnly && !canTouchDept(myDeptIds, d.id)) return false;
       const st = statsMap.get(d.id);
       // If we have stats, use the active count. If not, fallback to the static count (though stats should exist)
       return st ? st.totalActive > 0 : (Number(d.employeeCount) || 0) > 0;
@@ -1848,7 +1869,7 @@ export default function AdminDashboard() {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              {((isSuperAdmin && adminInfo.userCode !== 'VEW') || sectionLogin) && (
+              {((isSuperAdmin && adminInfo.userCode !== 'VEW') || (sectionLogin && !isAssistant)) && (
                 <select
                   className="h-8 rounded-md border bg-background px-2 text-sm"
                   value={fundMonthPick}
@@ -1875,7 +1896,7 @@ export default function AdminDashboard() {
               <span className={`text-sm font-medium ${fundStatus?.open ? "text-green-600" : "text-red-600"}`}>
                 {fundStatus ? (fundStatus.open ? "Open" : "Closed") : "..."}
               </span>
-              {((isSuperAdmin && adminInfo.userCode !== 'VEW') || sectionLogin) && (
+              {((isSuperAdmin && adminInfo.userCode !== 'VEW') || (sectionLogin && !isAssistant)) && (
                 <Switch
                   checked={!!fundStatus?.open}
                   disabled={!fundStatus || fundOpenMutation.isPending}
@@ -1892,8 +1913,66 @@ export default function AdminDashboard() {
           </div>
         )}
 
+        {showPayrollWork && payrollWork && (() => {
+          const monthLabel = payrollWork.month && payrollWork.year
+            ? new Date(payrollWork.year, payrollWork.month - 1, 1).toLocaleString("en-IN", { month: "long", year: "numeric" }) : "";
+          const sum = (list: { rolls: PayrollRolls }[]) => list.reduce((t, x) => ({
+            draft: t.draft + (x.rolls?.draft || 0), finalised: t.finalised + (x.rolls?.finalised || 0), passed: t.passed + (x.rolls?.passed || 0),
+          }), { draft: 0, finalised: 0, passed: 0 });
+          const mine = sum((payrollWork.departments || []).filter((d) => canTouchDept(myDeptIds, d.departmentId)));
+          return (
+            <div className="mb-4 rounded-lg border bg-card px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <p className="text-sm font-semibold">Payroll work — {monthLabel}</p>
+                <Link href="/admin/payroll" className="text-xs text-primary hover:underline">Open Payroll</Link>
+              </div>
+              {isAssistant ? (
+                <p className="text-sm">
+                  Draft <strong>{mine.draft}</strong> · Finalised <strong>{mine.finalised}</strong> (waiting to be passed) · Passed <strong>{mine.passed}</strong>
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Dealing assistant</TableHead>
+                      <TableHead className="text-right">Departments</TableHead>
+                      <TableHead className="text-right">Draft</TableHead>
+                      <TableHead className="text-right">Finalised</TableHead>
+                      <TableHead className="text-right">Passed</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(payrollWork.assistants || []).map((a) => (
+                      <TableRow key={a.id}>
+                        <TableCell>{a.name}</TableCell>
+                        <TableCell className="text-right">{a.departments}</TableCell>
+                        <TableCell className="text-right">{a.rolls?.draft ?? 0}</TableCell>
+                        <TableCell className="text-right">{a.rolls?.finalised ?? 0}</TableCell>
+                        <TableCell className="text-right">{a.rolls?.passed ?? 0}</TableCell>
+                      </TableRow>
+                    ))}
+                    <TableRow>
+                      <TableCell className="text-muted-foreground">Not assigned</TableCell>
+                      <TableCell className="text-right">{payrollWork.unassigned?.departments ?? 0}</TableCell>
+                      <TableCell className="text-right">{payrollWork.unassigned?.rolls?.draft ?? 0}</TableCell>
+                      <TableCell className="text-right">{payrollWork.unassigned?.rolls?.finalised ?? 0}</TableCell>
+                      <TableCell className="text-right">{payrollWork.unassigned?.rolls?.passed ?? 0}</TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          );
+        })()}
+
         <div className="flex flex-wrap gap-3 mb-4">
 
+          {isAssistant && (
+            <label className="flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer">
+              <Checkbox checked={myDeptOnly} onCheckedChange={(v) => setMyDeptOnly(v === true)} />
+              My departments only
+            </label>
+          )}
           <div className="relative flex-1 min-w-[220px]">
             <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
@@ -2042,7 +2121,11 @@ export default function AdminDashboard() {
                                 {FUND_REPORT_LABEL}
                               </span>
                             )}
-                            {isFundReport((report as any).reportType) && (isSuperAdmin || sectionLogin) && adminInfo.userCode !== 'VEW' && (
+                            {isFundReport((report as any).reportType) && (isSuperAdmin || sectionLogin) && adminInfo.userCode !== 'VEW' && (isAssistant ? (
+                              <span className="w-fit text-[11px] text-muted-foreground">
+                                Supplementary: {(fundSuppMap.get(report.departmentId) ?? false) ? "allowed" : "not allowed"}
+                              </span>
+                            ) : (
                               <label className="flex w-fit items-center gap-1.5 text-[11px] text-muted-foreground">
                                 <Switch
                                   checked={fundSuppMap.get(report.departmentId) ?? false}
@@ -2052,7 +2135,7 @@ export default function AdminDashboard() {
                                 />
                                 Allow supplementary
                               </label>
-                            )}
+                            ))}
                             {supplementaryReportIds.has(report.id) && (
                               <span className="w-fit rounded border border-purple-200 bg-purple-50 px-1 py-0.5 text-[10px] text-purple-800">
                                 Supplementary Report

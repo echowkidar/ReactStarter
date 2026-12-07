@@ -21,6 +21,7 @@ export async function sectionEmails(section: FundSection): Promise<string[]> {
   const r = (await db.execute(sql`
     SELECT DISTINCT LOWER(TRIM(email)) AS email FROM admins
     WHERE role IN ('salary', 'salary_admin') AND UPPER(TRIM(COALESCE(user_code, ''))) = ${LOGIN_CODE[section]}
+      AND section_role IS DISTINCT FROM 'assistant' -- the section admin; its dealing assistants see their work in the app
       AND COALESCE(TRIM(email), '') <> ''`)).rows as any[];
   return r.map((x) => x.email).filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
 }

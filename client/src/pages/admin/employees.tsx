@@ -24,6 +24,7 @@ import { format } from "date-fns";
 import * as XLSX from "xlsx";
 import { MultiSelect, Option } from "@/components/ui/multi-select";
 import { SearchableSelect, ComboboxOption } from "@/components/ui/searchable-select";
+import { useMyDepartments, canTouchDept } from "@/hooks/use-my-departments";
 import { compressImageToWebP } from "@/lib/image-utils";
 
 import { EmployeeHistoryModal } from "@/components/modals/employee-history-modal";
@@ -231,7 +232,9 @@ export default function AdminEmployees() {
     setCurrentPage(1);
   }, [section]);
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const canImportFund = section !== "salary" && (isSectionLogin() || (() => { const a = getAdminAccess(); return a.isSuperAdmin && !a.isViewOnly && !a.isQasim; })());
+  const { isAssistant, ids: myDeptIds, loading: myDeptLoading } = useMyDepartments();
+  const [myDeptOnly, setMyDeptOnly] = useState(true);
+  const canImportFund = !isAssistant && section !== "salary" && (isSectionLogin() || (() => { const a = getAdminAccess(); return a.isSuperAdmin && !a.isViewOnly && !a.isQasim; })());
   const { data: allEmployees = [], isLoading: isEmployeesLoading } = useQuery<Employee[]>({
     queryKey: ['/api/admin/employees'],
     queryFn: async () => {
@@ -249,7 +252,7 @@ export default function AdminEmployees() {
   // Opened from a link such as Payroll → "Missing UAN": /admin/employees?edit=EPID opens that employee's edit form
   const editParamDone = useRef(false);
   useEffect(() => {
-    if (editParamDone.current || !allEmployees.length) return;
+    if (editParamDone.current || !allEmployees.length || myDeptLoading) return;
     const url = new URL(window.location.href);
     const epid = (url.searchParams.get("edit") || "").trim().toUpperCase();
     if (!epid) return;
@@ -259,10 +262,15 @@ export default function AdminEmployees() {
     const employee = allEmployees.find((e) => String(e.epid).toUpperCase() === epid);
     if (!employee) return;
     setSearchTerm(employee.epid);
+    if (isAssistant && !canTouchDept(myDeptIds, employee.departmentId)) {
+      toast({ variant: "destructive", title: "Not allowed", description: "This department is not given to you." });
+      setMyDeptOnly(false);
+      return;
+    }
     setSelectedEmployee(employee);
     setEmploymentStatus(statusesForEpid(employee.epid).includes(employee.employmentStatus) ? employee.employmentStatus : "");
     setIsDialogOpen(true);
-  }, [allEmployees]);
+  }, [allEmployees, isAssistant, myDeptIds, myDeptLoading]);
 
   const { data: departments = [], isLoading: isDepartmentsLoading } = useQuery<Department[]>({
     queryKey: ['/api/departments'],
@@ -410,6 +418,8 @@ export default function AdminEmployees() {
   const filteredEmployees = useMemo(() => {
     let result = [...employees];
 
+    if (isAssistant && myDeptOnly) result = result.filter(emp => canTouchDept(myDeptIds, emp.departmentId));
+
     // Apply status filter (IGNORE if there is a search term)
     if (!searchTerm && statusFilter.length > 0) {
       result = result.filter(emp => {
@@ -479,7 +489,7 @@ export default function AdminEmployees() {
     }
 
     return result;
-  }, [employees, searchTerm, departmentFilter, dealingAssistantFilter, regNoFilter, statusFilter, sortConfig]);
+  }, [employees, searchTerm, departmentFilter, dealingAssistantFilter, regNoFilter, statusFilter, sortConfig, isAssistant, myDeptOnly, myDeptIds]);
 
   // Paginate filtered results
   const paginatedEmployees = useMemo(() => {
@@ -1649,7 +1659,7 @@ export default function AdminEmployees() {
                               <div>
                                 <Label htmlFor="departmentId">Department</Label>
                                 <SearchableSelect
-                                  options={departments.map(dept => ({
+                                  options={departments.filter(dept => canTouchDept(myDeptIds, dept.id)).map(dept => ({
                                     value: dept.id.toString(),
                                     label: dept.name
                                   }))}
@@ -1788,6 +1798,12 @@ export default function AdminEmployees() {
                   className="min-w-[180px]"
                 />
               </div>}
+              {isAssistant && (
+                <label className="flex items-center gap-2 text-sm whitespace-nowrap cursor-pointer">
+                  <Checkbox checked={myDeptOnly} onCheckedChange={(v) => { setMyDeptOnly(v === true); setCurrentPage(1); }} />
+                  My departments only
+                </label>
+              )}
               <div className="w-full md:w-auto flex items-center gap-2">
                 <span className="text-sm font-medium text-muted-foreground whitespace-nowrap hidden md:inline">Status:</span>
                 <ToggleGroup
@@ -1987,7 +2003,7 @@ export default function AdminEmployees() {
                                 (adminType === "salary" && userCode === "ALL") ||
                                 (adminType === "salary" && codesForUserCode(userCode).includes(employee.salary_asstt || ""));
 
-                              if (!canEdit) return true;
+                              if (!canEdit || !canTouchDept(myDeptIds, employee.departmentId)) return true;
 
                               const isReported = reportedEmployeeIds.includes(employee.id);
                               // Restriction: Cannot disable if reported AND (not admin OR date <= 25)
@@ -2037,7 +2053,7 @@ export default function AdminEmployees() {
                                 (adminType === "salary" && userCode === "ALL") ||
                                 (adminType === "salary" && codesForUserCode(userCode).includes(employee.salary_asstt || ""));
 
-                              if (!canEdit) {
+                              if (!canEdit || !canTouchDept(myDeptIds, employee.departmentId)) {
                                 e.preventDefault();
                                 toast({
                                   variant: "destructive",
@@ -2136,7 +2152,7 @@ export default function AdminEmployees() {
                             (adminType === "salary" && userCode === "ALL") ||
                             (adminType === "salary" && codesForUserCode(userCode).includes(employee.salary_asstt || ""));
 
-                          if (!canEdit) return null;
+                          if (!canEdit || !canTouchDept(myDeptIds, employee.departmentId)) return null;
 
                           return (
                             <Button
@@ -2162,7 +2178,7 @@ export default function AdminEmployees() {
                           const userCode = JSON.parse(localStorage.getItem("admin") || "{}").userCode;
                           if (userCode === 'VEW') return null;
                           const can = adminType === "super" || (adminType === "salary" && codesForUserCode(userCode).includes(employee.salary_asstt || ""));
-                          if (!can) return null;
+                          if (!can || !canTouchDept(myDeptIds, employee.departmentId)) return null;
                           return (
                             <Button
                               variant="ghost"
@@ -2184,7 +2200,7 @@ export default function AdminEmployees() {
                             </Button>
                           );
                         })()}
-                        {isAdmin && (
+                        {isAdmin && canTouchDept(myDeptIds, employee.departmentId) && (
                           <Button
                             variant="ghost"
                             size="icon"

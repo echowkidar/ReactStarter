@@ -15,7 +15,7 @@ import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { sessionAdmin, sessionDepartmentId } from "./auth";
-import { sectionOfAdmin, sectionCodes, sectionLabel, sectionLoginCode, sectionRoleOf, type SectionKey } from "../shared/sections";
+import { sectionOfAdmin, sectionCodes, sectionLabel, sectionLoginCode, sectionRoleOf, fundWorkMonth, type SectionKey } from "../shared/sections";
 import {
   calculateLine, categoryFromDesignation, inForceOn, monthStart, sortSets, defaultHeadName,
   validateStatutory, validateWageRates, DEFAULT_STATUTORY, DEFAULT_WAGE_RATES, WAGE_CATEGORIES, REVENUE_STAMP, recoveryLabel,
@@ -119,6 +119,12 @@ async function assistantNames(section: string): Promise<Map<number, { id: number
     WHERE a.section = ${section}`);
   return new Map((r.rows as any[]).map((x) => [Number(x.department_id), { id: Number(x.id), name: String(x.name) }]));
 }
+/** "AND <alias>.department_id IN (...)" for a dealing assistant's departments; empty for everyone else */
+export function deptCond(depts: Set<number> | null, alias: string) {
+  if (!depts) return sql``;
+  if (!depts.size) return sql`AND false`;
+  return sql`AND ${sql.raw(alias)}.department_id IN (${sql.join([...depts].map((d) => sql`${d}`), sql`, `)})`;
+}
 /** What the browser needs to know about the actor (to show / hide the admin's controls) */
 const meOf = (who: Actor) => ({ isAssistant: who.isAssistant, departmentIds: who.depts ? [...who.depts] : null });
 
@@ -130,7 +136,7 @@ export function adminOnly(who: Actor, res: Response, what: string): boolean {
 }
 /** May this actor work on this department? (a dealing assistant: only the departments given to them) */
 export const mayDept = (who: Actor, departmentId: unknown) => !who.depts || who.depts.has(Number(departmentId));
-const NOT_YOUR_DEPT = "This department is not given to you. Ask the section admin (Payroll → Settings → Dealing assistants).";
+export const NOT_YOUR_DEPT = "This department is not given to you. Ask the section admin (Payroll → Settings → Dealing assistants).";
 
 async function superOnly(req: Request, res: Response): Promise<boolean> {
   const a = await sessionAdmin(req).catch(() => null);
@@ -691,16 +697,34 @@ export function registerWagePayrollRoutes(app: Express) {
       GROUP BY d.id, d.name
       HAVING COUNT(e.id) > 0 OR MAX(a.admin_id) IS NOT NULL
       ORDER BY d.name`)).rows as any[];
+    // work of the month (default: the month the section works on): rolls per stage of each department
+    const wm = fundWorkMonth();
+    const month = validMonth(int(req.query.month), int(req.query.year)) ? int(req.query.month) : wm.month;
+    const year = validMonth(int(req.query.month), int(req.query.year)) ? int(req.query.year) : wm.year;
+    const stages = new Map<number, { draft: number; finalised: number; passed: number }>();
+    for (const r of (await db.execute(sql`
+      SELECT department_id, status, COUNT(*)::int AS n FROM wage_rolls
+      WHERE section = ${who.section} AND month = ${month} AND year = ${year} GROUP BY 1, 2`)).rows as any[]) {
+      const s = stages.get(Number(r.department_id)) || { draft: 0, finalised: 0, passed: 0 };
+      if (r.status in s) (s as any)[r.status] += Number(r.n);
+      stages.set(Number(r.department_id), s);
+    }
     const departments = depts
       .filter((d) => mayDept(who, d.id))
       .map((d) => {
         const adminId = d.admin_id != null && ids.has(Number(d.admin_id)) ? Number(d.admin_id) : null;
         return { departmentId: Number(d.id), name: d.name, staff: Number(d.staff), adminId,
-          updatedBy: adminId ? d.updated_by : null, updatedAt: adminId ? d.updated_at : null };
+          updatedBy: adminId ? d.updated_by : null, updatedAt: adminId ? d.updated_at : null,
+          rolls: stages.get(Number(d.id)) || { draft: 0, finalised: 0, passed: 0 } };
       });
+    const sum = (list: typeof departments) => list.reduce((t, d) => ({ draft: t.draft + d.rolls.draft, finalised: t.finalised + d.rolls.finalised, passed: t.passed + d.rolls.passed }), { draft: 0, finalised: 0, passed: 0 });
     res.json({
-      me: meOf(who),
-      assistants: assistants.map((a) => ({ id: Number(a.id), name: String(a.name), departments: departments.filter((d) => d.adminId === Number(a.id)).length })),
+      me: meOf(who), month, year,
+      assistants: assistants.map((a) => {
+        const mine = departments.filter((d) => d.adminId === Number(a.id));
+        return { id: Number(a.id), name: String(a.name), departments: mine.length, rolls: sum(mine) };
+      }),
+      unassigned: { departments: departments.filter((d) => !d.adminId).length, rolls: sum(departments.filter((d) => !d.adminId)) },
       departments,
     });
   }));
@@ -799,14 +823,14 @@ export function registerWagePayrollRoutes(app: Express) {
       SELECT l.employee_id, l.epid, l.name, l.days, l.net, w.id AS roll_id, w.status,
              COALESCE(NULLIF(w.payment_code, ''), NULLIF(w.fund_code, ''), '') AS code, d.name AS department_name
       FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id LEFT JOIN departments d ON d.id = w.department_id
-      WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year}
+      WHERE w.section = ${who.section} AND w.month = ${month} AND w.year = ${year} ${deptCond(who.depts, "w")}
         AND (l.epid ILIKE ${like} OR l.name ILIKE ${like})
       ORDER BY l.epid LIMIT 30`)).rows as any[];
     const seen = new Set(inRolls.map((x) => Number(x.employee_id)));
     const notIn = (await db.execute(sql`
       SELECT e.id, e.epid, e.name, e.is_active, d.name AS department_name
       FROM employees e LEFT JOIN departments d ON d.id = e.department_id
-      WHERE ${LETTER} AND UPPER(TRIM(COALESCE(e.salary_asstt, ''))) IN (${codesSql(who.section)})
+      WHERE ${LETTER} AND UPPER(TRIM(COALESCE(e.salary_asstt, ''))) IN (${codesSql(who.section)}) ${deptCond(who.depts, "e")}
         AND (e.epid ILIKE ${like} OR e.name ILIKE ${like})
       ORDER BY e.epid LIMIT 30`)).rows as any[];
     res.json({ results: [
@@ -1310,8 +1334,8 @@ export function registerWagePayrollRoutes(app: Express) {
     const month = int(req.query.month), year = int(req.query.year);
     if (!validMonth(month, year)) return res.status(400).json({ message: "Choose a month" });
     const rolls = (await db.execute(sql`
-      SELECT * FROM wage_rolls WHERE section = ${who.section} AND month = ${month} AND year = ${year}
-        AND kind = 'main' AND status IN ('finalised', 'passed') ORDER BY id`)).rows as any[];
+      SELECT * FROM wage_rolls w WHERE section = ${who.section} AND month = ${month} AND year = ${year}
+        AND kind = 'main' AND status IN ('finalised', 'passed') ${deptCond(who.depts, "w")} ORDER BY id`)).rows as any[];
     if (!rolls.length) return res.json({ rolls: [] });
     // employees on any roll of the month (a new name in the attendance may already be paid on another roll)
     const onAnyRoll = new Set(((await db.execute(sql`
@@ -1537,9 +1561,10 @@ export function registerWagePayrollRoutes(app: Express) {
   };
 
   // ── Monthly section files (passed rolls of the month, or of one batch) ────
-  const monthLines = async (section: FundSection, month: number, year: number, sel: BatchSel = { kind: "all" }) => {
+  // depts: only these departments (a dealing assistant's department-wise files); null = the whole section
+  const monthLines = async (section: FundSection, month: number, year: number, sel: BatchSel = { kind: "all" }, depts: Set<number> | null = null) => {
     const next = (await batchesOf(section, month, year)).next;
-    const cond = sel.kind === "released" ? sql`AND w.pay_batch = ${sel.no}` : sel.kind === "pending" ? sql`AND w.pay_batch IS NULL` : sql``;
+    const cond = sql`${sel.kind === "released" ? sql`AND w.pay_batch = ${sel.no}` : sel.kind === "pending" ? sql`AND w.pay_batch IS NULL` : sql``} ${deptCond(depts, "w")}`;
     return ((await db.execute(sql`
       SELECT l.*, COALESCE(l.bank_branch, e.bank_branch) AS bank_branch, e.father_name, ${LINE_IDS}, ${REC_HEAD},
              w.head_name, w.payment_code, w.status, w.page_no, w.kind AS roll_kind, COALESCE(w.pay_batch, ${next}) AS batch_no,
@@ -1711,10 +1736,10 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/summary`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel, a.who.depts);
     const rolls = await db.execute(sql`
-      SELECT status, COUNT(*)::int AS n FROM wage_rolls
-      WHERE section = ${a.who.section} AND month = ${a.month} AND year = ${a.year} GROUP BY status`);
+      SELECT status, COUNT(*)::int AS n FROM wage_rolls w
+      WHERE section = ${a.who.section} AND month = ${a.month} AND year = ${a.year} ${deptCond(a.who.depts, "w")} GROUP BY status`);
     const b = await batchesOf(a.who.section, a.month, a.year);
     res.json({
       rolls: Object.fromEntries((rolls.rows as any[]).map((r) => [r.status, r.n])),
@@ -1794,7 +1819,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/cashbook.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel, a.who.depts);
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const groups = await byBranch(a.who.section, a.month, a.year, lines);
     const funds = new Map<string, { code: string; head: string; amount: number; cheques: string[]; dates: string[]; missing: boolean }>();
@@ -1850,7 +1875,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/bankwise.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel, a.who.depts);
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const groups = (await byBranch(a.who.section, a.month, a.year, lines)).filter((g) => !g.missingBank);
     if (!groups.length) return res.status(404).json({ message: "No employee with bank details in the rolls passed this month." });
@@ -2295,7 +2320,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/esi.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const all = await monthLines(a.who.section, a.month, a.year, a.sel);
+    const all = await monthLines(a.who.section, a.month, a.year, a.sel, a.who.depts);
     const lines = all.filter((l) => (l.epf_on && Number(l.epf) > 0) || (l.esi_on && Number(l.esi) > 0));
     if (!lines.length) return res.status(404).json({ message: "No EPF or ESI member in the rolls passed this month." });
     const chq = chequeOfLine(await byBranch(a.who.section, a.month, a.year, all));
@@ -2335,7 +2360,7 @@ export function registerWagePayrollRoutes(app: Express) {
       JOIN wage_rolls w ON w.id = l.roll_id
       LEFT JOIN departments d ON d.id = w.department_id
       ${LINE_IDS_JOIN}
-      WHERE w.section = ${a.who.section} AND w.month = ${a.month} AND w.year = ${a.year}
+      WHERE w.section = ${a.who.section} AND w.month = ${a.month} AND w.year = ${a.year} ${deptCond(a.who.depts, "w")}
       ORDER BY d.name, w.payment_code NULLS LAST, l.sno, l.id`)).rows as any[];
     sendXlsx(res, registerSheets(lines), `pay-register-${a.tag}.xlsx`);
   }));
@@ -2344,7 +2369,7 @@ export function registerWagePayrollRoutes(app: Express) {
   app.get(`${base}/exports/liability.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
-    const lines = await monthLines(a.who.section, a.month, a.year, a.sel);
+    const lines = await monthLines(a.who.section, a.month, a.year, a.sel, a.who.depts);
     const heads = new Map<string, any>();
     for (const l of lines) {
       const k = `${l.department_name}|${l.head_name}|${l.payment_code}`;
@@ -2373,6 +2398,7 @@ export function registerWagePayrollRoutes(app: Express) {
     const who = await actor(req, res, req.query.section);
     if (!who) return null;
     const conds = [sql`w.section = ${who.section}`];
+    if (who.depts) conds.push(sql`true ${deptCond(who.depts, "w")}`);
     const q = String(req.query.q ?? "").trim().slice(0, 60);
     const field = String(req.query.field ?? "all");
     if (q) {
@@ -2420,10 +2446,10 @@ export function registerWagePayrollRoutes(app: Express) {
     if (!who) return;
     const depts = (await db.execute(sql`
       SELECT DISTINCT d.id, d.name FROM wage_rolls w JOIN departments d ON d.id = w.department_id
-      WHERE w.section = ${who.section} ORDER BY d.name`)).rows;
+      WHERE w.section = ${who.section} ${deptCond(who.depts, "w")} ORDER BY d.name`)).rows;
     const heads = (await db.execute(sql`
       SELECT DISTINCT COALESCE(w.payment_code, '') AS payment_code, w.head_name, w.department_id
-      FROM wage_rolls w WHERE w.section = ${who.section} ORDER BY 1`)).rows;
+      FROM wage_rolls w WHERE w.section = ${who.section} ${deptCond(who.depts, "w")} ORDER BY 1`)).rows;
     res.json({
       departments: depts.map((d: any) => ({ id: d.id, name: d.name })),
       heads: heads.map((h: any) => ({ paymentCode: h.payment_code, headName: h.head_name, departmentId: h.department_id })),

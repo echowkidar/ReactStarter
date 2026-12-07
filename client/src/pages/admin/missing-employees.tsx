@@ -17,6 +17,7 @@ import { ArrowLeft, Search, Download, UserX, ChevronLeft, ChevronRight } from "l
 import { useState, useMemo, useEffect, useRef } from "react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useMyDepartments, canTouchDept } from "@/hooks/use-my-departments";
 import { MultiSelect } from "@/components/ui/multi-select";
 
 type MissingEmployee = {
@@ -115,6 +116,19 @@ export default function MissingEmployees() {
         },
     });
 
+    // Dealing assistant: "My departments only" (the list carries department names, so match them to ids)
+    const { isAssistant, ids: myDeptIds } = useMyDepartments();
+    const [myDeptOnly, setMyDeptOnly] = useState(true);
+    const { data: deptList = [] } = useQuery<{ id: number; name: string }[]>({
+        queryKey: ["/api/departments"],
+        queryFn: async () => (await apiRequest("GET", "/api/departments")).json(),
+        enabled: isAssistant,
+    });
+    const myDeptNames = useMemo(
+        () => new Set(deptList.filter(d => canTouchDept(myDeptIds, d.id)).map(d => d.name)),
+        [deptList, myDeptIds],
+    );
+
     // Salary view: numeric-EPID employees only. Section view: letter-EPID employees of that section's codes.
     const employees = useMemo(() => {
         if (section === "salary") return allEmployees.filter(e => !isLetterEpid(e.epid));
@@ -138,6 +152,8 @@ export default function MissingEmployees() {
     // Filter employees
     const filteredEmployees = useMemo(() => {
         let result = employees;
+
+        if (isAssistant && myDeptOnly) result = result.filter(e => myDeptNames.has(e.department_name));
 
         // Hide confirmed unless toggled on
         if (!showConfirmed) {
@@ -177,7 +193,7 @@ export default function MissingEmployees() {
     }, [filteredEmployees, currentPage]);
 
     // Reset page when filters change
-    useEffect(() => { setCurrentPage(1); }, [searchTerm, departmentFilter, salaryAssistantFilter, showConfirmed]);
+    useEffect(() => { setCurrentPage(1); }, [searchTerm, departmentFilter, salaryAssistantFilter, showConfirmed, myDeptOnly]);
 
     const toggleConfirm = (empId: number) => {
         setConfirmedIds(prev => {
@@ -282,6 +298,12 @@ export default function MissingEmployees() {
                                 className="w-[220px]"
                                 disabled={isSalaryAdmin}
                             />
+                            {isAssistant && (
+                                <div className="flex items-center gap-2">
+                                    <Checkbox id="myDeptOnly" checked={myDeptOnly} onCheckedChange={(c) => setMyDeptOnly(c === true)} />
+                                    <label htmlFor="myDeptOnly" className="text-sm text-muted-foreground cursor-pointer">My departments only</label>
+                                </div>
+                            )}
                             <div className="flex items-center gap-2">
                                 <Checkbox
                                     id="showConfirmed"
