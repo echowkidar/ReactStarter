@@ -20,6 +20,9 @@ import {
   type StatutorySet, type WageRateSet,
 } from "@shared/wagePayroll";
 
+import { useIsSectionAssistant } from "@/lib/admin-access";
+import { Checkbox } from "@/components/ui/checkbox";
+
 export const sectionQuery = (section: string) => `section=${encodeURIComponent(section)}`;
 
 type Props = { open: boolean; onOpenChange: (o: boolean) => void; section: string; isSuper: boolean; initialTab?: "wage" | "stat" | "funds" | "banks" };
@@ -39,6 +42,7 @@ const STAT_FIELDS: Array<[Exclude<keyof StatutorySet, "from" | "rounding">, stri
 
 export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, initialTab }: Props) {
   const { toast } = useToast();
+  const isAssistant = useIsSectionAssistant();
   const { data } = useQuery<{ wageRates: WageRateSet[]; statutory: StatutorySet[] }>({
     queryKey: [SETTINGS_URL, section],
     queryFn: async () => (await apiRequest("GET", `${SETTINGS_URL}?${sectionQuery(section)}`)).json(),
@@ -102,6 +106,7 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
               <TabsTrigger value="funds">Funds (Payment Codes)</TabsTrigger>
               <TabsTrigger value="banks">Banks</TabsTrigger>
               <TabsTrigger value="recovery">Recovery heads</TabsTrigger>
+              <TabsTrigger value="assistants">Dealing assistants</TabsTrigger>
             </TabsList>
 
             <TabsContent value="wage" className="space-y-3 text-sm">
@@ -182,11 +187,13 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
               ) : readOnlyNote}
             </TabsContent>
 
-            <TabsContent value="funds"><FundsList section={section} /></TabsContent>
+            <TabsContent value="funds"><FundsList section={section} readOnly={isAssistant} /></TabsContent>
 
-            <TabsContent value="banks"><BanksList section={section} /></TabsContent>
+            <TabsContent value="banks"><BanksList section={section} readOnly={isAssistant} /></TabsContent>
 
-            <TabsContent value="recovery"><RecoveryHeadsList section={section} /></TabsContent>
+            <TabsContent value="recovery"><RecoveryHeadsList section={section} readOnly={isAssistant} /></TabsContent>
+
+            <TabsContent value="assistants"><AssistantsTab section={section} /></TabsContent>
           </Tabs>
         )}
       </DialogContent>
@@ -231,7 +238,7 @@ function paidFromAccounts(funds: Fund[] | undefined): string[] {
   return [...seen.values()];
 }
 
-function FundsList({ section }: { section: string }) {
+function FundsList({ section, readOnly = false }: { section: string; readOnly?: boolean }) {
   const { toast } = useToast();
   const { data, isLoading } = useQuery<Fund[]>({
     queryKey: [FUNDS_URL, section],
@@ -252,10 +259,12 @@ function FundsList({ section }: { section: string }) {
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Input className="w-64" placeholder="Search department, fund or code" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search funds" />
-        <div className="ml-auto flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => setImporting(true)}><Upload className="h-4 w-4 mr-2" /> Import from Excel</Button>
-          <Button size="sm" onClick={() => setAdding(true)}><Plus className="h-4 w-4 mr-2" /> Add fund</Button>
-        </div>
+        {readOnly ? <p className="ml-auto text-xs text-slate-500">Only the section admin can change this; you can see it.</p> : (
+          <div className="ml-auto flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => setImporting(true)}><Upload className="h-4 w-4 mr-2" /> Import from Excel</Button>
+            <Button size="sm" onClick={() => setAdding(true)}><Plus className="h-4 w-4 mr-2" /> Add fund</Button>
+          </div>
+        )}
       </div>
       {isLoading ? <div className="py-6 text-center"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></div> : (
         <div className="max-h-[50vh] overflow-auto border rounded-md">
@@ -278,7 +287,7 @@ function FundsList({ section }: { section: string }) {
                     {f.paidFrom ? <div className="text-xs font-medium text-blue-700">Paid from: {f.paidFrom} (separate cheque)</div> : null}</TableCell>
                   <TableCell className="text-right">{f.employees}</TableCell>
                   <TableCell>{f.isActive ? "Yes" : "No"}</TableCell>
-                  <TableCell className="text-right"><Button variant="ghost" size="sm" onClick={() => setEditing(f)} aria-label={`Edit fund ${f.paymentCode}`}><Pencil className="h-4 w-4" /></Button></TableCell>
+                  <TableCell className="text-right">{!readOnly && <Button variant="ghost" size="sm" onClick={() => setEditing(f)} aria-label={`Edit fund ${f.paymentCode}`}><Pencil className="h-4 w-4" /></Button>}</TableCell>
                 </TableRow>
               ))}
               {rows.length === 0 && <TableRow><TableCell colSpan={8} className="text-center text-slate-500">{data?.length ? "No fund matches the search." : "No funds yet. Import the Accounts Section's department list or add a fund."}</TableCell></TableRow>}
@@ -302,7 +311,7 @@ type BankDraft = { id?: number; bankName: string; branchName: string; ifsc: stri
 const BANKS_URL = "/api/admin/payroll/banks";
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
-function BanksList({ section }: { section: string }) {
+function BanksList({ section, readOnly = false }: { section: string; readOnly?: boolean }) {
   const { toast } = useToast();
   const { data, isLoading } = useQuery<{ list: BankRow[]; notInList: BankNotInList[] }>({
     queryKey: [BANKS_URL, section],
@@ -344,6 +353,7 @@ function BanksList({ section }: { section: string }) {
       <p className="text-slate-600 dark:text-slate-400">
         Wage staff pick their bank and branch from this list in the employee forms, so each branch has one spelling. Changing a row here also corrects the staff who have it.
       </p>
+      {readOnly && <p className="text-xs text-slate-500">You can add a new branch; changes to the list are made by the section admin.</p>}
       <div className="flex justify-end">
         <Button size="sm" onClick={() => setDraft({ bankName: "", branchName: "", ifsc: "", isActive: true })}><Plus className="h-4 w-4 mr-2" /> Add bank branch</Button>
       </div>
@@ -365,8 +375,10 @@ function BanksList({ section }: { section: string }) {
                   <TableCell className="text-right">{b.employees}</TableCell>
                   <TableCell><Badge variant={b.isActive ? "default" : "secondary"}>{b.isActive ? "Active" : "Inactive"}</Badge></TableCell>
                   <TableCell className="text-right">
-                    <Button variant="ghost" size="sm" aria-label={`Edit ${b.bankName} ${b.branchName}`}
-                      onClick={() => setDraft({ id: b.id, bankName: b.bankName, branchName: b.branchName, ifsc: b.ifsc || "", isActive: b.isActive })}><Pencil className="h-4 w-4" /></Button>
+                    {!readOnly && (
+                      <Button variant="ghost" size="sm" aria-label={`Edit ${b.bankName} ${b.branchName}`}
+                        onClick={() => setDraft({ id: b.id, bankName: b.bankName, branchName: b.branchName, ifsc: b.ifsc || "", isActive: b.isActive })}><Pencil className="h-4 w-4" /></Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -401,15 +413,19 @@ function BanksList({ section }: { section: string }) {
                       <TableCell className="text-right">{n.employees}{n.rollLines ? <div className="text-[11px] text-slate-500 whitespace-nowrap">{n.rollLines} on rolls</div> : null}</TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-2 min-w-[28rem]">
-                          <Select value={target[key] || ""} onValueChange={(v) => setTarget((t) => ({ ...t, [key]: v }))}>
-                            <SelectTrigger className="w-64" aria-label="Correct to"><SelectValue placeholder="Correct to…" /></SelectTrigger>
-                            <SelectContent>
-                              {active.map((b) => <SelectItem key={b.id} value={String(b.id)}>{label(b)}</SelectItem>)}
-                            </SelectContent>
-                          </Select>
-                          <Button size="sm" disabled={!target[key] || busyKey === key} onClick={() => correct(n)}>
-                            {busyKey === key && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Correct
-                          </Button>
+                          {!readOnly && (
+                            <Select value={target[key] || ""} onValueChange={(v) => { if (!v) return; setTarget((t) => ({ ...t, [key]: v })); }}>
+                              <SelectTrigger className="w-64" aria-label="Correct to"><SelectValue placeholder="Correct to…" /></SelectTrigger>
+                              <SelectContent>
+                                {active.map((b) => <SelectItem key={b.id} value={String(b.id)}>{label(b)}</SelectItem>)}
+                              </SelectContent>
+                            </Select>
+                          )}
+                          {!readOnly && (
+                            <Button size="sm" disabled={!target[key] || busyKey === key} onClick={() => correct(n)}>
+                              {busyKey === key && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Correct
+                            </Button>
+                          )}
                           <Button variant="outline" size="sm"
                             onClick={() => setDraft({ bankName: n.bankName, branchName: n.branchName, ifsc: (n.ifsc || "").split(",")[0].trim().toUpperCase(), isActive: true })}>Add to list</Button>
                         </div>
@@ -427,12 +443,131 @@ function BanksList({ section }: { section: string }) {
   );
 }
 
+// ── Dealing assistants (which assistant handles which department) ───────────
+
+type AssistantsData = {
+  me: { isAssistant: boolean; departmentIds: number[] | null };
+  assistants: Array<{ id: number; name: string; departments: number }>;
+  departments: Array<{ departmentId: number; name: string; staff: number; adminId: number | null; updatedBy: string | null; updatedAt: string | null }>;
+};
+const ASSISTANTS_URL = "/api/admin/payroll/assistants";
+const SECTION_ADMIN = "__admin__";
+
+function AssistantsTab({ section }: { section: string }) {
+  const { toast } = useToast();
+  const { data, isLoading } = useQuery<AssistantsData>({
+    queryKey: [ASSISTANTS_URL, section],
+    queryFn: async () => (await apiRequest("GET", `${ASSISTANTS_URL}?${sectionQuery(section)}`)).json(),
+  });
+  const [search, setSearch] = useState("");
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [giveTo, setGiveTo] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const readOnly = !!data?.me?.isAssistant;
+  const assistants = data?.assistants || [];
+  const departments = data?.departments || [];
+  const nameOf = (id: number | null) => assistants.find((a) => a.id === id)?.name;
+  const q = search.trim().toLowerCase();
+  const rows = departments.filter((d) => (!q || d.name.toLowerCase().includes(q)) && (!unassignedOnly || d.adminId == null));
+
+  const save = async (departmentIds: number[], adminId: number | null) => {
+    if (departmentIds.length === 0) return;
+    setBusy(true);
+    try {
+      await apiRequest("PUT", ASSISTANTS_URL, { section, departmentIds, adminId });
+      queryClient.invalidateQueries({ queryKey: [ASSISTANTS_URL] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/payroll/month"] });
+      toast({ title: "Saved", description: `${departmentIds.length} department(s) ${adminId == null ? "taken back to the section admin" : `given to ${nameOf(adminId) || "the assistant"}`}` });
+      setPicked(new Set());
+    } catch (e: any) { toast({ title: "Not saved", description: errMsg(e, "Not saved"), variant: "destructive" }); }
+    setBusy(false);
+  };
+  const toggle = (id: number, on: boolean) => setPicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const allShown = rows.length > 0 && rows.every((d) => picked.has(d.departmentId));
+
+  if (isLoading) return <div className="py-6 text-center"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></div>;
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="text-slate-600 dark:text-slate-400">
+        {readOnly
+          ? "These are the departments given to you. You make, edit and finalise their rolls."
+          : "Give each department to a dealing assistant, who then makes and finalises its rolls. Departments not given stay with the section admin."}
+      </p>
+      {!readOnly && assistants.length === 0 && (
+        <p className="rounded-md border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200 px-3 py-2 text-xs">
+          No dealing assistants yet. The Super Admin adds them in Users (role Section → Dealing Assistant).
+        </p>
+      )}
+      {!readOnly && assistants.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {assistants.map((a) => <Badge key={a.id} variant="secondary">{a.name} — {a.departments} department{a.departments === 1 ? "" : "s"}</Badge>)}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input className="w-56" placeholder="Search department" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search departments" />
+        {!readOnly && (
+          <>
+            <label className="flex items-center gap-2"><Checkbox checked={unassignedOnly} onCheckedChange={(v) => setUnassignedOnly(v === true)} /> Not assigned only</label>
+            <div className="ml-auto flex items-center gap-2">
+              <span className="text-xs text-slate-500">{picked.size} selected</span>
+              <Select value={giveTo} onValueChange={(v) => { if (!v) return; setGiveTo(v); }}>
+                <SelectTrigger className="w-48" aria-label="Give to"><SelectValue placeholder="Give to…" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={SECTION_ADMIN}>— Section admin —</SelectItem>
+                  {assistants.map((a) => <SelectItem key={a.id} value={String(a.id)}>{a.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Button size="sm" disabled={busy || picked.size === 0 || !giveTo} onClick={() => save([...picked], giveTo === SECTION_ADMIN ? null : Number(giveTo))}>
+                {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Assign
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+      <div className="max-h-[50vh] overflow-auto border rounded-md">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {!readOnly && <TableHead className="w-8"><Checkbox checked={allShown} onCheckedChange={(v) => setPicked((s) => { const n = new Set(s); rows.forEach((d) => (v === true ? n.add(d.departmentId) : n.delete(d.departmentId))); return n; })} aria-label="Select all shown" /></TableHead>}
+              <TableHead>Department</TableHead><TableHead className="text-right">Staff</TableHead>{!readOnly && <TableHead>Assistant</TableHead>}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((d) => (
+              <TableRow key={d.departmentId}>
+                {!readOnly && <TableCell><Checkbox checked={picked.has(d.departmentId)} onCheckedChange={(v) => toggle(d.departmentId, v === true)} aria-label={`Select ${d.name}`} /></TableCell>}
+                <TableCell>{d.name}</TableCell>
+                <TableCell className="text-right">{d.staff}</TableCell>
+                {!readOnly && (
+                  <TableCell>
+                    <Select value={d.adminId == null ? SECTION_ADMIN : String(d.adminId)} disabled={busy}
+                      onValueChange={(v) => { if (!v) return; save([d.departmentId], v === SECTION_ADMIN ? null : Number(v)); }}>
+                      <SelectTrigger className="w-56" aria-label={`Assistant for ${d.name}`}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={SECTION_ADMIN}>— Section admin —</SelectItem>
+                        {assistants.map((a) => <SelectItem key={a.id} value={String(a.id)}>{a.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </TableCell>
+                )}
+              </TableRow>
+            ))}
+            {rows.length === 0 && <TableRow><TableCell colSpan={4} className="text-center text-slate-500">{departments.length ? "No department matches." : "No departments."}</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
 // ── Recovery heads (what an "Other Deduction" on a roll line is for) ─────────
 
 type RecoveryHeadRow = { id: number; name: string; isActive: boolean; used: number; updatedBy: string | null; updatedAt: string | null };
 const RECOVERY_URL = "/api/admin/payroll/recovery-heads";
 
-function RecoveryHeadsList({ section }: { section: string }) {
+function RecoveryHeadsList({ section, readOnly = false }: { section: string; readOnly?: boolean }) {
   const { toast } = useToast();
   const { data, isLoading } = useQuery<RecoveryHeadRow[]>({
     queryKey: [RECOVERY_URL, section],
@@ -453,9 +588,11 @@ function RecoveryHeadsList({ section }: { section: string }) {
       <p className="text-slate-600 dark:text-slate-400">
         Heads are never deleted; switch one off to stop using it. Each head is credited / paid separately in Deduction payments.
       </p>
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => setDialog({ name: "" })}><Plus className="h-4 w-4 mr-2" /> Add recovery head</Button>
-      </div>
+      {readOnly ? <p className="text-xs text-slate-500">Only the section admin can change this; you can see it.</p> : (
+        <div className="flex justify-end">
+          <Button size="sm" onClick={() => setDialog({ name: "" })}><Plus className="h-4 w-4 mr-2" /> Add recovery head</Button>
+        </div>
+      )}
       {isLoading ? <div className="py-6 text-center"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></div> : (
         <div className="max-h-[50vh] overflow-auto border rounded-md">
           <Table>
@@ -467,8 +604,8 @@ function RecoveryHeadsList({ section }: { section: string }) {
                 <TableRow key={h.id} className={h.isActive ? undefined : "opacity-60"}>
                   <TableCell>{h.name}</TableCell>
                   <TableCell className="text-right">{h.used}</TableCell>
-                  <TableCell><Switch checked={h.isActive} disabled={busyId === h.id} onCheckedChange={(v) => toggle(h, v)} aria-label={`Active: ${h.name}`} /></TableCell>
-                  <TableCell className="text-right"><Button variant="ghost" size="sm" onClick={() => setDialog({ id: h.id, name: h.name })} aria-label={`Rename ${h.name}`}><Pencil className="h-4 w-4" /></Button></TableCell>
+                  <TableCell>{readOnly ? (h.isActive ? "Yes" : "No") : <Switch checked={h.isActive} disabled={busyId === h.id} onCheckedChange={(v) => toggle(h, v)} aria-label={`Active: ${h.name}`} />}</TableCell>
+                  <TableCell className="text-right">{!readOnly && <Button variant="ghost" size="sm" onClick={() => setDialog({ id: h.id, name: h.name })} aria-label={`Rename ${h.name}`}><Pencil className="h-4 w-4" /></Button>}</TableCell>
                 </TableRow>
               ))}
               {(data || []).length === 0 && <TableRow><TableCell colSpan={4} className="text-center text-slate-500">No recovery heads yet. Add one to use Other Deduction on a roll.</TableCell></TableRow>}

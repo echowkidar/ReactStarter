@@ -64,7 +64,8 @@ const ProtectedAdminRoute: React.FC<ProtectedAdminRouteProps> = ({
               email: data.admin.email,
               name: data.admin.name,
               role: data.admin.role === "salary" ? "salary" : "superadmin",
-              userCode: data.admin.userCode
+              userCode: data.admin.userCode,
+              sectionRole: data.admin.sectionRole ?? null
             }));
           }
 

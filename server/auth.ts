@@ -117,7 +117,7 @@ export async function sessionAdmin(req: Request): Promise<any | null> {
   if ((req as any).adminUser) return (req as any).adminUser;
   const id = req.session?.adminId;
   if (!id) return null;
-  const admin = (await db.execute(sql`SELECT id, email, password, role, user_code AS "userCode", name
+  const admin = (await db.execute(sql`SELECT id, email, password, role, user_code AS "userCode", section_role AS "sectionRole", name
     FROM admins WHERE id = ${id}`)).rows[0] as any;
   if (!admin || passwordFingerprint(admin.password) !== req.session.adminPwFp) {
     delete req.session.adminId;

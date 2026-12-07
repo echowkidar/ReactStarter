@@ -38,6 +38,18 @@ export function sectionOfAdmin(userCode: string | null | undefined): SectionKey 
   return "salary";
 }
 
+/** The user code of a fund section's logins (admin and dealing assistants) */
+export function sectionLoginCode(section: SectionKey): string {
+  return section === "accounts" ? "ACC" : section === "bill" ? "BIL" : section === "students" ? "STU" : "";
+}
+
+/** A section login's role in its section: the admin (default) or a dealing assistant */
+export type SectionRole = "admin" | "assistant";
+export function sectionRoleOf(a: { role?: string | null; userCode?: string | null; sectionRole?: string | null } | null | undefined): SectionRole | null {
+  if (!a || !["salary", "salary_admin"].includes(String(a.role)) || !isSectionLoginCode(a.userCode)) return null;
+  return a.sectionRole === "assistant" ? "assistant" : "admin";
+}
+
 export function isSectionLoginCode(userCode: string | null | undefined): boolean {
   return sectionOfAdmin(userCode) !== "salary";
 }

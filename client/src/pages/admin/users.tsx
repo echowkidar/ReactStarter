@@ -64,6 +64,7 @@ interface User {
   departmentId?: number | null;
   departmentName?: string | null;
   userCode?: string | null;
+  sectionRole?: "admin" | "assistant" | null;
 }
 
 // Form schema for creating/editing users
@@ -76,6 +77,8 @@ const userFormSchema = z.object({
   // "section" is only a form choice: it is saved as a Salary login with code ACC / BIL / STU
   role: z.enum(["superadmin", "salary", "section", "department"]),
   userCode: z.string().optional().nullable(),
+  // Section login only: "admin" (default) or "assistant" (Dealing Assistant)
+  sectionRole: z.enum(["admin", "assistant"]).optional().nullable(),
   departmentId: z.number({ coerce: true }).optional().nullable(),
 }).refine((data) => {
   if (data.role === "section") return ["ACC", "BIL", "STU"].includes(String(data.userCode || ""));
@@ -275,6 +278,7 @@ export default function AdminUsers() {
         // A Salary login with code ACC / BIL / STU is shown as a Section login
         role: user.role === "salary" && isSectionLoginCode(user.userCode) ? "section" : user.role,
         userCode: user.userCode ?? "",
+        sectionRole: user.sectionRole === "assistant" ? "assistant" : "admin",
         departmentId: targetDepartmentId, // Set the ID found from the departments list
       });
     } else {
@@ -285,6 +289,7 @@ export default function AdminUsers() {
         email: "",
         password: "",
         role: "department",
+        sectionRole: "admin",
         departmentId: null,
       });
     }
@@ -333,7 +338,11 @@ export default function AdminUsers() {
         method: method,
         headers: { "Content-Type": "application/json" },
         // A Section login is stored as role "salary" with its section code
-        body: JSON.stringify({ ...data, role: data.role === "section" ? "salary" : data.role }),
+        body: JSON.stringify({
+          ...data,
+          role: data.role === "section" ? "salary" : data.role,
+          sectionRole: data.role === "section" && data.sectionRole === "assistant" ? "assistant" : null,
+        }),
       });
 
       let responseData;
@@ -480,13 +489,13 @@ export default function AdminUsers() {
     (user.departmentName && user.departmentName.toLowerCase().includes(searchTerm.toLowerCase()))
   ) || [];
 
-  const getRoleBadge = (role: string, userCode?: string | null) => {
+  const getRoleBadge = (role: string, userCode?: string | null, sectionRole?: string | null) => {
     switch (role) {
       case "superadmin":
         return <Badge className="bg-rose-100 text-rose-700">Super Admin</Badge>;
       case "salary":
         if (isSectionLoginCode(userCode)) {
-          return <Badge className="bg-teal-100 text-teal-700">{sectionLabel(sectionOfAdmin(userCode))}</Badge>;
+          return <Badge className="bg-teal-100 text-teal-700">{sectionLabel(sectionOfAdmin(userCode))}{sectionRole === "assistant" ? " — Dealing Assistant" : ""}</Badge>;
         }
         return <Badge className="bg-emerald-100 text-emerald-700">Salary Admin</Badge>;
       case "department":
@@ -583,7 +592,7 @@ export default function AdminUsers() {
                           <TableRow key={user.id}>
                             <TableCell>{user.name}</TableCell>
                             <TableCell>{user.email}</TableCell>
-                            <TableCell>{getRoleBadge(user.role, user.userCode)}</TableCell>
+                            <TableCell>{getRoleBadge(user.role, user.userCode, user.sectionRole)}</TableCell>
                             <TableCell>
                               <div>
                                 <div>{user.departmentName || "-"}</div>
@@ -785,6 +794,31 @@ export default function AdminUsers() {
                           </SelectContent>
                         </Select>
                         <p className="text-xs text-muted-foreground">Sees only its Revolving Funds or Other Similar Funds employees and reports.</p>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+
+                {form.watch("role") === "section" && (
+                  <FormField
+                    control={form.control}
+                    name="sectionRole"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Section role</FormLabel>
+                        <Select onValueChange={(v) => { if (!v) return; field.onChange(v); }} value={field.value === "assistant" ? "assistant" : "admin"}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select section role" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="admin">Section Admin</SelectItem>
+                            <SelectItem value="assistant">Dealing Assistant</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">A Dealing Assistant works only on the departments the section admin gives; settings, passing, cheques and release stay with the section admin.</p>
                         <FormMessage />
                       </FormItem>
                     )}

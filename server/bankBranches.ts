@@ -10,7 +10,7 @@ import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { sessionAdmin, sessionDepartmentId } from "./auth";
-import { actor } from "./wagePayroll";
+import { actor, adminOnly } from "./wagePayroll";
 import { IFSC_RE } from "../shared/wagePayroll";
 
 /** Same normalising as the cheque grouping: spaces collapsed, upper case */
@@ -165,6 +165,8 @@ export function registerBankBranchRoutes(app: Express) {
     const v = cleanRow(req.body);
     if (typeof v === "string") return res.status(400).json({ message: v });
     const id = Number(req.body?.id) || 0;
+    // a dealing assistant may add a new branch (for a new employee) but not change or switch off one in the list
+    if (who.isAssistant && (id || !v.isActive)) return res.status(403).json({ message: "Changing a bank branch in the list is done by the section admin. A dealing assistant can only add a new one." });
     const clash = await db.execute(sql`
       SELECT id FROM bank_branches WHERE UPPER(bank_name) = ${v.bankName} AND UPPER(branch_name) = ${v.branchName} AND id <> ${id}`);
     if (clash.rows.length) return res.status(400).json({ message: "This bank and branch is already in the list." });
@@ -205,7 +207,8 @@ export function registerBankBranchRoutes(app: Express) {
 
   // Correct one wrong spelling (as found on employees) to a row of the list
   app.post(`${base}/correct`, wrap(async (req, res) => {
-    if (!(await actor(req, res, req.body?.section))) return;
+    const who = await actor(req, res, req.body?.section);
+    if (!who || !adminOnly(who, res, "Correcting bank spellings")) return;
     const toId = Number(req.body?.toId) || 0;
     const to = (await db.execute(sql`SELECT * FROM bank_branches WHERE id = ${toId}`)).rows[0] as any;
     if (!to) return res.status(400).json({ message: "Choose the bank and branch to correct to." });

@@ -1156,6 +1156,20 @@ export async function runMigrations() {
         );
       `);
       await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_wage_remittances ON wage_remittances (section, year, month, batch, account, head)`);
+      // Section logins (ACC / BIL / STU): NULL = the section admin, 'assistant' = a dealing assistant of the section
+      await db.execute(sql`ALTER TABLE admins ADD COLUMN IF NOT EXISTS section_role TEXT`);
+      // Which dealing assistant of a section works on a department (one per department per section)
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS section_dept_assistants (
+          id SERIAL PRIMARY KEY,
+          section TEXT NOT NULL,
+          department_id INTEGER NOT NULL,
+          admin_id INTEGER NOT NULL,
+          updated_by TEXT,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_section_dept_assistants ON section_dept_assistants (section, department_id)`);
       // Bank branches list (letter-EPID staff pick bank + branch from it; IFSC kept here)
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS bank_branches (

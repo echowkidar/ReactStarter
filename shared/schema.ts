@@ -306,6 +306,7 @@ export const admins = pgTable("admins", {
   password: text("password").notNull(), // In production, hash this!
   role: text("role").notNull(), // 'super' or 'salary'
   userCode: text("user_code"), // Added for salary admin, 3 uppercase letters
+  sectionRole: text("section_role"), // section logins (ACC/BIL/STU): null = section admin, 'assistant' = dealing assistant
   name: text("name"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

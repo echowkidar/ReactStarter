@@ -51,7 +51,7 @@ import { employeeKindError, isLetterEpid } from "../shared/employeeKind";
 import { normalizePayrollFields } from "../shared/wagePayroll";
 import { applyBankList } from "./bankBranches";
 import { applyDepartmentEditRules } from "./departmentEditRules";
-import { codesForUserCode } from "../shared/sections";
+import { codesForUserCode, isSectionLoginCode, sectionRoleOf } from "../shared/sections";
 import { isFundReportOpen, fundReportMonth, fundStaffCount, fundSupplementaryAllowed as fundSupplementaryAllowedFor, useUpFundSupplementary } from "./fundReports";
 
 // Helper: Check if employee's current-month attendance BLOCKS transfer.
@@ -478,6 +478,7 @@ export async function registerRoutes(app: Express) {
         adminType: adminType,
         adminName: admin.name || "Admin",
         userCode: admin.userCode,
+        sectionRole: sectionRoleOf(admin),
         sessionToken: sessionToken,
         message: "Admin logged in successfully"
       });
@@ -494,7 +495,7 @@ export async function registerRoutes(app: Express) {
       const admin = await sessionAdmin(req);
       const departmentId = await sessionDepartmentId(req);
       res.json({
-        admin: admin ? { id: admin.id, email: admin.email, name: admin.name, role: admin.role, userCode: admin.userCode } : null,
+        admin: admin ? { id: admin.id, email: admin.email, name: admin.name, role: admin.role, userCode: admin.userCode, sectionRole: sectionRoleOf(admin) } : null,
         departmentId,
         staff: departmentId ? sessionStaff(req) : null,
       });
@@ -541,7 +542,8 @@ export async function registerRoutes(app: Express) {
           email: admin.email,
           name: admin.name || "Admin",
           role: adminType,
-          userCode: admin.userCode
+          userCode: admin.userCode,
+          sectionRole: sectionRoleOf(admin)
         }
       });
     } catch (error) {
@@ -2255,6 +2257,7 @@ export async function registerRoutes(app: Express) {
         email: admin.email,
         role: admin.role,
         userCode: admin.userCode,
+        sectionRole: sectionRoleOf(admin),
         departmentId: null,
         departmentName: null
       }));
@@ -2426,7 +2429,9 @@ export async function registerRoutes(app: Express) {
           email,
           password,
           role,
-          userCode: finalUserCode
+          userCode: finalUserCode,
+          // a section login (ACC / BIL / STU) is the section admin unless made a dealing assistant
+          sectionRole: role === "salary" && isSectionLoginCode(finalUserCode) && req.body?.sectionRole === "assistant" ? "assistant" : null,
         });
 
         return res.status(201).json({
@@ -2435,6 +2440,7 @@ export async function registerRoutes(app: Express) {
           email: newAdmin.email,
           role: newAdmin.role,
           userCode: newAdmin.userCode,
+          sectionRole: sectionRoleOf(newAdmin),
           departmentId: null,
           departmentName: null
         });
@@ -2465,6 +2471,11 @@ export async function registerRoutes(app: Express) {
           }
           updates.userCode = userCode;
         }
+        // section admin / dealing assistant (only a section login has one)
+        const codeNow = role === 'salary'
+          ? (userCode || ((await db.execute(sql`SELECT user_code FROM admins WHERE id = ${userId}`)).rows[0] as any)?.user_code)
+          : null;
+        updates.sectionRole = role === 'salary' && isSectionLoginCode(codeNow) && req.body?.sectionRole === 'assistant' ? 'assistant' : null;
 
         const updatedAdmin = await storage.updateAdmin(userId, updates);
         // Own password changed: keep this login (other logins of this admin end)
@@ -2477,6 +2488,7 @@ export async function registerRoutes(app: Express) {
           email: updatedAdmin.email,
           role: updatedAdmin.role,
           userCode: updatedAdmin.userCode,
+          sectionRole: sectionRoleOf(updatedAdmin),
           departmentId: null,
           departmentName: null
         });

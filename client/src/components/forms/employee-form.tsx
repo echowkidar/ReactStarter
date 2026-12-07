@@ -24,6 +24,56 @@ import { WAGE_CATEGORIES, WAGE_CATEGORY_LABELS, categoryFromDesignation } from "
 import designationsData from "@/lib/designations.json";
 import salaryAssistantsData from "@/lib/salary-assistants.json";
 import { getCurrentDepartment } from "@/lib/auth";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import { getAdminAccess, getAdminSection, isSectionLogin } from "@/lib/admin-access";
+
+/** Tiny dialog: add a bank branch that is missing from the list (PUT /api/admin/payroll/banks, no id = new) */
+function AddBranchDialog({ bankName, onClose, onAdded }: { bankName: string; onClose: () => void; onAdded: (bank: string, branch: string, ifsc: string) => void }) {
+  const { toast } = useToast();
+  const [bank, setBank] = useState(bankName);
+  const [branch, setBranch] = useState("");
+  const [ifsc, setIfsc] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await apiRequest("PUT", "/api/admin/payroll/banks", {
+        section: getAdminSection(), bankName: bank.trim(), branchName: branch.trim(), ifsc: ifsc.trim(), isActive: true,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["/api/bank-branches"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/payroll/banks"] });
+      toast({ title: "Branch added" });
+      // the server keeps names in capitals with single spaces
+      const norm = (t: string) => t.replace(/\s+/g, " ").trim().toUpperCase();
+      onAdded(norm(bank), norm(branch), ifsc.replace(/\s+/g, "").toUpperCase());
+      onClose();
+    } catch (e: any) {
+      let msg = String(e?.message || "Not added");
+      const m = msg.match(/\{.*\}/s);
+      if (m) { try { msg = JSON.parse(m[0]).message || msg; } catch { /* keep */ } }
+      toast({ title: "Not added", description: msg, variant: "destructive" });
+    }
+    setBusy(false);
+  };
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader><DialogTitle>Add new branch</DialogTitle></DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div><label className="block mb-1">Bank name</label><Input value={bank} maxLength={100} onChange={(e) => setBank(e.target.value)} /></div>
+          <div><label className="block mb-1">Branch name</label><Input value={branch} maxLength={100} onChange={(e) => setBranch(e.target.value)} /></div>
+          <div><label className="block mb-1">IFSC (optional)</label><Input value={ifsc} maxLength={11} className="uppercase" onChange={(e) => setIfsc(e.target.value.toUpperCase())} /></div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+            <Button type="button" disabled={busy || !bank.trim() || !branch.trim()} onClick={save}>{busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Add</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 // Prepare options for searchable selects
 const designationOptions: ComboboxOption[] = designationsData.map((d: string) => ({ value: d, label: d }));
@@ -168,11 +218,15 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
   const branchesOfBank = bankList.filter((b) => b.bankName === bankSel);
   const branchSel = branchesOfBank.find((b) => normB(b.branchName) === normB(value.bankBranch))?.branchName ?? value.bankBranch.trim();
   const notInList = !!(bankSel || branchSel) && !branchesOfBank.some((b) => b.branchName === branchSel);
+  // Section logins (also dealing assistants) and Super Admin may add a branch missing from the list
+  const [addBranchOpen, setAddBranchOpen] = useState(false);
+  const canAddBranch = isSectionLogin() || getAdminAccess().isSuperAdmin;
   const digits = (s: string, n: number) => s.replace(/\D/g, "").slice(0, n);
   const inputCls = "bg-white dark:bg-slate-800";
   const errCls = "text-red-500 dark:text-red-400 text-xs mt-1";
   return (
     <div className="bg-slate-50 dark:bg-slate-900 p-4 rounded-lg" data-testid="wage-payroll-block">
+      {addBranchOpen && <AddBranchDialog bankName={bankSel} onClose={() => setAddBranchOpen(false)} onAdded={(b, br, i) => onChange({ bankName: b, bankBranch: br, ifsc: i })} />}
       <h3 className="text-md font-medium mb-4 text-slate-700 dark:text-slate-200 border-b dark:border-slate-700 pb-2">Wages payroll</h3>
       {note && <p className="text-xs text-slate-500 mb-3" data-testid="wage-payroll-note">{note}</p>}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -295,6 +349,9 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
                   </SelectContent>
                 </Select>
                 {notInList && <p className={errCls}>Not in the bank list — choose the bank and branch again.</p>}
+                {canAddBranch && !lk("bankBranch") && (
+                  <button type="button" className="mt-1 text-xs text-blue-700 underline" data-testid="link-add-branch" onClick={() => setAddBranchOpen(true)}>Add new branch</button>
+                )}
               </div>
               <div>
                 <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">IFSC</label>

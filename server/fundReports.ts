@@ -76,8 +76,9 @@ export async function useUpFundSupplementary(departmentId: number): Promise<void
 
 const isSuperAdmin = (a: any) =>
   !!a && ["super", "super_admin", "superadmin"].includes(a.role) && String(a.userCode ?? "").toUpperCase() !== "VEW";
+// the section admin (a dealing assistant of the section may not open / close the report or give a permit)
 const isSectionAdmin = (a: any) =>
-  !!a && ["salary", "salary_admin"].includes(a.role) && isSectionLoginCode(a.userCode);
+  !!a && ["salary", "salary_admin"].includes(a.role) && isSectionLoginCode(a.userCode) && a.sectionRole !== "assistant";
 
 const wrap = (fn: (req: Request, res: Response) => Promise<any>) => (req: Request, res: Response) =>
   fn(req, res).catch((e) => {

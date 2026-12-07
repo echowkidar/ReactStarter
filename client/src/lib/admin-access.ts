@@ -129,6 +129,16 @@ export function getAdminSection(): SectionKey {
   return "salary";
 }
 
+/** True when the logged-in admin is a section login whose role is "Dealing Assistant" */
+export function isSectionAssistant(): boolean {
+  if (!isSectionLogin()) return false;
+  try { return JSON.parse(localStorage.getItem("admin") || "{}").sectionRole === "assistant"; } catch { return false; }
+}
+
+export function useIsSectionAssistant(): boolean {
+  return isSectionAssistant();
+}
+
 export function setAdminSectionView(key: SectionKey) {
   try { localStorage.setItem("adminSectionView", key); } catch { /* ignore */ }
   window.dispatchEvent(new Event(SECTION_EVENT));

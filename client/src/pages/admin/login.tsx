@@ -102,7 +102,8 @@ export default function AdminLogin() {
         email: data.email,
         name: responseData.adminName || "Admin",
         role: responseData.adminType === "salary" ? "salary" : "superadmin",
-        userCode: responseData.userCode
+        userCode: responseData.userCode,
+        sectionRole: responseData.sectionRole ?? responseData.admin?.sectionRole ?? null
       }));
 
       toast({

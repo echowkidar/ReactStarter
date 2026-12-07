@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/use-toast";
 import { AlertTriangle, ArrowLeft, Banknote, BookOpenCheck, ChevronDown, ChevronRight, Download, FileSpreadsheet, FileText, FileUp, Info, Landmark, Loader2, Pause, Pencil, Printer, ReceiptText, RefreshCw, Scale, Search, Settings, ShieldCheck, X } from "lucide-react";
-import { getAdminAccess, useAdminSection } from "@/lib/admin-access";
+import { getAdminAccess, useAdminSection, useIsSectionAssistant } from "@/lib/admin-access";
 import { sectionLabel, fundWorkMonth } from "@shared/sections";
 import { calculateLine, WAGE_CATEGORY_LABELS, type StatutorySet, type WageCategory } from "@shared/wagePayroll";
 import { PayrollSettingsDialog, sectionQuery } from "@/components/admin/payroll-settings";
@@ -61,6 +61,7 @@ type MonthDept = {
   // staff held from the main roll, paid later in the month (usually none)
   supplementary?: Array<{ id: number; status: "draft" | "finalised" | "passed"; totals: Totals | null; pageNo: string | null; payBatch?: number | null }>;
   paper?: { id: number; scan: boolean } | null;
+  assistant?: { id: number; name: string } | null;
   online?: boolean;
   disabled?: Array<{ epid: string; name: string; wef: string | null }>;
   // no roll yet, attendance received: estimated gross + employer EPF/ESI (EPF counted for everyone)
@@ -221,10 +222,13 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   const [batch, setBatch] = useState<number | null>(null);
   const [filesAll, setFilesAll] = useState(false);
   useEffect(() => { setBatch(null); setFilesAll(false); }, [ym.month, ym.year]);
-  const { data, isLoading } = useQuery<{ departments: MonthDept[]; revenueStamp?: RevenueStampState; remittance?: { items: number; entered: number; closed: boolean } }>({
+  const { data, isLoading } = useQuery<{ departments: MonthDept[]; me?: { isAssistant: boolean; departmentIds: number[] | null }; revenueStamp?: RevenueStampState; remittance?: { items: number; entered: number; closed: boolean } }>({
     queryKey: key,
     queryFn: async () => (await apiRequest("GET", `${API}/month?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
   });
+  // A dealing assistant sees the same page, but the admin-only actions are hidden
+  const loginAssistant = useIsSectionAssistant();
+  const isAssistant = data?.me ? data.me.isAssistant : loginAssistant;
   const allDepts = data?.departments || [];
   // Search: departments / funds / Payment Codes on this page, and employees (EPID or name) from the server
   const [search, setSearch] = useState("");
@@ -324,7 +328,12 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
             <SelectContent>{years.map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}</SelectContent>
           </Select>
         </div>
-        <RevenueStampControl section={section} ym={ym} stamp={data?.revenueStamp} />
+        {isAssistant && (
+          <Badge variant="outline" className="bg-teal-100 text-teal-800 border-teal-200">
+            Dealing Assistant — {(data?.me?.departmentIds?.length ?? allDepts.length)} department{(data?.me?.departmentIds?.length ?? allDepts.length) === 1 ? "" : "s"}
+          </Badge>
+        )}
+        <RevenueStampControl section={section} ym={ym} stamp={data?.revenueStamp} readOnly={isAssistant} />
         {data?.remittance?.closed ? (
           <Badge variant="outline" className="bg-green-100 text-green-800 border-green-200">Month closed — all paid</Badge>
         ) : (data?.remittance?.items || 0) > 0 ? (
@@ -362,7 +371,7 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
 
       {/* Month-end work first, so it is reached without scrolling past every department */}
       <MonthlyFiles section={section} ym={ym} onOpen={onOpen} batch={batch} setBatch={setBatch} filesAll={filesAll} setFilesAll={setFilesAll} />
-      <ChequesAndRelease section={section} ym={ym} batch={batch} setBatch={(n) => { setBatch(n); setFilesAll(false); }} />
+      <ChequesAndRelease section={section} ym={ym} batch={batch} setBatch={(n) => { setBatch(n); setFilesAll(false); }} readOnly={isAssistant} />
 
       <Card id="payroll-dept-list" className="scroll-mt-4">
         <CardContent className="p-3 space-y-2">
@@ -477,6 +486,7 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
                     ) : (
                       <div className="text-xs text-amber-700 dark:text-amber-400">Fund not set <span className="text-slate-500">— set the Payment Code in the employee record</span></div>
                     )}
+                    <div className="text-xs text-slate-500">{d.assistant ? `Assistant: ${d.assistant.name}` : "Not assigned"}</div>
                     {d.roll && changesBy.has(d.roll.id) && (() => {
                       const ch = changesBy.get(d.roll!.id)!;
                       const open = openChanges.has(d.roll!.id);
@@ -560,7 +570,7 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
 
 // ── Revenue stamp switch of the section ──────────────────────────────────────
 
-function RevenueStampControl({ section, ym, stamp }: { section: string; ym: { month: number; year: number }; stamp?: RevenueStampState }) {
+function RevenueStampControl({ section, ym, stamp, readOnly = false }: { section: string; ym: { month: number; year: number }; stamp?: RevenueStampState; readOnly?: boolean }) {
   const { toast } = useToast();
   const [ask, setAsk] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
@@ -580,7 +590,7 @@ function RevenueStampControl({ section, ym, stamp }: { section: string; ym: { mo
   return (
     <>
       <div className="flex items-center gap-2 rounded-md border bg-white px-3 py-1.5">
-        <Switch checked={stamp.on} disabled={saving} onCheckedChange={(v) => setAsk(v)} aria-label="Revenue stamp" />
+        <Switch checked={stamp.on} disabled={saving || readOnly} onCheckedChange={(v) => { if (!readOnly) setAsk(v); }} aria-label="Revenue stamp" title={readOnly ? "Only the section admin can change this" : undefined} />
         <div className="leading-tight">
           <div className="text-sm font-medium">Revenue stamp {inr(stamp.amount)} (payment above {inr(stamp.above)})</div>
           <div className="text-[11px] text-slate-500">{stamp.on ? `On${since ? ` since ${since}` : ""}${stamp.by ? ` by ${stamp.by}` : ""}` : "Off"}</div>
@@ -849,7 +859,7 @@ function useChequeState(section: string, ym: { month: number; year: number }, ba
   return { ...q, key };
 }
 
-function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; ym: { month: number; year: number }; batch: number | null; setBatch: (n: number | null) => void }) {
+function ChequesAndRelease({ section, ym, batch, setBatch, readOnly = false }: { section: string; ym: { month: number; year: number }; batch: number | null; setBatch: (n: number | null) => void; readOnly?: boolean }) {
   const { toast } = useToast();
   const { data, isLoading, key } = useChequeState(section, ym, batch);
   const [busy, setBusy] = useState("");
@@ -896,13 +906,14 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
             <h2 className="font-semibold">Cheques &amp; pay slip release — {MONTHS[ym.month - 1]} {ym.year}</h2>
             <p className="text-xs text-slate-500">One cheque per bank branch and paying account (AMU Deposit account, or the account set on the fund, e.g. Development Fund). Enter each cheque's number and date; pay slips become visible to employees only after you release them.</p>
             <p className="text-xs text-slate-500">Rolls passed after a release go into the next batch with their own cheques and files; release it when its cheques are entered.</p>
+            {readOnly && <p className="text-xs text-slate-500">Only the section admin can change this; you can see it.</p>}
           </div>
           <div className="text-right space-y-1">
             {rel.released ? (
               <>
                 <Badge className="bg-green-100 text-green-800">Batch {no} released</Badge>
                 <p className="text-xs text-slate-500">Batch {no} released on {rel.releasedAt ? new Date(rel.releasedAt).toLocaleString("en-IN") : ""} by {rel.releasedBy}</p>
-                {data.canWithdraw && (
+                {data.canWithdraw && !readOnly && (
                   <Button size="sm" variant="outline" disabled={!!busy} onClick={() => release(false)}>
                     {busy === "release" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Withdraw batch {no}
                   </Button>
@@ -911,15 +922,15 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
             ) : (
               <>
                 <Badge className="bg-amber-100 text-amber-800">Batch {no} not released</Badge>
-                <div>
+                {!readOnly && <div>
                   <Button size="sm" disabled={!!busy || !data.canRelease} onClick={() => release(true)}
                     title={data.canRelease ? "Make the pay slips of this batch visible to the employees"
                       : data.blockingDuplicates ? "An employee is on two passed rolls: fix it first"
                       : changed > 0 ? "Some cheque amounts changed: check and save those cheques again" : "Enter every cheque number and date first"}>
                     {busy === "release" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Release pay slips of batch {no}
                   </Button>
-                </div>
-                {!data.canRelease && data.blockingDuplicates && <p className="text-xs text-red-700">An employee is paid twice: see below</p>}
+                </div>}
+                {!readOnly && !data.canRelease && data.blockingDuplicates && <p className="text-xs text-red-700">An employee is paid twice: see below</p>}
                 {!data.canRelease && changed > 0 && <p className="text-xs text-amber-700">{changed} cheque amount(s) changed: check and Save again</p>}
                 {!data.canRelease && data.pendingCheques > 0 && <p className="text-xs text-amber-700">{data.pendingCheques} cheque(s) still to enter</p>}
               </>
@@ -948,12 +959,12 @@ function ChequesAndRelease({ section, ym, batch, setBatch }: { section: string; 
             </TableHeader>
             <TableBody>
               {data.groups.map((g) => (
-                <ChequeRow key={`${g.account || ""}|${g.branchKey}|${g.missingBank}`} g={g} busy={!g.missingBank && busy === `${g.account || ""}|${g.branchKey}`} onSave={save} dupEpids={dupEpids} />
+                <ChequeRow key={`${g.account || ""}|${g.branchKey}|${g.missingBank}`} g={g} busy={!g.missingBank && busy === `${g.account || ""}|${g.branchKey}`} onSave={save} dupEpids={dupEpids} readOnly={readOnly} />
               ))}
             </TableBody>
           </Table>
         </div>
-        <RemittanceBlock section={section} ym={ym} batch={data.batch} />
+        <RemittanceBlock section={section} ym={ym} batch={data.batch} readOnly={readOnly} />
       </CardContent>
     </Card>
   );
@@ -975,7 +986,7 @@ type RemitAccount = {
 };
 type RemitState = { batch: number; released: boolean; batches: { no: number; released: boolean }[]; items: number; entered: number; allEntered: boolean; accounts: RemitAccount[] };
 
-function RemittanceBlock({ section, ym, batch }: { section: string; ym: { month: number; year: number }; batch: number | null }) {
+function RemittanceBlock({ section, ym, batch, readOnly = false }: { section: string; ym: { month: number; year: number }; batch: number | null; readOnly?: boolean }) {
   const { toast } = useToast();
   const key = [`${API}/exports/remittances`, section, ym.month, ym.year, batch];
   const { data, isLoading } = useQuery<RemitState>({
@@ -1020,7 +1031,7 @@ function RemittanceBlock({ section, ym, batch }: { section: string; ym: { month:
               </TableHeader>
               <TableBody>
                 {a.items.map((it) => (
-                  <RemitRow key={it.head} item={it} busy={busy === `${a.account}|${it.head}`}
+                  <RemitRow key={it.head} item={it} readOnly={readOnly} busy={busy === `${a.account}|${it.head}`}
                     onSave={(p) => send(a, it, p, "Payment saved")} onClear={() => send(a, it, { clear: true }, "Entry cleared")} />
                 ))}
               </TableBody>
@@ -1043,7 +1054,7 @@ function RemittanceBlock({ section, ym, batch }: { section: string; ym: { month:
 
 const REMIT_MODES = [{ v: "cheque", t: "Cheque", ph: "Cheque No" }, { v: "online", t: "Online", ph: "UTR No" }, { v: "transfer", t: "Transfer", ph: "Voucher No" }];
 
-function RemitRow({ item, busy, onSave, onClear }: { item: RemitItem; busy: boolean; onSave: (p: Record<string, unknown>) => void; onClear: () => void }) {
+function RemitRow({ item, busy, onSave, onClear, readOnly = false }: { item: RemitItem; busy: boolean; onSave: (p: Record<string, unknown>) => void; onClear: () => void; readOnly?: boolean }) {
   const init = () => ({ mode: item.mode || item.defaultMode, no: item.refNo || "", date: item.refDate ? item.refDate.slice(0, 10) : "", challan: item.challanRef || "" });
   const [f, setF] = useState(init);
   useEffect(() => { setF(init()); }, [item.mode, item.refNo, item.refDate, item.challanRef]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1065,8 +1076,17 @@ function RemitRow({ item, busy, onSave, onClear }: { item: RemitItem; busy: bool
       </TableCell>
       <TableCell className="text-right tabular-nums">{num(item.employees)}</TableCell>
       <TableCell className="text-right tabular-nums">{inr(item.amount)}</TableCell>
+      {readOnly ? (
+        <>
+          <TableCell>{item.entered ? REMIT_MODES.find((m) => m.v === item.mode)?.t || item.mode : "—"}</TableCell>
+          <TableCell className="font-mono text-sm">{item.refNo || "—"}</TableCell>
+          <TableCell className="text-sm">{item.refDate ? dmy(item.refDate) : "—"}</TableCell>
+          <TableCell className="font-mono text-sm">{hasChallan ? item.challanRef || "—" : ""}</TableCell>
+          <TableCell />
+        </>
+      ) : (<>
       <TableCell>
-        <Select value={f.mode} onValueChange={(v) => setF((s) => ({ ...s, mode: v }))}>
+        <Select value={f.mode} onValueChange={(v) => { if (!v) return; setF((s) => ({ ...s, mode: v })); }}>
           <SelectTrigger className="h-8 w-28" aria-label={`Mode for ${item.label}`}><SelectValue /></SelectTrigger>
           <SelectContent>{REMIT_MODES.map((m) => <SelectItem key={m.v} value={m.v}>{m.t}</SelectItem>)}</SelectContent>
         </Select>
@@ -1085,6 +1105,7 @@ function RemitRow({ item, busy, onSave, onClear }: { item: RemitItem; busy: bool
           {item.entered && <button type="button" className="text-xs text-slate-500 hover:underline disabled:opacity-50" disabled={busy} onClick={onClear}>Clear</button>}
         </div>
       </TableCell>
+      </>)}
     </TableRow>
   );
 }
@@ -1124,7 +1145,7 @@ function DuplicatesBox({ list }: { list: DuplicateRow[] }) {
   );
 }
 
-function ChequeRow({ g, busy, onSave, dupEpids }: { g: ChequeGroupRow; busy: boolean; onSave: (g: ChequeGroupRow, no: string, date: string) => void; dupEpids: Set<string> }) {
+function ChequeRow({ g, busy, onSave, dupEpids, readOnly = false }: { g: ChequeGroupRow; busy: boolean; onSave: (g: ChequeGroupRow, no: string, date: string) => void; dupEpids: Set<string>; readOnly?: boolean }) {
   const [fundsOpen, setFundsOpen] = useState(false);
   const [openFund, setOpenFund] = useState<string | null>(null); // a Payment Code whose employees are listed ("*" = all)
   const shown = openFund == null ? [] : (g.people || []).filter((p) => openFund === "*" || p.paymentCode === openFund);
@@ -1187,13 +1208,14 @@ function ChequeRow({ g, busy, onSave, dupEpids }: { g: ChequeGroupRow; busy: boo
         )}
       </TableCell>
       <TableCell>
-        {!g.missingBank && <Input className="h-8 w-36" value={no} maxLength={20} placeholder="Cheque No." onChange={(e) => setNo(e.target.value.toUpperCase())} />}
+        {!g.missingBank && (readOnly ? <span className="font-mono text-sm">{g.chequeNo || "—"}</span> : <Input className="h-8 w-36" value={no} maxLength={20} placeholder="Cheque No." onChange={(e) => setNo(e.target.value.toUpperCase())} />)}
       </TableCell>
       <TableCell>
-        {!g.missingBank && <Input className="h-8 w-40" type="date" value={date} onChange={(e) => setDate(e.target.value)} />}
+        {!g.missingBank && (readOnly ? <span className="text-sm">{g.chequeDate ? dmy(g.chequeDate) : "—"}</span> : <Input className="h-8 w-40" type="date" value={date} onChange={(e) => setDate(e.target.value)} />)}
       </TableCell>
       <TableCell>
-        {!g.missingBank && (
+        {!g.missingBank && readOnly && g.chequeBy && <div className="text-[11px] text-slate-500">by {g.chequeBy}</div>}
+        {!g.missingBank && !readOnly && (
           <div className="space-y-1">
             <Button size="sm" variant={changed ? "default" : "outline"} disabled={busy || !no.trim() || !date || !changed} onClick={() => onSave(g, no.trim(), date)}>
               {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save
@@ -1287,6 +1309,7 @@ const longDate = (iso: string | null | undefined) => {
 
 function RollEditor({ id, section, onBack, onOpen }: { id: number; section: string; onBack: () => void; onOpen: (id: number) => void }) {
   const { toast } = useToast();
+  const isAssistant = useIsSectionAssistant();
   const url = `${API}/rolls/${id}`;
   const key = [url, section];
   const { data, isLoading, error, refetch } = useQuery<RollDetail>({
@@ -1406,9 +1429,11 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
         {roll.status === "passed" && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300">
             <span>Passed for payment on {longDate(roll.passed_on)}, Page No. {roll.page_no}</span>
-            <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => setPassEditOpen(true)}>
-              <Pencil className="h-3.5 w-3.5 mr-1" /> Edit Page No. / date
-            </Button>
+            {!isAssistant && (
+              <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => setPassEditOpen(true)}>
+                <Pencil className="h-3.5 w-3.5 mr-1" /> Edit Page No. / date
+              </Button>
+            )}
             {roll.slipsReleased
               ? <span className="text-xs text-slate-600 dark:text-slate-400">Pay slips of this month are released, so the roll is locked. To change it, withdraw the pay slips first.</span>
               : <span className="text-xs text-slate-600 dark:text-slate-400">Pay slips not released yet: the roll can still be reopened to change or rebuild it.</span>}
@@ -1471,14 +1496,17 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
               )}
             </>
           )}
-          {roll.status === "passed" && !roll.slipsReleased && (
+          {roll.status === "passed" && !roll.slipsReleased && !isAssistant && (
             <Button variant="outline" onClick={() => setReopenOpen(true)}>Reopen (back to draft)</Button>
           )}
           {roll.status === "finalised" && (
             <>
               <Button variant="outline" onClick={() => setReopenOpen(true)}>Reopen</Button>
-              <Button onClick={() => setPassOpen(true)}>Pass for payment</Button>
+              {!isAssistant && <Button onClick={() => setPassOpen(true)}>Pass for payment</Button>}
             </>
+          )}
+          {isAssistant && roll.status !== "draft" && (
+            <span className="text-xs text-slate-500">Passing{roll.status === "passed" ? " and reopening a passed roll are" : " is"} done by the section admin.</span>
           )}
           {roll.status !== "draft" && (
             <>
