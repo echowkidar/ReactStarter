@@ -1104,6 +1104,13 @@ export async function runMigrations() {
           to_jsonb((SELECT COALESCE(SUM(CASE WHEN x.er_epf_total > 0 THEN GREATEST(0, x.er_epf_total - x.er_eps - x.er_epf - x.er_edli)
                                    ELSE x.er_admin END), 0) FROM wage_roll_lines x WHERE x.roll_id = w.id)))
         WHERE w.id IN (SELECT DISTINCT roll_id FROM fixed)`); // the sum uses the new values (the CTE's update is not visible here)
+      // Rolls not yet released whose payment head is blank or only the code: the fund's head name
+      await db.execute(sql`
+        UPDATE wage_rolls w SET head_name = f.head_name
+        FROM revolving_funds f
+        WHERE UPPER(f.payment_code) = UPPER(w.payment_code) AND w.released_at IS NULL
+          AND COALESCE(TRIM(f.head_name), '') <> '' AND UPPER(TRIM(f.head_name)) <> UPPER(f.payment_code)
+          AND (COALESCE(TRIM(w.head_name), '') = '' OR UPPER(TRIM(w.head_name)) = UPPER(w.payment_code))`);
       // Bank branches list (letter-EPID staff pick bank + branch from it; IFSC kept here)
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS bank_branches (

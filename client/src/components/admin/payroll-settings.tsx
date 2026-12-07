@@ -487,14 +487,15 @@ function FundDialog({ fund, section, accounts, onClose }: { fund: Fund | null; s
   const save = async () => {
     setBusy(true);
     try {
-      await apiRequest("PUT", FUNDS_URL, {
+      const saved = await (await apiRequest("PUT", FUNDS_URL, {
         paidFrom: paidFrom.trim(),
         deptCode: deptCode.trim().toUpperCase(), fundName: fundName.trim(), paymentCode: paymentCode.replace(/\s+/g, "").toUpperCase(),
         headName: headName.trim() || `Revolving Fund of ${fundName.trim()}`, isActive, section,
-      });
+      })).json().catch(() => ({}));
       queryClient.invalidateQueries({ queryKey: [FUNDS_URL] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/payroll/month"] });
-      toast({ title: "Fund saved" });
+      const n = Number(saved?.rollsUpdated) || 0;
+      toast({ title: "Fund saved", description: n > 0 ? `Payment head updated on ${n} roll(s) not yet released.` : undefined });
       onClose();
     } catch (e: any) {
       toast({ title: "Not saved", description: errMsg(e, "Not saved"), variant: "destructive" });

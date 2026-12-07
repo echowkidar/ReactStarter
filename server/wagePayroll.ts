@@ -589,7 +589,13 @@ export function registerWagePayrollRoutes(app: Express) {
       VALUES (${deptCode}, ${fundName}, ${paymentCode}, ${headName}, ${isActive}, ${paidFrom || null}, ${who.name}, NOW())
       ON CONFLICT (payment_code) DO UPDATE SET dept_code = EXCLUDED.dept_code, fund_name = EXCLUDED.fund_name,
         head_name = EXCLUDED.head_name, is_active = EXCLUDED.is_active, paid_from = EXCLUDED.paid_from, updated_by = EXCLUDED.updated_by, updated_at = NOW()`);
-    res.json({ deptCode, fundName, paymentCode, headName, isActive, paidFrom });
+    // the printed head follows the fund on every roll of this code not yet released (draft, finalised or passed)
+    const rolls = await db.execute(sql`
+      UPDATE wage_rolls SET head_name = ${headName}
+      WHERE UPPER(COALESCE(payment_code, '')) = ${paymentCode} AND released_at IS NULL AND head_name IS DISTINCT FROM ${headName}
+      RETURNING id`);
+    for (const r of rolls.rows as any[]) await log(db, Number(r.id), "head", who.name, `Payment head from the fund: ${headName}`);
+    res.json({ deptCode, fundName, paymentCode, headName, isActive, paidFrom, rollsUpdated: rolls.rows.length });
   }));
 
   // Import from the department list (columns DEPT, DEPT_NAME, DEPT_CODE_NO; rows without a code are skipped).
