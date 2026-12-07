@@ -1089,6 +1089,19 @@ export async function runMigrations() {
         FROM wage_slip_release r
         WHERE w.section = r.section AND w.month = r.month AND w.year = r.year AND w.status = 'passed' AND w.pay_batch IS NULL
           AND NOT EXISTS (SELECT 1 FROM wage_rolls x WHERE x.section = w.section AND x.month = w.month AND x.year = w.year AND x.pay_batch IS NOT NULL)`);
+      // Employer EPF: admin 0.5% = total − EPS − EPF − EDLI, so the parts add up to the total (they were each
+      // rounded up and came ₹1-2 above it). Rolls not yet released only; total, net and bank amounts are not touched.
+      await db.execute(sql`
+        WITH fixed AS (
+          UPDATE wage_roll_lines l SET er_admin = GREATEST(0, l.er_epf_total - l.er_eps - l.er_epf - l.er_edli)
+          FROM wage_rolls w
+          WHERE w.id = l.roll_id AND w.released_at IS NULL AND l.er_epf_total > 0
+            AND l.er_admin <> GREATEST(0, l.er_epf_total - l.er_eps - l.er_epf - l.er_edli)
+          RETURNING l.roll_id)
+        UPDATE wage_rolls w SET totals = jsonb_set(COALESCE(w.totals, '{}'::jsonb), '{er_admin}',
+          to_jsonb((SELECT COALESCE(SUM(CASE WHEN x.er_epf_total > 0 THEN GREATEST(0, x.er_epf_total - x.er_eps - x.er_epf - x.er_edli)
+                                   ELSE x.er_admin END), 0) FROM wage_roll_lines x WHERE x.roll_id = w.id)))
+        WHERE w.id IN (SELECT DISTINCT roll_id FROM fixed)`); // the sum uses the new values (the CTE's update is not visible here)
       // Bank branches list (letter-EPID staff pick bank + branch from it; IFSC kept here)
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS bank_branches (

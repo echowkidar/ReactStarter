@@ -417,7 +417,7 @@ function sectionTopics(): HelpTopic[] {
         ] },
         { kind: "list", items: [
           t("**Wage category**: Clerical/Skilled, Semi-skilled or Unskilled.", "**Wage category**: Clerical/Skilled, Semi-skilled या Unskilled।"),
-          t("**Monthly fixed wages** (optional). If the person works fewer days, the wage is cut pro rata.", "**Monthly fixed wages** (ज़रूरी नहीं)। कम दिन काम करने पर वेतन दिनों के हिसाब से घटता है।"),
+          t("**Monthly fixed wages** (optional). Rate per day = monthly amount ÷ days in the month, rounded to whole rupees; wages = rate per day × days worked.", "**Monthly fixed wages** (ज़रूरी नहीं)। कम दिन काम करने पर वेतन दिनों के हिसाब से घटता है।"),
           t("**EPF** (UAN number) and **ESI** (ESI no., and whether covered), and **MAS**.", "**EPF** (UAN नंबर), **ESI** (ESI नंबर और क्या कवर है) और **MAS**।"),
           t("**Payment Code** (the fund), bank, branch and IFSC, and **Term expiry**.", "**Payment Code** (फंड), बैंक, ब्रांच और IFSC, और **Term expiry**।"),
         ] },

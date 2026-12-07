@@ -175,7 +175,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-200">Wage Category <span className="text-red-500">*</span></label>
-          <Select disabled={lk("wageCategory")} value={value.wageCategory || undefined} onValueChange={(v) => onChange({ wageCategory: v })}>
+          <Select disabled={lk("wageCategory")} value={value.wageCategory || undefined} onValueChange={(v) => { if (v) onChange({ wageCategory: v }); }}>
             <SelectTrigger className={inputCls}><SelectValue placeholder="Select category..." /></SelectTrigger>
             <SelectContent>
               {WAGE_CATEGORIES.map((c) => <SelectItem key={c} value={c}>{WAGE_CATEGORY_LABELS[c]}</SelectItem>)}
@@ -188,14 +188,14 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
           <Input type="number" min={0} step={1} value={value.wageMonthlyFixed} disabled={lk("wageMonthlyFixed")} className={inputCls}
             placeholder="Leave empty for daily rate" data-testid="input-wage-monthly-fixed"
             onChange={(e) => onChange({ wageMonthlyFixed: e.target.value })} />
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Only for staff on a fixed monthly amount. Full month = full amount; fewer days are paid pro rata.</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Only for staff on a fixed monthly amount. Rate per day = monthly ÷ days in the month (whole rupees); wages = rate per day × days worked.</p>
           {errors.wageMonthlyFixed && <p className={errCls}>{errors.wageMonthlyFixed}</p>}
         </div>
         <div className="sm:col-span-2">
           <label className="block text-sm font-medium mb-1 text-slate-700 dark:text-slate-200">Fund (Payment Code)</label>
           {fundList.length > 0 ? (
             <>
-              <Select disabled={lk("fundCode")} value={value.fundCode || undefined} onValueChange={(v) => onChange({ fundCode: v })}>
+              <Select disabled={lk("fundCode")} value={value.fundCode || undefined} onValueChange={(v) => { if (v) onChange({ fundCode: v }); }}>
                 <SelectTrigger className={inputCls}><SelectValue placeholder="Select fund..." /></SelectTrigger>
                 <SelectContent>
                   {fundList.map((f) => <SelectItem key={f.paymentCode} value={f.paymentCode}>{f.fundName} — {f.paymentCode}</SelectItem>)}
@@ -265,7 +265,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
               <div>
                 <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Bank Name</label>
                 <Select disabled={lk("bankName")} value={bankSel || undefined} onValueChange={(v) => {
-                  if (v === bankSel) return;
+                  if (!v || v === bankSel) return; // Radix sends "" when the list loads after the value
                   const br = bankList.filter((b) => b.bankName === v);
                   const only = br.length === 1 ? br[0] : null;
                   onChange({ bankName: v, bankBranch: only?.branchName ?? "", ifsc: only?.ifsc ?? "" });
@@ -280,6 +280,7 @@ export function WagePayrollFields({ value, onChange, errors = {}, disabled, desi
               <div>
                 <label className="block text-sm mb-1 text-slate-700 dark:text-slate-200">Bank Branch</label>
                 <Select disabled={lk("bankBranch") || !bankSel} value={branchSel || undefined} onValueChange={(v) => {
+                  if (!v) return; // never clear the stored branch on an empty change from the Select
                   const hit = branchesOfBank.find((b) => b.branchName === v);
                   onChange({ bankBranch: v, ifsc: hit ? (hit.ifsc ?? "") : value.ifsc });
                 }}>

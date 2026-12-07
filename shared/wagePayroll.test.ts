@@ -109,7 +109,14 @@ test("settings validation", () => {
   assert.match(validateStatutory([{ ...S, rounding: "down" }])!, /Rounding/);
 });
 
-test("fixed monthly wages: full month pays the full amount, fewer days pro rata", () => {
+test("employer EPF parts add up to the total", () => {
+  for (const days of [1, 7, 22, 25, 29, 30, 31]) for (const [b, v] of [[437, 267], [494, 300], [579, 354]]) {
+    const r = calculateLine({ basic: b, vda: v, days, epf: true, esi: false, mas: false }, S);
+    assert.equal(r.erEps + r.erEpf + r.erEdli + r.erAdmin, r.erEpfTotal, `${b}+${v} × ${days}`);
+  }
+});
+
+test("fixed monthly wages: rate per day rounded to whole rupees × days", () => {
   const base = { basic: 0, vda: 0, epf: true, esi: false, mas: false, monthlyFixed: 18000, daysInMonth: 30 };
   const full = calculateLine({ ...base, days: 30 }, S);
   assert.equal(full.gross, 18000);
@@ -117,8 +124,10 @@ test("fixed monthly wages: full month pays the full amount, fewer days pro rata"
   assert.equal(full.ratePerDay, 600);
   const part = calculateLine({ ...base, days: 28 }, S);
   assert.equal(part.gross, 16800); // 18,000 × 28 / 30
-  // 31-day month, 30 days worked: 18,000 × 30 / 31 = 17,419.35 → rounded up
-  assert.equal(calculateLine({ ...base, days: 30, daysInMonth: 31 }, S).gross, 17420);
+  // 31-day month: 18,000 / 31 = 580.65 → ₹581 a day; 30 days = 17,430
+  const odd = calculateLine({ ...base, days: 30, daysInMonth: 31 }, S);
+  assert.equal(odd.ratePerDay, 581);
+  assert.equal(odd.gross, 17430);
   // no fixed amount → day rate as before
   assert.equal(calculateLine({ ...base, monthlyFixed: null, basic: 437, vda: 267, days: 10 }, S).gross, 7040);
 });

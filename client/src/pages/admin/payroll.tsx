@@ -1496,7 +1496,7 @@ function LineRow({ line, editable, statutory, revenueStamp, showStamp, rollId, s
       <TableCell className="text-xs">{line.designation}</TableCell>
       <TableCell className="text-xs">{line.category ? WAGE_CATEGORY_LABELS[line.category as WageCategory] || line.category : fixedPm > 0 ? "Fixed monthly" : <span className="text-red-700">Missing</span>}</TableCell>
       <TableCell className="text-right tabular-nums">
-        {fixedPm > 0 ? <span title="Fixed monthly wages, paid pro rata for fewer days">{inr(fixedPm)}<span className="block text-[11px] text-slate-500">per month</span></span> : inr(rate)}
+        {fixedPm > 0 ? <span title="Fixed monthly wages, rate per day = monthly ÷ days in the month × days worked">{inr(fixedPm)}<span className="block text-[11px] text-slate-500">per month</span></span> : inr(rate)}
       </TableCell>
       <TableCell className="min-w-[110px]">
         {editable ? (

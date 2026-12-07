@@ -151,7 +151,7 @@ export type LineResult = {
   erEpf: number;              // 12% − EPS (to the EPF account)
   erEdli: number;
   erAdmin: number;
-  erEpfTotal: number;         // ~13%, rounded once on the total (as in the sheet)
+  erEpfTotal: number;         // ~13%, rounded once on the total (as in the sheet); admin = the rest
   erEsi: number;
   esiAboveCeiling: boolean;   // gross > ESI ceiling (ESI applied only because covered)
 };
@@ -161,9 +161,10 @@ export function calculateLine(input: LineInput, s: StatutorySet): LineResult {
   const fixed = Number(input.monthlyFixed) || 0;
   const dim = Math.max(1, Number(input.daysInMonth) || 30);
   const fixedPaise = toPaise(fixed);
-  // Fixed monthly wages: the full amount for the full month, pro rata for fewer days
-  const ratePaise = fixed > 0 ? Math.round(fixedPaise / dim) : toPaise(input.basic) + toPaise(input.vda);
-  const grossPaise = fixed > 0 ? (days >= dim ? fixedPaise : Math.round((fixedPaise * days) / dim)) : ratePaise * days;
+  // Fixed monthly wages: monthly ÷ days in the month = rate per day, rounded to whole rupees by the rule;
+  // Gross = rate per day × days (as the Accounts Section works it out, so every statement adds up)
+  const ratePaise = fixed > 0 ? rupees(Math.round(fixedPaise / dim), s.rounding) * 100 : toPaise(input.basic) + toPaise(input.vda);
+  const grossPaise = ratePaise * days;
   const gross = rupees(grossPaise, s.rounding);
   const grossP = gross * 100;
 
@@ -176,8 +177,10 @@ export function calculateLine(input: LineInput, s: StatutorySet): LineResult {
     const erTwelve = pctRupees(baseP, s.epsPct + s.epfEmployerPct, s.rounding);
     erEpf = Math.max(0, erTwelve - erEps);
     erEdli = pctRupees(baseP, s.edliPct, s.rounding);
-    erAdmin = pctRupees(baseP, s.epfAdminPct, s.rounding);
+    // Employer total ~13% rounded once (as in the Accounts Section sheet); admin 0.5% is what is left of it,
+    // so EPS + EPF + EDLI + admin always add up to the total on every statement
     erEpfTotal = pctRupees(baseP, s.epsPct + s.epfEmployerPct + s.edliPct + s.epfAdminPct, s.rounding);
+    erAdmin = Math.max(0, erEpfTotal - erTwelve - erEdli);
   }
 
   const esiAboveCeiling = gross > s.esiCeiling;
