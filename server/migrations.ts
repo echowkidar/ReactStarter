@@ -686,6 +686,8 @@ export async function runMigrations() {
           ADD COLUMN IF NOT EXISTS bank_code TEXT,
           ADD COLUMN IF NOT EXISTS payroll_flags_at TIMESTAMPTZ;
       `);
+      // OH code from the payroll master (refreshed on every Fetch, like the values above).
+      await db.execute(sql`ALTER TABLE employees ADD COLUMN IF NOT EXISTS oh_code TEXT`);
 
       await db.execute(sql`
         CREATE TABLE IF NOT EXISTS claim_forms (

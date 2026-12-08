@@ -77,6 +77,7 @@ SELECT m.ecode,
        m.medico,
        m.vacation_code,
        m.wife_ecode,
+       m.ohcode,
        CASE WHEN p.ecode IS NULL THEN 0 ELSE 1 END AS paid_last_month
 FROM amu_pay.m_emp_mast m
 LEFT JOIN amu_pay.m_desig_mast d ON d.desig = m.desig_code

@@ -49,6 +49,7 @@ export type OracleRow = {
   medico?: string | null;
   vacation_code?: string | null;
   wife_ecode?: string | null;
+  ohcode?: string | null;
   paid_last_month: number;
 };
 

@@ -220,6 +220,10 @@ export async function refreshPayrollFlags(rows: OracleRow[]): Promise<number> {
       vac: flag(o.vacation_code),
       spouse: flag(o.wife_ecode),
       bank: flag(o.bank_code),
+      // OH code: only when the sync container sends it (an older container does not),
+      // so the app's value is never blanked by an old container.
+      has_oh: "ohcode" in o,
+      oh: flag(o.ohcode),
     }));
   let updated = 0;
   for (let i = 0; i < list.length; i += 2000) {
@@ -229,9 +233,11 @@ export async function refreshPayrollFlags(rows: OracleRow[]): Promise<number> {
         payroll_confirm_date = x.confirm::date,
         conveyance_flag = x.con, hra_flag = x.hra, pca_flag = x.pca, npa_flag = x.npa,
         vacation_code = x.vac, spouse_epid = x.spouse, bank_code = x.bank,
+        oh_code = CASE WHEN x.has_oh THEN x.oh ELSE e.oh_code END,
         payroll_flags_at = NOW()
       FROM jsonb_to_recordset(${JSON.stringify(list.slice(i, i + 2000))}::jsonb)
-        AS x(epid text, joining text, confirm text, con text, hra text, pca text, npa text, vac text, spouse text, bank text)
+        AS x(epid text, joining text, confirm text, con text, hra text, pca text, npa text, vac text, spouse text, bank text,
+             has_oh boolean, oh text)
       WHERE e.epid = x.epid`);
     updated += Number((r as any).rowCount || 0);
   }
