@@ -470,7 +470,26 @@ function ClaimEditor({ info, employee, initial, onSave, onCancel }: {
   const [option, setOption] = useState<string>(initial?.option || "");
   const [declared, setDeclared] = useState(false);
   const [busy, setBusy] = useState(false);
+  // NPA is only for some departments and pay levels: ask the server before the form is filled
+  const [npaCheck, setNpaCheck] = useState<{ eligible: boolean; message?: string } | null>(info.type === "npa" ? null : { eligible: true });
+  useEffect(() => {
+    if (info.type !== "npa") return;
+    api("GET", "/npa").then(setNpaCheck).catch(() => setNpaCheck({ eligible: true }));
+  }, [info.type]);
   const ready = !!wefDate && declared && (info.type !== "hra" || !!option);
+
+  if (!npaCheck) return <Card><CardContent className="py-10 text-center"><Loader2 className="h-5 w-5 animate-spin inline text-slate-400" /></CardContent></Card>;
+  if (!npaCheck.eligible) {
+    return (
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-lg">{info.title}</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{npaCheck.message}</p>
+          <Button variant="outline" onClick={onCancel}>Back</Button>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card>

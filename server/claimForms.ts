@@ -351,6 +351,24 @@ function hasPcaCeaOhCode(e: EmployeeRow): boolean {
   return /^\d+$/.test(code) && Number(code) === PCA_CEA_OH_CODE;
 }
 
+/** Number of a pay level: "L-10" / "AL-10" -> 10, "L-13A" -> 13.5; null when it cannot be read */
+function payLevelNumber(level: string | null): number | null {
+  const m = /^A?L-?(\d{1,2})(A?)$/i.exec(clean(level).replace(/\s+/g, ""));
+  return m ? Number(m[1]) + (m[2] ? 0.5 : 0) : null;
+}
+
+/**
+ * NPA: only in the departments the Salary Section marked as PCA (patient care)
+ * departments, and only from pay level L-10 / AL-10 up (doctors).
+ */
+const NPA_MIN_PAY_LEVEL = 10;
+async function npaBlocked(e: EmployeeRow): Promise<string | null> {
+  if (!(await pcaDepartmentIds()).includes(certifyingDepartment(e).id)) return NOT_ELIGIBLE;
+  const level = payLevelNumber(e.pay_level);
+  if (level === null || level < NPA_MIN_PAY_LEVEL) return NOT_ELIGIBLE;
+  return null;
+}
+
 /** PCA: OH code 36 and a department the Salary Section marked as a PCA department */
 async function pcaBlocked(e: EmployeeRow): Promise<string | null> {
   if (!hasPcaCeaOhCode(e)) return NOT_ELIGIBLE;
@@ -576,6 +594,11 @@ async function checkData(formType: ClaimFormType, raw: unknown, e: EmployeeRow, 
       },
       periodKey: `h:${period}`, periodLabel: halfYearLabel(period),
     };
+  }
+
+  if (formType === "npa") {
+    const blocked = await npaBlocked(e);
+    if (blocked) return { error: blocked, status: 403 };
   }
 
   // NPA / HRA: once for each appointment
@@ -820,6 +843,14 @@ export function registerClaimFormRoutes(app: Express) {
 
   // What the PCA claim form needs to know: may this employee claim, for which periods,
   // and what is already on record (date of confirmation, last entered date of joining).
+  // May this employee fill the NPA form? (asked when the form is opened)
+  app.get("/api/public/forms/npa", wrap(async (req, res) => {
+    const e = await claimant(req);
+    if (!e) return res.status(401).json({ message: "Please enter your details again.", code: "CLAIMANT_REQUIRED" });
+    const blocked = await npaBlocked(e);
+    res.json(blocked ? { eligible: false, message: blocked } : { eligible: true });
+  }));
+
   app.get("/api/public/forms/pca", wrap(async (req, res) => {
     const e = await claimant(req);
     if (!e) return res.status(401).json({ message: "Please enter your details again.", code: "CLAIMANT_REQUIRED" });
