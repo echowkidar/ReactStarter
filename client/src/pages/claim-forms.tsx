@@ -10,7 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, CheckCircle2, FileText, Loader2, LogOut, Printer, Search, Upload } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileText, Loader2, LogOut, Pencil, Printer, Search, Upload, XCircle } from "lucide-react";
 import {
   CEA_APPROVALS, CEA_CLASSES, CEA_REPEAT_REASONS, SPOUSE_EMPLOYMENT, type CeaApproval, type SpouseEmployment,
   CLAIM_STATUS_HELP, CLAIM_STATUS_LABELS, CONVEYANCE_VEHICLES, DEFAULT_CONVEYANCE_RATES, EMPLOYEE_EDITABLE, HRA_OPTIONS,
@@ -65,7 +65,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             <h1 className="text-base font-semibold leading-tight">Salary Section — Online Claim Forms</h1>
             <p className="text-xs text-slate-500">Aligarh Muslim University</p>
           </div>
-          <a href="/" className="ml-auto flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1.5 text-sm text-slate-700 hover:bg-slate-50 hover:text-slate-900">
+          <a href="/" className="ml-auto flex shrink-0 items-center gap-1 rounded-md border border-input px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <ArrowLeft className="h-4 w-4" /><span className="hidden sm:inline">Back to</span> Home
           </a>
         </div>
@@ -389,7 +389,7 @@ function Identify({ onDone }: { onDone: (e: Employee, claims: ClaimForm[]) => vo
               <Label htmlFor="doj">Date of joining</Label>
               <Input id="doj" type="date" value={joiningDate} max={localToday()}
                 onChange={(e) => setJoiningDate(e.target.value)} required />
-              <button type="button" className="text-xs text-blue-700 underline" onClick={() => setUseAccount(true)}>
+              <button type="button" className="text-sm rounded-sm text-blue-700 underline underline-offset-2 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background" onClick={() => setUseAccount(true)}>
                 My date of joining is not accepted
               </button>
             </div>
@@ -399,7 +399,7 @@ function Identify({ onDone }: { onDone: (e: Employee, claims: ClaimForm[]) => vo
               <Input id="acct" inputMode="numeric" maxLength={4} autoComplete="off" value={accountLast4}
                 onChange={(e) => setAccountLast4(e.target.value.replace(/\D/g, ""))} placeholder="4 digits" required />
               <p className="text-xs text-slate-500">Used only where no date of joining is on record.</p>
-              <button type="button" className="text-xs text-blue-700 underline" onClick={() => setUseAccount(false)}>
+              <button type="button" className="text-sm rounded-sm text-blue-700 underline underline-offset-2 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background" onClick={() => setUseAccount(false)}>
                 Use date of joining instead
               </button>
             </div>
@@ -1303,7 +1303,7 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <button onClick={onBack} className="text-sm text-blue-700 flex items-center gap-1 mb-1 w-fit"><ArrowLeft className="h-4 w-4" /> All forms</button>
+        <button onClick={onBack} className="text-sm font-medium text-blue-700 flex items-center gap-1 mb-1 w-fit rounded-sm underline-offset-2 hover:underline hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background"><ArrowLeft className="h-4 w-4" /> All forms</button>
         <div className="flex flex-wrap items-center gap-3">
           <CardTitle className="text-lg flex-1">{info.title}</CardTitle>
           <ClaimStatusBadge status={claim.status} />
@@ -1342,9 +1342,9 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
                 : info.needsUndertaking ? "Both pages are in one file. Print on A4 paper." : "Print on A4 paper."}</p>
               <div className="flex flex-wrap gap-2">
                 <Button asChild variant="outline" size="sm"><a href={pdfUrl} target="_blank" rel="noopener"><Printer className="h-4 w-4 mr-1" /> Open to print</a></Button>
-                <Button variant="ghost" size="sm" onClick={onEdit}>Change the form</Button>
+                <Button variant="outline" size="sm" onClick={onEdit}><Pencil className="h-4 w-4 mr-1" /> Edit form</Button>
               </div>
-              <p className="text-xs">If you change the form after printing, print it again: the old print will not be accepted.</p>
+              <p className="text-xs">If you edit the form after printing, print it again: the old print will not be accepted.</p>
             </Step>
             {claim.formType === "cea" ? (
               <>
@@ -1384,7 +1384,7 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
                   <Button disabled={!!busy || ceaMissing.length > 0} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
                     {busy === "submit" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Submit the form
                   </Button>
-                  {ceaMissing.length > 0 && <p className="text-xs">The form can be submitted after all the uploads above are done.</p>}
+                  {ceaMissing.length > 0 && <p className="text-xs font-medium text-amber-800">The form can be submitted after all the uploads above are done.</p>}
                 </Step>
                 <Step n={5} title="Hand the signed form to your department">
                   <p>Give the printed and signed form, with the school certificates, to your department. They will get it signed by the Chairman / Head and send it to the Salary Section.</p>
@@ -1416,7 +1416,7 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
                   <Button disabled={!!busy || !claim.hasUndertaking} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
                     {busy === "submit" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Submit the form
                   </Button>
-                  {!claim.hasUndertaking && <p className="text-xs">The form can be submitted after the signed undertaking is uploaded.</p>}
+                  {!claim.hasUndertaking && <p className="text-xs font-medium text-amber-800">The form can be submitted after the signed undertaking is uploaded.</p>}
                 </Step>
               </>
             ) : (
@@ -1456,10 +1456,10 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
         )}
 
         {["draft", "submitted", "returned_employee"].includes(claim.status) && (
-          <button className="text-xs text-red-700 underline" disabled={!!busy}
+          <Button variant="outline" size="sm" className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800" disabled={!!busy}
             onClick={() => { if (window.confirm("Cancel this form? This cannot be undone.")) run("cancel", () => api("POST", `/claims/${claim.id}/cancel`)); }}>
-            Cancel this form
-          </button>
+            <XCircle className="h-4 w-4 mr-1" /> Cancel this form
+          </Button>
         )}
       </CardContent>
     </Card>

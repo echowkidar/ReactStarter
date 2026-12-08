@@ -195,6 +195,8 @@ interface AttendanceFormProps {
   // Month / year for a NEW report (the Wages / Fund Staff report uses the month the section opened)
   defaultMonth?: number;
   defaultYear?: number;
+  // initialData is a restored NEW report (saved before the e-mail update), not an edit
+  isRestoredDraft?: boolean;
 }
 
 // Add the formatTermExpiry function
@@ -215,7 +217,7 @@ const formatTermExpiry = (dateStr: string | null | undefined, employmentStatus?:
   }
 };
 
-export default function AttendanceForm({ onSubmit, isLoading, reportId, initialData, isSupplementary, departmentId: propDepartmentId, reportType = 'regular', termCheck = true, defaultMonth, defaultYear }: AttendanceFormProps) {
+export default function AttendanceForm({ onSubmit, isLoading, reportId, initialData, isSupplementary, departmentId: propDepartmentId, reportType = 'regular', termCheck = true, defaultMonth, defaultYear, isRestoredDraft = false }: AttendanceFormProps) {
   const isReportingMode = reportType === 'reporting';
   const isFundMode = reportType === 'fund';
   const currentDept = getCurrentDepartment();
@@ -910,7 +912,7 @@ export default function AttendanceForm({ onSubmit, isLoading, reportId, initialD
   // list — and must also leave the entries, otherwise he would still be saved in
   // this report. Newly added employees simply appear in the list (unticked).
   // Editing an existing report is not touched (its old entries stay as they are).
-  const isCreatingNewReport = !reportId && !initialData;
+  const isCreatingNewReport = !reportId && (!initialData || isRestoredDraft);
   const previousEmployeesRef = React.useRef<Map<number, string> | null>(null);
   useEffect(() => {
     if (loadingEmployees) return;
@@ -1787,7 +1789,7 @@ export default function AttendanceForm({ onSubmit, isLoading, reportId, initialD
               Saving...
             </>
           ) : (
-            initialData ? "Update Report" : "Create Report"
+            initialData && !isRestoredDraft ? "Update Report" : "Create Report"
           )}
         </button>
       </form >

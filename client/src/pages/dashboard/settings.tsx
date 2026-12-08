@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { getCurrentDepartment, updateDepartmentProfile } from "@/lib/auth";
 import { useToast } from "@/hooks/use-toast";
+import { isTemporaryEmail, loadAttendanceDraft } from "@/lib/temp-email";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -45,7 +46,8 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(false);
   const [department, setDepartment] = useState(getCurrentDepartment());
   const [, navigate] = useLocation();
-  
+  const hasResumeDraft = !!(department?.id && loadAttendanceDraft(department.id));
+
   useEffect(() => {
     setDepartment(getCurrentDepartment());
   }, []);
@@ -91,11 +93,19 @@ export default function SettingsPage() {
         hodTitle: data.hodTitle
       });
       
-      setDepartment(updatedDepartment);
+      // updateDepartmentProfile already refreshed the stored department (incl. new e-mail)
+      setDepartment(getCurrentDepartment() || updatedDepartment);
       toast({
         title: "Profile updated",
         description: "Your profile has been updated successfully."
       });
+      if (loadAttendanceDraft(department.id) && !isTemporaryEmail(updatedDepartment?.email || data.email)) {
+        toast({
+          title: "E-mail updated.",
+          description: "Taking you back to your attendance report."
+        });
+        navigate("/dashboard/attendance?resume=1");
+      }
     } catch (error) {
       console.error("Failed to update profile:", error);
       toast({
@@ -159,6 +169,15 @@ export default function SettingsPage() {
                 <h1 className="text-2xl font-bold">Account Settings</h1>
               </div>
             </div>
+
+            {hasResumeDraft && (
+              <Alert className="bg-blue-50 border-blue-300">
+                <AlertCircle className="h-5 w-5 text-blue-600" />
+                <AlertDescription className="text-blue-800 font-medium">
+                  Your attendance report is saved. Update your e-mail below and you will be taken back to it.
+                </AlertDescription>
+              </Alert>
+            )}
 
             <Alert className="bg-yellow-100 border-yellow-400 animate-pulse">
               <AlertCircle className="h-5 w-5 text-yellow-600" />

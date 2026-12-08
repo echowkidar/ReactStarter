@@ -83,7 +83,7 @@ export default function DepartmentClaimForms() {
               {TABS.map((t) => (
                 <TabsTrigger key={t.key} value={t.key}>
                   {t.label}
-                  <span className={`ml-2 rounded-full px-1.5 text-xs ${t.key === "waiting" && counts[t.key] ? "bg-amber-500 text-white" : "bg-slate-200 text-slate-700"}`}>{counts[t.key]}</span>
+                  <span className={`ml-2 rounded-full px-1.5 text-xs ${t.key === "waiting" && counts[t.key] ? "bg-amber-500 text-black" : "bg-slate-200 text-slate-700"}`}>{counts[t.key]}</span>
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -114,7 +114,7 @@ export default function DepartmentClaimForms() {
                   <TableCell className="font-mono text-xs">{c.refNo}</TableCell>
                   <TableCell>{CLAIM_FORM_DEFS[c.formType]?.shortTitle}</TableCell>
                   <TableCell><span className="font-medium">{c.snapshot.name}</span><span className="text-xs text-slate-500 block">ID {c.epid}</span>
-                    {c.filledBy && <span className="text-xs text-blue-600 block">Filled by department</span>}</TableCell>
+                    {c.filledBy && <span className="text-xs text-blue-700 block">Filled by department</span>}</TableCell>
                   <TableCell>{c.snapshot.designation}</TableCell>
                   <TableCell>{claimSummary(c)}</TableCell>
                   <TableCell className="text-xs">{dateTime(c.submittedAt)}</TableCell>
@@ -195,7 +195,7 @@ function FillForDialog({ departmentId, onClose }: { departmentId: number; onClos
                 <p className="text-xs text-slate-500 truncate">{e.designation} · ID {e.epid}</p>
               </div>
               {e.eligible
-                ? <Button size="sm" disabled={!!busy} onClick={() => open(e.epid)}>
+                ? <Button size="sm" variant="outline" disabled={!!busy} onClick={() => open(e.epid)}>
                     {busy === e.epid ? <Loader2 className="h-4 w-4 animate-spin" /> : <><ExternalLink className="h-4 w-4 mr-1" />Open forms</>}
                   </Button>
                 : <span className="text-xs text-slate-500">Paid by separate cheque</span>}
@@ -348,7 +348,7 @@ function ClaimDialog({ departmentId, claimId, onClose, onChanged }: { department
               <div role="alert" className="rounded border border-orange-200 bg-orange-50 px-3 py-2 text-orange-900">
                 <p className="font-medium">Returned by the Salary Section ({claim.returnedBy})</p>
                 <p>Objection: {claim.returnReason}</p>
-                <p className="mt-1">Upload the corrected signed form again, or return the form to the employee if the form itself must be changed.</p>
+                <p className="mt-1">Upload the corrected signed form again, or revert the form to the employee if the form itself must be edited.</p>
               </div>
             )}
             {["returned_employee", "rejected"].includes(claim.status) && claim.returnReason && (
@@ -367,10 +367,16 @@ function ClaimDialog({ departmentId, claimId, onClose, onChanged }: { department
               {actionable && mode === "view" && (
                 <>
                   <Button size="sm" onClick={() => { setMode("upload"); setError(""); }}><Upload className="h-4 w-4 mr-1" /> Upload signed form</Button>
-                  <Button size="sm" variant="outline" onClick={() => { setMode("return"); setError(""); }}><Undo2 className="h-4 w-4 mr-1" /> Return to employee</Button>
+                  <Button size="sm" variant="outline" onClick={() => { setMode("return"); setError(""); }}><Undo2 className="h-4 w-4 mr-1" /> Revert to employee for editing</Button>
                 </>
               )}
             </div>
+            {actionable && mode === "view" && (
+              <p className="text-xs text-slate-600 -mt-2">
+                If the employee needs to correct the form, revert it: they can edit it, print it again and submit it again.
+                {claim.filledBy ? " This form was filled by the department: to edit it for the employee, use “Fill a form for an employee” after reverting it." : ""}
+              </p>
+            )}
 
             {mode === "upload" && (
               <div className="rounded border p-3 space-y-3">
@@ -410,13 +416,14 @@ function ClaimDialog({ departmentId, claimId, onClose, onChanged }: { department
 
             {mode === "return" && (
               <div className="rounded border p-3 space-y-3">
-                <Label htmlFor="reason">Why is the form returned to the employee?</Label>
+                <Label htmlFor="reason">What should the employee correct?</Label>
                 <Textarea id="reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={3} />
                 <p className="text-slate-600">The employee will correct the form and print and sign it again.</p>
                 {error && <p role="alert" className="text-red-700">{error}</p>}
+                {reason.trim().length < 5 && <p className="text-xs text-slate-600">Write at least 5 characters to enable the button.</p>}
                 <div className="flex gap-2">
                   <Button disabled={busy || reason.trim().length < 5} onClick={sendBack}>
-                    {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Return to employee
+                    {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Revert to employee
                   </Button>
                   <Button variant="outline" disabled={busy} onClick={() => setMode("view")}>Cancel</Button>
                 </div>

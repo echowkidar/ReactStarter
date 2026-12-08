@@ -3,6 +3,17 @@ import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { getCurrentDepartment } from "@/lib/auth";
+import { isTemporaryEmail, saveAttendanceDraft, loadAttendanceDraft, clearAttendanceDraft } from "@/lib/temp-email";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import {
@@ -1757,6 +1768,10 @@ export default function Attendance() {
 
   const department = getCurrentDepartment();
   const [isCreatingReport, setIsCreatingReport] = useState(false);
+  // Temporary e-mail warning (shown instead of saving a new report) + restored draft
+  const [tempEmailPending, setTempEmailPending] = useState<{ data: any } | null>(null);
+  const [isRestoredDraft, setIsRestoredDraft] = useState(false);
+  const resumeTriedRef = useRef(false);
   // Main/Supplementary situation captured when the Create popup opens. A live
   // update while the popup is open must not silently switch the report kind;
   // the server re-checks everything on save anyway.
@@ -1901,6 +1916,10 @@ export default function Attendance() {
         queryKey: [`/api/departments/${department?.id}/attendance`],
       });
       setIsCreatingReport(false);
+      // A restored (saved) report is now really saved: forget the saved copy
+      clearAttendanceDraft(department?.id);
+      setIsRestoredDraft(false);
+      setEditingReportData(null);
       toast({
         title: "Success",
         description: "Attendance report created successfully",
@@ -2449,6 +2468,34 @@ export default function Attendance() {
   const supplementaryBlocksCancel = attendanceStatus?.allowSupplementaryReport === true;
   const canRequestCancellationFinal = attendanceStatus?.permitted === true && !supplementaryBlocksCancel;
 
+  // Reopen the report saved before the e-mail update (once per page visit)
+  useEffect(() => {
+    if (resumeTriedRef.current) return;
+    if (!department?.id || loadingStatus || !attendanceStatus || isLoading || loadingEntries) return;
+    const draft = loadAttendanceDraft(department.id);
+    if (!draft) { resumeTriedRef.current = true; return; }
+    if (isTemporaryEmail(department.email)) { resumeTriedRef.current = true; return; }
+    const type = draft.reportType === 'reporting' || draft.reportType === 'fund' ? draft.reportType : 'regular';
+    const allowed = type === 'reporting' ? canCreateReportingReport : type === 'fund' ? canCreateFundReport : canCreateReport;
+    if (!allowed) { resumeTriedRef.current = true; return; }
+    resumeTriedRef.current = true;
+    const mainExists = type === 'reporting' ? !!existingReportingReport : type === 'fund' ? !!existingFundReport : !!existingReport;
+    setActiveReportType(type);
+    setReportKind(draft.reportKind === 'supplementary' ? 'supplementary' : 'main');
+    setKindContext({
+      mainExists,
+      suppAllowed: type === 'fund' ? attendanceStatus.allowFundSupplementary === true : attendanceStatus.allowSupplementaryReport === true,
+    });
+    setEditingReportId(null);
+    setEditingReportData(draft.data);
+    setIsRestoredDraft(true);
+    setIsCreatingReport(true);
+    toast({
+      title: "Report restored",
+      description: "Your attendance report has been restored. Please check it and save.",
+    });
+  });
+
   if (isLoading || loadingEntries) return <Loading />;
 
   return (
@@ -2535,6 +2582,39 @@ export default function Attendance() {
 
           <div className="flex justify-between items-center mb-6">
             <h1 className="text-2xl font-bold">Attendance Reports</h1>
+            <AlertDialog open={!!tempEmailPending} onOpenChange={(open) => { if (!open) setTempEmailPending(null); }}>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Please update your e-mail first</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Your department still uses the temporary e-mail <span className="font-semibold">{department?.email}</span>.
+                    All portal mails (reports, reminders, password reset) go to this address. The report you filled
+                    is kept and will open again after you update the e-mail in Account Settings.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={() => {
+                      if (tempEmailPending && department?.id) {
+                        saveAttendanceDraft({
+                          departmentId: department.id,
+                          savedAt: Date.now(),
+                          reportType: activeReportType,
+                          reportKind: effectiveReportKind,
+                          data: tempEmailPending.data,
+                        });
+                      }
+                      setTempEmailPending(null);
+                      setIsCreatingReport(false);
+                      setLocation("/dashboard/settings");
+                    }}
+                  >
+                    OK, update e-mail
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
             <Dialog
               open={isCreatingReport}
               onOpenChange={(open) => {
@@ -2544,6 +2624,7 @@ export default function Attendance() {
                 if (!open) {
                   setEditingReportId(null);
                   setEditingReportData(null);
+                  setIsRestoredDraft(false);
                 }
               }}
             >
@@ -2688,6 +2769,10 @@ export default function Attendance() {
                       try {
                         if (editingReportId) {
                           await editReport.mutateAsync({ reportId: editingReportId, data });
+                        } else if (isTemporaryEmail(department?.email)) {
+                          // Portal mails go to this address: ask for a real one first
+                          // (the filled report is kept and reopens afterwards)
+                          setTempEmailPending({ data });
                         } else {
                           await createReport.mutateAsync(data);
                         }
@@ -2697,6 +2782,7 @@ export default function Attendance() {
                     }}
                     isLoading={createReport.isPending || editReport.isPending}
                     initialData={editingReportData}
+                    isRestoredDraft={isRestoredDraft}
                     isSupplementary={effectiveReportKind === 'supplementary'}
                     reportType={activeReportType}
                     defaultMonth={activeReportType === 'fund' ? fundMonthIdx : undefined}

@@ -542,7 +542,7 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
                   {claim.status === "sent" && <Button size="sm" disabled={busy} onClick={() => act("accept", null, "Form accepted")}><Check className="h-4 w-4 mr-1" /> Accept</Button>}
                   <Button size="sm" variant={claim.status === "accepted" ? "default" : "outline"} onClick={() => setMode("process")}><CheckCheck className="h-4 w-4 mr-1" /> Mark as processed</Button>
                   <Button size="sm" variant="outline" onClick={() => setMode("return")}><Undo2 className="h-4 w-4 mr-1" /> Return to department</Button>
-                  <Button size="sm" variant="outline" className="text-red-700" onClick={() => setMode("reject")}><X className="h-4 w-4 mr-1" /> Reject</Button>
+                  <Button size="sm" variant="outline" className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800" onClick={() => setMode("reject")}><X className="h-4 w-4 mr-1" /> Reject</Button>
                 </div>
               )}
               {!claim.mayDecide && ["sent", "accepted"].includes(claim.status) && (
@@ -555,12 +555,13 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
                   <Textarea id="admin-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={3} />
                   {error && <p role="alert" className="text-red-700">{error}</p>}
                   <div className="flex gap-2">
-                    <Button disabled={busy || reason.trim().length < 5}
+                    <Button variant={mode === "reject" ? "destructive" : "default"} disabled={busy || reason.trim().length < 5}
                       onClick={() => act(mode, { reason }, mode === "return" ? "Form returned to the department" : "Form rejected")}>
                       {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} {mode === "return" ? "Return to department" : "Reject"}
                     </Button>
                     <Button variant="outline" disabled={busy} onClick={() => setMode("view")}>Cancel</Button>
                   </div>
+                  {reason.trim().length < 5 && <p className="text-xs text-slate-600">Write at least 5 characters to enable the button.</p>}
                 </div>
               )}
               {mode === "process" && (
@@ -578,7 +579,7 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
                 </div>
               )}
               {claim.mayDelete && mode === "view" && (
-                <Button size="sm" variant="outline" className="text-red-700" onClick={() => setMode("delete")}><Trash2 className="h-4 w-4 mr-1" /> Delete this form</Button>
+                <Button size="sm" variant="outline" className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800" onClick={() => setMode("delete")}><Trash2 className="h-4 w-4 mr-1" /> Delete this form</Button>
               )}
               {mode === "delete" && (
                 <div className="rounded border border-red-200 bg-red-50 p-3 space-y-3">
@@ -607,7 +608,7 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
             <div className="min-h-[60vh] rounded border bg-slate-100 overflow-hidden">
               {!signed ? <p className="p-4 text-slate-500">No signed form on record.</p>
                 : /\.pdf$/i.test(signed.fileUrl)
-                  ? <object data={signed.fileUrl} type="application/pdf" className="w-full h-[75vh]" aria-label="Signed form"><p className="p-4">The signed form cannot be shown here. <a className="underline" href={signed.fileUrl} target="_blank" rel="noopener">Open it</a>.</p></object>
+                  ? <object data={signed.fileUrl} type="application/pdf" className="w-full h-[75vh]" aria-label="Signed form"><p className="p-4">The signed form cannot be shown here. <a className="rounded-sm text-blue-700 underline underline-offset-2 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={signed.fileUrl} target="_blank" rel="noopener">Open it</a>.</p></object>
                   : <img src={signed.fileUrl} alt="Signed form" className="w-full" />}
             </div>
           </div>
