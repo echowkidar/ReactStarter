@@ -319,6 +319,42 @@ export const recoveryLabel = (l: { other_ded_head?: unknown; other_ded_note?: un
 
 export const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
+/**
+ * Digits of a savings account number at each bank (bank name in capitals → allowed lengths). Each bank
+ * makes its own numbering (no check digit), so this is the length only. Merged banks kept their old numbers:
+ * Indian Bank 10, e-Allahabad Bank 11; Union Bank, e-Andhra and e-Corporation Bank 15.
+ * The section can change these in Payroll → Settings → Banks; [] = no check for that bank.
+ */
+export const DEFAULT_ACCOUNT_DIGITS: Record<string, number[]> = {
+  "STATE BANK OF INDIA": [11],
+  "BANK OF BARODA": [14],
+  "CANARA BANK": [13],
+  "CENTRAL BANK OF INDIA": [10],
+  "INDIAN BANK": [10, 11],
+  "UNION BANK OF INDIA": [15],
+  "PUNJAB NATIONAL BANK": [16],
+  "HDFC BANK": [14],
+  "ICICI BANK": [12],
+};
+export const bankKey = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+export const digitsText = (d: number[]) => d.length > 1 ? `${d.slice(0, -1).join(", ")} or ${d[d.length - 1]}` : String(d[0] ?? "");
+/** "12, 14" → [12, 14]; null when not valid (each 6 to 20) */
+export function parseDigits(v: unknown): number[] | null {
+  const parts = String(v ?? "").split(/[,\s/]+/).filter(Boolean);
+  const out = [...new Set(parts.map(Number))].sort((a, b) => a - b);
+  return out.every((n) => Number.isInteger(n) && n >= 6 && n <= 20) ? out : null;
+}
+/** Bank account number check for wage / fund staff: digits only, and the bank's length when it has one */
+export function accountDigitsError(account: unknown, bankName: unknown, rules: Record<string, number[]>): string | null {
+  const a = String(account ?? "").replace(/\s+/g, "");
+  if (!a) return null;
+  if (!/^\d+$/.test(a)) return "Bank account number must have digits only";
+  const want = rules[bankKey(bankName)];
+  if (want?.length && !want.includes(a.length))
+    return `${bankKey(bankName)} account number has ${digitsText(want)} digits; this one has ${a.length}. Please check it from the passbook / cheque.`;
+  return null;
+}
+
 /** "Yes" / "Y" / "True" / "1" → true, "No" / "N" / "False" / "0" → false, empty → null (Excel import) */
 export function yesNo(v: unknown): boolean | null {
   const s = String(v ?? "").trim().toLowerCase();

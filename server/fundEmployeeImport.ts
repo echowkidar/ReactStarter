@@ -10,14 +10,14 @@
 //  • Joining date is not in the sheet but cannot be empty: the import date is stored and
 //    a remark asks the department to correct it.
 // dryRun = check only (preview); otherwise valid rows are created, invalid ones reported.
-import { bankBranches, matchBankList } from "./bankBranches";
+import { bankBranches, matchBankList, accountDigitRules } from "./bankBranches";
 import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { sessionAdmin } from "./auth";
 import { FUND_STATUSES, canonicalStatus, employeeKindError, isLetterEpid } from "../shared/employeeKind";
 import { sectionOfAdmin, sectionLabel, type SectionKey } from "../shared/sections";
-import { IFSC_RE, yesNo, categoryFromDesignation } from "../shared/wagePayroll";
+import { IFSC_RE, yesNo, categoryFromDesignation, accountDigitsError } from "../shared/wagePayroll";
 import { fundsOfDepartment, type Fund } from "./wagePayroll";
 
 const MAX_ROWS = 2000;
@@ -141,6 +141,7 @@ export function registerFundEmployeeImportRoutes(app: Express) {
       const today = new Date().toISOString().slice(0, 10);
       const fundsCache = new Map<number, Fund[]>();
       const bankList = await bankBranches(true);
+      const digitRules = await accountDigitRules();
 
       const results: OutRow[] = [];
       for (let i = 0; i < rows.length; i++) {
@@ -232,6 +233,8 @@ export function registerFundEmployeeImportRoutes(app: Express) {
         // Bank + branch: the spelling (and IFSC) of the bank list when found there
         const bankHit = (out.bankName || out.bankBranch) ? matchBankList(bankList, out.bankName, out.bankBranch) : null;
         if (bankHit) { out.bankName = bankHit.bankName; out.bankBranch = bankHit.branchName; if (bankHit.ifsc) out.ifsc = bankHit.ifsc; }
+        const digitErr = accountDigitsError(out.bankAccount, out.bankName, digitRules);
+        if (digitErr) { fail(digitErr); continue; }
         // Fund (Payment Code) — must be one of the department's funds
         const fundCode = clean(r.fundCode).replace(/\s+/g, "").toUpperCase();
         if (!fundsCache.has(dept.id)) fundsCache.set(dept.id, await fundsOfDepartment(dept.id));

@@ -31,6 +31,7 @@ import { EmployeeHistoryModal } from "@/components/modals/employee-history-modal
 import { getPayLevelOrder, PAY_LEVELS } from "@/lib/pay-levels";
 import { WagePayrollFields, PayrollValue, EMPTY_PAYROLL, payrollFromEmployee, validatePayroll, payrollPayload } from "@/components/forms/employee-form";
 import { categoryFromDesignation } from "@shared/wagePayroll";
+import { AccountDigitsHint } from "@/components/forms/account-digits-hint";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 // Import master data for designations
@@ -100,6 +101,7 @@ export default function AdminEmployees() {
   // earlier cannot wipe a change someone else saved since (e.g. the Payment Code)
   const [payrollBase, setPayrollBase] = useState<PayrollValue | null>(null);
   const [payrollErrors, setPayrollErrors] = useState<Partial<Record<keyof PayrollValue, string>>>({});
+  const [typedAccount, setTypedAccount] = useState("");
   const [uploads, setUploads] = useState<UploadState>({});
   // EPF letter picked while adding a new employee: uploaded after the employee is created
   const [epfLetterBlob, setEpfLetterBlob] = useState<Blob | null>(null);
@@ -125,8 +127,10 @@ export default function AdminEmployees() {
         id="bankAccount"
         name="bankAccount"
         defaultValue={selectedEmployee?.bankAccount}
+        onChange={(e) => setTypedAccount(e.target.value)}
         className="bg-white dark:bg-slate-800"
       />
+      {isLetterEpid(kindEpid) && <AccountDigitsHint account={typedAccount} bankName={payroll.bankName} />}
     </div>
   );
   const statusOptions = statusesForEpid(kindEpid);
@@ -519,7 +523,9 @@ export default function AdminEmployees() {
       if (!pv.wageCategory) pv.wageCategory = categoryFromDesignation(selectedEmployee.designation) ?? "";
       setPayroll(pv);
       setPayrollErrors({});
+      setTypedAccount(String(selectedEmployee.bankAccount || ""));
     } else if (!selectedEmployee) {
+      setTypedAccount("");
       setPayroll(EMPTY_PAYROLL);
       setPayrollBase(null);
       setPayrollErrors({});

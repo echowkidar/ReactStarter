@@ -27,6 +27,7 @@ import { getCurrentDepartment } from "@/lib/auth";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { AccountDigitsHint, useAccountDigitsError } from "@/components/forms/account-digits-hint";
 import { getAdminAccess, getAdminSection, isSectionLogin } from "@/lib/admin-access";
 
 /** Tiny dialog: add a bank branch that is missing from the list (PUT /api/admin/payroll/banks, no id = new) */
@@ -546,8 +547,16 @@ export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps)
     },
   });
 
+  const { toast } = useToast();
+  const digitsError = useAccountDigitsError(form.watch("bankAccount"), form.watch("bankName"));
+
   // Handle the form submission, catching specific errors
   const handleFormSubmit = async (data: z.infer<typeof employeeSchema>) => {
+    if (isLetterEpid(data.epid) && digitsError) {
+      form.setError("bankAccount", { type: "manual", message: digitsError });
+      toast({ title: "Check the bank account number", description: digitsError, variant: "destructive" });
+      return;
+    }
     try {
       const out: any = { ...data };
       if (isLetterEpid(data.epid)) {
@@ -657,6 +666,7 @@ export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps)
           <FormControl>
             <Input {...field} disabled={isLoading} className="bg-white dark:bg-slate-800" />
           </FormControl>
+          {isLetterEpid(watchedEpid) && <AccountDigitsHint account={field.value} bankName={form.watch("bankName")} />}
           <FormMessage />
         </FormItem>
       )}

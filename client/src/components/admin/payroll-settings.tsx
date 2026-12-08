@@ -16,7 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Pencil, Plus, Upload, X } from "lucide-react";
 import {
-  WAGE_CATEGORIES, WAGE_CATEGORY_LABELS,
+  WAGE_CATEGORIES, WAGE_CATEGORY_LABELS, digitsText,
   type StatutorySet, type WageRateSet,
 } from "@shared/wagePayroll";
 
@@ -308,15 +308,23 @@ type BankRow = { id: number; bankName: string; branchName: string; ifsc: string 
 type BankNotInList = { bankName: string; branchName: string; ifsc: string; employees: number; rollLines?: number };
 type BankDraft = { id?: number; bankName: string; branchName: string; ifsc: string; isActive: boolean };
 
+type BankDigitsRule = { bankName: string; digits: number[]; isDefault: boolean };
+type BadAccount = {
+  employeeId: number; epid: string; name: string; department: string; active: boolean; bankName: string; branchName: string;
+  digits: number; nonDigits: boolean; expected: number[]; accountEnd: string;
+};
+
 const BANKS_URL = "/api/admin/payroll/banks";
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 function BanksList({ section, readOnly = false }: { section: string; readOnly?: boolean }) {
   const { toast } = useToast();
-  const { data, isLoading } = useQuery<{ list: BankRow[]; notInList: BankNotInList[] }>({
+  const { data, isLoading } = useQuery<{ list: BankRow[]; notInList: BankNotInList[]; banks?: BankDigitsRule[]; badAccounts?: BadAccount[] }>({
     queryKey: [BANKS_URL, section],
     queryFn: async () => (await apiRequest("GET", `${BANKS_URL}?${sectionQuery(section)}`)).json(),
   });
+  const banks = data?.banks || [];
+  const badAccounts = data?.badAccounts || [];
   const [draft, setDraft] = useState<BankDraft | null>(null);
   const [target, setTarget] = useState<Record<string, string>>({});
   const [busyKey, setBusyKey] = useState("");
@@ -438,7 +446,82 @@ function BanksList({ section, readOnly = false }: { section: string; readOnly?: 
           </div>
         </div>
       )}
+      {banks.length > 0 && (
+        <div className="space-y-2 pt-2">
+          <h3 className="font-semibold">Account number digits</h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Each bank's savings account numbers have a fixed number of digits. A wage staff account number of another length is not accepted. Leave empty for no check. Defaults from bank formats: SBI 11, Bank of Baroda 14, Canara 13, Central Bank 10, Indian Bank 10 (e-Allahabad 11), Union Bank 15 — change only if your passbooks show otherwise.
+          </p>
+          <div className="border rounded-md divide-y">
+            {banks.map((b) => (
+              <AccountDigitsRow key={`${b.bankName}|${b.digits.join(",")}`} bank={b} section={section} readOnly={readOnly} onSaved={refresh} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {badAccounts.length > 0 && (
+        <div className="space-y-2 pt-2">
+          <h3 className="font-semibold">Account numbers to check ({badAccounts.length})</h3>
+          <p className="rounded-md border border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200 px-3 py-2 text-xs">
+            Correct each from the employee's passbook in Employees (edit the employee). Their pay still goes out; fix before the next roll.
+          </p>
+          <div className="max-h-[40vh] overflow-x-auto overflow-y-auto border rounded-md">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>EPID</TableHead><TableHead>Name</TableHead><TableHead>Department</TableHead>
+                  <TableHead>Bank / Branch</TableHead><TableHead>Digits found</TableHead><TableHead>Expected</TableHead><TableHead>Account ends with</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {badAccounts.map((a) => (
+                  <TableRow key={a.employeeId}>
+                    <TableCell className="font-mono">{a.epid}</TableCell>
+                    <TableCell>{a.name}{!a.active && <Badge variant="secondary" className="ml-2">Inactive</Badge>}</TableCell>
+                    <TableCell>{a.department}</TableCell>
+                    <TableCell>{a.bankName}{a.branchName ? ` / ${a.branchName}` : ""}</TableCell>
+                    <TableCell>{a.nonDigits ? "has letters/symbols" : a.digits}</TableCell>
+                    <TableCell>{digitsText(a.expected)}</TableCell>
+                    <TableCell className="font-mono">…{a.accountEnd}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        </div>
+      )}
       {draft && <BankDialog draft={draft} section={section} onClose={() => setDraft(null)} onSaved={refresh} />}
+    </div>
+  );
+}
+
+function AccountDigitsRow({ bank, section, readOnly, onSaved }: { bank: BankDigitsRule; section: string; readOnly: boolean; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [text, setText] = useState(bank.digits.join(", "));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await apiRequest("PUT", `${BANKS_URL}/account-digits`, { section, bankName: bank.bankName, digits: text.trim() });
+      onSaved();
+      toast({ title: "Saved", description: `${bank.bankName}: ${text.trim() ? `${text.trim()} digits` : "no digit check"}` });
+    } catch (e: any) {
+      toast({ title: "Not saved", description: errMsg(e, "Not saved"), variant: "destructive" });
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+      <span className="flex-1 min-w-[12rem]">{bank.bankName}</span>
+      <Input className="w-32" value={text} disabled={readOnly} placeholder="no check" aria-label={`Digits for ${bank.bankName}`}
+        onChange={(e) => setText(e.target.value)} />
+      <span className="w-16 text-xs text-slate-500">{bank.isDefault ? "default" : "changed"}</span>
+      {!readOnly && (
+        <Button size="sm" disabled={busy || text.trim() === bank.digits.join(", ")} onClick={save}>
+          {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save
+        </Button>
+      )}
     </div>
   );
 }

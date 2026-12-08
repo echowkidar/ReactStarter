@@ -11,7 +11,30 @@ import { sql } from "drizzle-orm";
 import { db } from "./db";
 import { sessionAdmin, sessionDepartmentId } from "./auth";
 import { actor, adminOnly } from "./wagePayroll";
-import { IFSC_RE } from "../shared/wagePayroll";
+import { IFSC_RE, DEFAULT_ACCOUNT_DIGITS, accountDigitsError, parseDigits, bankKey } from "../shared/wagePayroll";
+
+/** Account number digits of each bank (app_settings "bank_account_digits"; the defaults until the section changes one) */
+export async function accountDigitRules(): Promise<Record<string, number[]>> {
+  const r = await db.execute(sql`SELECT value FROM app_settings WHERE key = 'bank_account_digits'`);
+  try { const v = JSON.parse((r.rows[0] as any)?.value || "null"); if (v && typeof v === "object") return { ...DEFAULT_ACCOUNT_DIGITS, ...v }; } catch { /* defaults */ }
+  return { ...DEFAULT_ACCOUNT_DIGITS };
+}
+
+/**
+ * Letter-EPID employee being saved: the account number must be digits only and of the bank's length —
+ * judged only when the account number or the bank is being changed, so other edits of an old record still save.
+ */
+async function checkAccountDigits(body: any, current?: any): Promise<string | null> {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+  if (!has("bankAccount") && !has("bankName")) return null;
+  const noSpace = (v: unknown) => String(v ?? "").replace(/\s+/g, "");
+  if (has("bankAccount")) body.bankAccount = noSpace(body.bankAccount);
+  const oldAcc = noSpace(current?.bankAccount ?? current?.bank_account);
+  const acc = has("bankAccount") ? body.bankAccount : oldAcc;
+  const bank = has("bankName") ? body.bankName : current?.bankName ?? current?.bank_name;
+  if (current && acc === oldAcc && bankKey(bank) === bankKey(current?.bankName ?? current?.bank_name)) return null;
+  return accountDigitsError(acc, bank, await accountDigitRules());
+}
 
 /** Same normalising as the cheque grouping: spaces collapsed, upper case */
 export const normBank = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -65,6 +88,8 @@ export async function bankBranches(activeOnly = false): Promise<BankBranch[]> {
  */
 export async function applyBankList(body: any, current?: any): Promise<string | null> {
   const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+  const digitErr = await checkAccountDigits(body, current);
+  if (digitErr) return digitErr;
   if (!has("bankName") && !has("bankBranch")) return null;
   const bank = normBank(has("bankName") ? body.bankName : current?.bankName ?? current?.bank_name);
   const branch = normBank(has("bankBranch") ? body.bankBranch : current?.bankBranch ?? current?.bank_branch);
@@ -114,7 +139,8 @@ export function registerBankBranchRoutes(app: Express) {
     const admin = await sessionAdmin(req).catch(() => null);
     const dept = admin ? null : await sessionDepartmentId(req).catch(() => null);
     if (!admin && !dept) return res.status(401).json({ message: "Please log in" });
-    res.json((await bankBranches(true)).map(({ id, bankName, branchName, ifsc }) => ({ id, bankName, branchName, ifsc })));
+    const rules = await accountDigitRules();
+    res.json((await bankBranches(true)).map(({ id, bankName, branchName, ifsc }) => ({ id, bankName, branchName, ifsc, accountDigits: rules[bankKey(bankName)] || [] })));
   }));
 
   // The list with staff counts, and the spellings of employees that are not in the list
@@ -152,10 +178,47 @@ export function registerBankBranchRoutes(app: Express) {
       if (same) same.rollLines = r.lines;
       else notInList.push({ bankName: r.bank_name || "", branchName: r.bank_branch || "", ifsc: "", employees: 0, rollLines: r.lines });
     }
+    // Account number digits of each bank in the list, and the staff whose number does not fit
+    const rules = await accountDigitRules();
+    const accs = (await db.execute(sql`
+      SELECT e.id, e.epid, e.name, e.is_active, d.name AS department, e.bank_name, e.bank_branch,
+             REGEXP_REPLACE(COALESCE(e.bank_account, ''), '[[:space:]]+', '', 'g') AS acc
+      FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+      WHERE ${LETTER_EPID} AND COALESCE(TRIM(e.bank_account), '') <> ''`)).rows as any[];
+    // the banks of the list, and banks of staff that have a rule (staff not yet on the list's spelling)
+    const banks = [...new Set([...list.map((b) => bankKey(b.bankName)), ...accs.map((e) => bankKey(e.bank_name)).filter((b) => b in rules)])].sort()
+      .map((bankName) => ({ bankName, digits: rules[bankName] || [], isDefault: JSON.stringify(rules[bankName] || []) === JSON.stringify(DEFAULT_ACCOUNT_DIGITS[bankName] || []) }));
+    const badAccounts = accs.flatMap((e) => {
+      const err = accountDigitsError(e.acc, e.bank_name, rules);
+      if (!err) return [];
+      const acc = String(e.acc);
+      return [{ employeeId: Number(e.id), epid: e.epid, name: e.name, department: e.department || "", active: e.is_active === "active",
+        bankName: e.bank_name || "", branchName: e.bank_branch || "", digits: acc.length, nonDigits: !/^\d+$/.test(acc),
+        expected: rules[bankKey(e.bank_name)] || [], accountEnd: acc.slice(-4) }];
+    }).sort((x, y) => x.bankName.localeCompare(y.bankName) || x.department.localeCompare(y.department) || String(x.name).localeCompare(String(y.name)));
     res.json({
       list: list.map((b) => ({ ...b, employees: used.get(`${normBank(b.bankName)}|${normBank(b.branchName)}`) || 0 })),
-      notInList,
+      notInList, banks, badAccounts,
     });
+  }));
+
+  // Account number digits of one bank (the section admin): { bankName, digits: "11" | "10, 11" | "" (no check) }
+  app.put(`${base}/account-digits`, wrap(async (req, res) => {
+    const who = await actor(req, res, req.body?.section);
+    if (!who) return;
+    if (!adminOnly(who, res, "Changing the account number digits")) return;
+    const bankName = bankKey(req.body?.bankName);
+    if (!bankName) return res.status(400).json({ message: "Choose the bank." });
+    const text = String(req.body?.digits ?? "").trim();
+    const digits = text ? parseDigits(text) : [];
+    if (!digits) return res.status(400).json({ message: "Digits must be numbers from 6 to 20, e.g. 11 or 10, 11." });
+    const rules = await accountDigitRules();
+    rules[bankName] = digits;
+    await db.execute(sql`
+      INSERT INTO app_settings (key, value) VALUES ('bank_account_digits', ${JSON.stringify(rules)})
+      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+    console.log(`[bank-branches] account digits of ${bankName}: ${digits.join(",") || "no check"} by ${who.name}`);
+    res.json({ bankName, digits });
   }));
 
   // Add / change one row; a change also corrects the employees that had the old spelling / IFSC

@@ -11,6 +11,7 @@ import { ALL_STATUSES, statusesForEpid, isLetterEpid, showsTermExpiry, requiresT
 import { PAY_LEVELS } from "@/lib/pay-levels";
 import { Employee, InsertEmployee, insertEmployeeSchema } from "@shared/schema";
 import { useToast } from "@/hooks/use-toast";
+import { AccountDigitsHint, useAccountDigitsError } from "@/components/forms/account-digits-hint";
 import { Loader2, ArrowRightLeft, AlertCircle } from "lucide-react";
 import { z } from "zod";
 import { compressImageToWebP, isImageFile } from "@/lib/image-utils";
@@ -646,7 +647,20 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
     }
   }, [errors]);
 
+  const watchedAccount = watch("bankAccount");
+  const digitsError = useAccountDigitsError(watchedAccount, payroll.bankName);
+
   const onSubmit = async (data: any) => {
+    if (isLetterEpid(employee.epid) && digitsError) {
+      // Same as the server: only when the account or the bank is being changed (old records still save other edits)
+      const storedAcc = String((employee as any).bankAccount || "").replace(/\s+/g, "");
+      const storedBank = String((employee as any).bankName || "").trim().toUpperCase();
+      const changed = String(data.bankAccount || "").replace(/\s+/g, "") !== storedAcc || String(payroll.bankName || "").trim().toUpperCase() !== storedBank;
+      if (changed) {
+        toast({ variant: "destructive", title: "Check the bank account number", description: digitsError });
+        return;
+      }
+    }
     if (liveGone) {
       toast({
         variant: "destructive",
@@ -968,6 +982,7 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
           className={`w-full p-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-all ${lockBankAccount ? lockedCls : ''}`}
         />
         {errors.bankAccount && <p className="text-red-500 text-xs mt-1">{errors.bankAccount.message}</p>}
+        {isLetterEpid(employee.epid) && <AccountDigitsHint account={watchedAccount} bankName={payroll.bankName} />}
       </div>
       <div className="border-l pl-4">
         <FileUpload
