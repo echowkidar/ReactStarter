@@ -12,7 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, CheckCircle2, FileText, Loader2, LogOut, Pencil, Printer, Search, Upload, XCircle } from "lucide-react";
 import {
-  CEA_APPROVALS, CEA_CLASSES, CEA_REPEAT_REASONS, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, ceaOverAge, SPOUSE_EMPLOYMENT, type CeaApproval, type SpouseEmployment,
+  CEA_APPROVALS, CEA_CLASSES, CEA_REPEAT_REASONS, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, ceaOverAge, ceaClassCheck, ceaRepeatText, SPOUSE_EMPLOYMENT, type CeaApproval, type SpouseEmployment,
   CLAIM_STATUS_HELP, CLAIM_STATUS_LABELS, CONVEYANCE_VEHICLES, DEFAULT_CONVEYANCE_RATES, EMPLOYEE_EDITABLE, HRA_OPTIONS,
   claimSummary, conveyanceAmounts, localToday, monthLabel, quarterMonths,
   type ClaimForm, type ClaimFormType, type ClaimStatus, type ConveyanceMonthReason, type ConveyanceRate,
@@ -886,7 +886,7 @@ function ConveyanceEditor({ employee, initial, fixedQuarter, onSave, onCancel, o
 
 type CeaInfo = {
   eligible: boolean; message?: string;
-  children?: Array<{ key: string; name: string; dob: string; relation: "S" | "D"; eligible: boolean; history: Array<{ session: string; className: string }> }>;
+  children?: Array<{ key: string; name: string; dob: string; relation: "S" | "D"; eligible: boolean; history: Array<{ session: string; className: string; failed?: boolean }> }>;
   sessions?: Array<{ session: string; claimedRef: string | null; approval: string; ratesEntered: boolean }>;
   schools?: Array<{ id: number; name: string; location: string; recognised: boolean }>;
   notRecognisedMessage?: string;
@@ -1041,7 +1041,7 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
   const schoolOf = (key: string) => schools.find((s) => s.id === entry(key).schoolId);
   const repeats = (key: string) => {
     const child = info.children?.find((c) => c.key === key);
-    return !!child && !!entry(key).className && child.history.some((h) => h.session === prevSession && h.className === entry(key).className);
+    return !!child && !!entry(key).className && !!session && !!ceaClassCheck(child.history, session, entry(key).className).repeat;
   };
   const notRecognised = chosen.some((k) => schoolOf(k) && !schoolOf(k)!.recognised);
   /** Age on 1 April of the chosen session when over the limit (20; 22 with disability), else null */
@@ -1206,12 +1206,21 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
 
                     {repeats(c.key) && (
                       <div className="space-y-1.5">
-                        <Label htmlFor={`cea-repeat-${c.key}`}>Reason for the same class</Label>
+                        <Label htmlFor={`cea-repeat-${c.key}`}>Reason (only if the child failed)</Label>
                         <select id={`cea-repeat-${c.key}`} value={e.repeatReason} onChange={(ev) => setEntry(c.key, { repeatReason: ev.target.value })} className={selectClass}>
                           <option value="">Choose…</option>
                           {Object.entries(CEA_REPEAT_REASONS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                         </select>
-                        <p className="text-xs text-amber-800">{c.name} was in class {e.className} in the session before too. The marksheet must be uploaded after you save the form.</p>
+                        <p className="text-xs text-amber-800">
+                          {ceaRepeatText(c.name, e.className, ceaClassCheck(c.history, session, e.className).repeat!)} If the child failed, choose the reason;
+                          the marksheet must be uploaded after you save the form. Otherwise CEA cannot be claimed for this child for this class.
+                        </p>
+                      </div>
+                    )}
+                    {!!e.className && !!session && ceaClassCheck(c.history, session, e.className).needsTenthProof && (
+                      <div className="rounded border border-blue-300 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                        CEA for a diploma is admissible only when it is taken after class 10. After you save the form, please upload the class 10
+                        marksheet or pass certificate of {c.name} (needed only once).
                       </div>
                     )}
                   </div>
@@ -1300,6 +1309,7 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
   const ceaItems = ceaChildren.flatMap((c, i) => [
     { kind: `school_certificate_${i}`, label: `School certificate (Annexure B) – ${c.name}` },
     ...(c.repeatReason ? [{ kind: `marksheet_${i}`, label: `Marksheet – ${c.name}` }] : []),
+    ...(c.needsTenthProof ? [{ kind: `tenth_marksheet_${i}`, label: `Class 10 marksheet / pass certificate – ${c.name}` }] : []),
   ]);
   const ceaHave = new Set((claim.files || []).filter((f) => f.isCurrent && f.revision === claim.revision).map((f) => f.kind));
   const ceaMissing = ceaItems.filter((x) => !ceaHave.has(x.kind));
@@ -1483,6 +1493,7 @@ export const EVENT_LABELS: Record<string, string> = {
   undertaking_uploaded: "Signed undertaking uploaded",
   school_certificate_uploaded: "School certificate uploaded",
   marksheet_uploaded: "Marksheet uploaded",
+  tenth_marksheet_uploaded: "Class 10 marksheet uploaded",
   submitted: "Submitted to department",
   cancelled: "Cancelled",
   signed_form_uploaded: "Signed form uploaded by department",

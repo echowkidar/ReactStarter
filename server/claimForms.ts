@@ -31,7 +31,7 @@ import {
   DEFAULT_CONVEYANCE_RATES, DEPARTMENT_ACTIONABLE, EMPLOYEE_EDITABLE, PCA_STATUSES, appointmentKey, claimableHalfYears,
   claimableQuarters, conveyanceAmounts, formatClaimDate, halfYearLabel, halfYearRange, isClaimFormType, monthLabel,
   quarterLabel, quarterMonths, CEA_APPROVALS, ceaApprovalFor, ceaChildAmounts, ceaClaimableSessions,
-  ceaEligibleChildren, ceaOverAge, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, sessionRange, type CeaChild, type FamilyChild,
+  ceaEligibleChildren, ceaOverAge, ceaClassCheck, ceaRepeatText, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, sessionRange, type CeaChild, type FamilyChild,
   type ClaimForm, type ClaimFormType, type ClaimSnapshot, type ClaimStatus, type ConveyanceRate, type PcaCategory,
 } from "@shared/claimForms";
 
@@ -399,12 +399,15 @@ async function ceaHistory(epid: string, employeeId: number, exceptClaimId = 0) {
     SELECT data, ref_no FROM claim_forms
     WHERE employee_id = ${employeeId} AND form_type = 'cea' AND id <> ${exceptClaimId}
       AND status NOT IN ('rejected', 'cancelled')`)).rows as any[];
-  const items: Array<{ dob: string; session: string; className: string; source: string }> = paid.map((p) => ({
-    dob: String(p.dob), session: clean(p.session), className: clean(p.class_name), source: "payroll",
+  // (the payroll's records do not say whether the child passed: taken as passed)
+  const items: Array<{ dob: string; session: string; className: string; source: string; failed: boolean }> = paid.map((p) => ({
+    dob: String(p.dob), session: clean(p.session), className: clean(p.class_name), source: "payroll", failed: false,
   }));
   for (const f of filed) {
     const d = typeof f.data === "string" ? JSON.parse(f.data) : f.data;
-    for (const c of d?.children || []) items.push({ dob: c.dob, session: d.session, className: c.className, source: f.ref_no });
+    for (const c of d?.children || []) {
+      items.push({ dob: c.dob, session: d.session, className: c.className, source: f.ref_no, failed: c.result === "failed" });
+    }
   }
   return items;
 }
@@ -453,10 +456,13 @@ async function checkCea(data: Record<string, any>, e: EmployeeRow, exceptClaimId
     if (already) {
       return { error: `CEA for ${child.name} for the session ${session} has already been ${already.source === "payroll" ? "paid" : `claimed (${already.source})`}.` };
     }
-    const before = history.find((h) => h.dob === child.dob && h.session === previousSession(session));
-    const repeatsClass = !!before && !!before.className && before.className === input.className;
-    if (repeatsClass && !input.repeatReason) {
-      return { error: `${child.name} was in class ${input.className} in the session before too. Please choose the reason (failed, or failed and changed school) and upload the marksheet.` };
+    // Same class again, the same stage after class 10 again, or anything after class 12:
+    // only with the reason (failed) and the marksheet, flagged for the dealing assistant
+    const check = ceaClassCheck(history.filter((h) => h.dob === child.dob), session, input.className);
+    const repeatsClass = !!check.repeat;
+    const repeatNote = check.repeat ? ceaRepeatText(child.name, input.className, check.repeat) : "";
+    if (check.repeat && !input.repeatReason) {
+      return { error: `${repeatNote} If the child failed, choose the reason (failed, or failed and changed school) and upload the marksheet.` };
     }
     const worked = ceaChildAmounts(session, rates, { hostel: !!input.hostel, disabled: !!input.disabled });
     if (worked.missing.length) {
@@ -468,7 +474,7 @@ async function checkCea(data: Record<string, any>, e: EmployeeRow, exceptClaimId
       name: child.name, dob: child.dob, relation: child.relation,
       schoolName: clean(school.place) ? `${clean(school.name)}, ${clean(school.place)}` : clean(school.name),
       schoolLocation: school.location,
-      repeatsClass, cea: worked.cea, hostelAmount: worked.hostel, amount: worked.cea + worked.hostel,
+      repeatsClass, repeatNote, needsTenthProof: check.needsTenthProof, cea: worked.cea, hostelAmount: worked.hostel, amount: worked.cea + worked.hostel,
     });
   }
   const total = children.reduce((s, c) => s + c.amount, 0);
@@ -490,6 +496,7 @@ function ceaUploadsMissing(claim: ClaimForm): string[] {
   (claim.data.children || []).forEach((c: any, i: number) => {
     if (!have.has(`school_certificate_${i}`)) missing.push(`the certificate of the school (Annexure B) for ${c.name}`);
     if (c.repeatReason && !have.has(`marksheet_${i}`)) missing.push(`the marksheet of ${c.name}`);
+    if (c.needsTenthProof && !have.has(`tenth_marksheet_${i}`)) missing.push(`the class 10 marksheet / pass certificate of ${c.name}`);
   });
   return missing;
 }
@@ -850,7 +857,7 @@ export function registerClaimFormRoutes(app: Express) {
       eligible: true,
       children: family.map((c) => ({
         ...c, eligible: eligible.some((x) => x.key === c.key),
-        history: history.filter((h) => h.dob === c.dob).map((h) => ({ session: h.session, className: h.className })),
+        history: history.filter((h) => h.dob === c.dob).map((h) => ({ session: h.session, className: h.className, failed: h.failed })),
       })),
       sessions: ceaClaimableSessions(today).map((s) => {
         const [from, to] = sessionRange(s);
@@ -976,13 +983,14 @@ export function registerClaimFormRoutes(app: Express) {
     if (claim.formType !== "cea") return res.status(400).json({ message: "This form has no such upload." });
     if (!EMPLOYEE_EDITABLE.includes(claim.status)) return res.status(409).json({ message: "This form can no longer be changed." });
     const kind = clean(req.query.kind);
-    const m = /^(school_certificate|marksheet)_(\d)$/.exec(kind);
+    const m = /^(school_certificate|marksheet|tenth_marksheet)_(\d)$/.exec(kind);
     const child = m ? (claim.data.children || [])[Number(m[2])] : null;
     if (!m || !child) return res.status(400).json({ message: "Unknown upload." });
     if (m[1] === "marksheet" && !child.repeatReason) return res.status(400).json({ message: "A marksheet is needed only for a child who repeats a class." });
+    if (m[1] === "tenth_marksheet" && !child.needsTenthProof) return res.status(400).json({ message: "The class 10 marksheet is not needed for this child." });
     if (!req.file) return res.status(400).json({ message: "Please choose the file (PDF, JPG or PNG, up to 10 MB)." });
     await saveClaimFile(claim, kind, req.file, employeeActor(e, req).name);
-    await logEvent(req, claim.id, m[1] === "marksheet" ? "marksheet_uploaded" : "school_certificate_uploaded", claim.status, claim.status,
+    await logEvent(req, claim.id, m[1] === "school_certificate" ? "school_certificate_uploaded" : `${m[1]}_uploaded`, claim.status, claim.status,
       employeeActor(e, req), child.name);
     res.json(forEmployee(await withDetail((await getClaim(claim.id))!)));
   }));

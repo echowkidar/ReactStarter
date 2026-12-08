@@ -27,10 +27,11 @@ import {
 /** What an uploaded file is, in words (CEA: the school certificate / marksheet of a child) */
 function fileLabel(claim: ClaimForm, kind: string): string {
   if (kind === "undertaking") return "Signed undertaking";
-  const m = /^(school_certificate|marksheet)_(\d+)$/.exec(kind);
+  const m = /^(school_certificate|marksheet|tenth_marksheet)_(\d+)$/.exec(kind);
   if (m) {
     const name = (claim.data.children || [])[Number(m[2])]?.name;
-    return `${m[1] === "marksheet" ? "Marksheet" : "School certificate"}${name ? ` – ${name}` : ""}`;
+    const what = m[1] === "marksheet" ? "Marksheet" : m[1] === "tenth_marksheet" ? "Class 10 marksheet" : "School certificate";
+    return `${what}${name ? ` – ${name}` : ""}`;
   }
   return "Signed form";
 }
@@ -417,7 +418,7 @@ function AdminClaimDialog({ claimId, onClose, onChanged }: { claimId: number; on
                         {c.disabled && <p>Disability: {c.disabilityNature}, {c.disabilityPercent}% (certificate dated {formatClaimDate(c.disabilityCertDate)})</p>}
                         {c.repeatsClass && (
                           <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-900">
-                            Same class as the session before — {CEA_REPEAT_REASONS[c.repeatReason as keyof typeof CEA_REPEAT_REASONS] || "no reason given"}; marksheet uploaded
+                            {c.repeatNote || "Same class as the session before."} Reason: {CEA_REPEAT_REASONS[c.repeatReason as keyof typeof CEA_REPEAT_REASONS] || "no reason given"}; marksheet uploaded
                           </p>
                         )}
                         <p className="font-medium">Amount: Rs. {Number(c.amount || 0).toLocaleString("en-IN")}</p>

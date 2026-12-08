@@ -449,6 +449,62 @@ export function ceaOverAge(dob: string, session: string, disabled: boolean): num
   return age >= (disabled ? CEA_AGE_LIMIT_DISABLED : CEA_AGE_LIMIT) ? age : null;
 }
 
+/**
+ * After class 10 there are two stages: class 11 or the first year of a diploma (stage 11),
+ * and class 12 or the second year of a diploma (stage 12). CEA ends with stage 12; a
+ * stage already claimed (and passed) cannot be claimed again, except after a failure.
+ */
+export function ceaStage(className: string): 11 | 12 | null {
+  const k = String(className || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (["11", "XI", "DIPI", "DIP1", "DIPLOMAI"].includes(k)) return 11;
+  if (["12", "XII", "DIPII", "DIP2", "DIPLOMAII"].includes(k)) return 12;
+  return null;
+}
+
+const isDiploma = (className: string) => /^DIP/.test(String(className || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
+const isClass10 = (className: string) => ["10", "X"].includes(String(className || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
+
+/** An earlier CEA of the same child (paid through the payroll or claimed here) */
+export interface CeaHistoryItem { session: string; className: string; failed?: boolean }
+
+export interface CeaClassCheck {
+  /** Why this class needs a reason (failed) and the marksheet, or null */
+  repeat: null | { kind: "same_class" | "same_stage" | "after_twelve"; session: string; className: string };
+  /** A diploma with no earlier record of class 10 or later: the class 10 marksheet is needed once */
+  needsTenthProof: boolean;
+}
+
+export function ceaClassCheck(history: CeaHistoryItem[], session: string, className: string): CeaClassCheck {
+  const earlier = history.filter((h) => h.session && h.session < session);
+  const prev = `${Number(session.slice(0, 4)) - 1}-${Number(session.slice(0, 4))}`;
+  const passed = earlier.filter((h) => !h.failed && ceaStage(h.className) !== null)
+    .sort((a, b) => (ceaStage(b.className)! - ceaStage(a.className)!) || b.session.localeCompare(a.session));
+  const top = passed[0];
+  const stage = ceaStage(className);
+  let repeat: CeaClassCheck["repeat"] = null;
+  if (top && ceaStage(top.className) === 12) {
+    repeat = { kind: "after_twelve", session: top.session, className: top.className };
+  } else if (stage !== null && top && ceaStage(top.className)! >= stage) {
+    repeat = { kind: "same_stage", session: top.session, className: top.className };
+  } else {
+    const same = earlier.find((h) => h.session === prev && h.className === className);
+    if (same) repeat = { kind: "same_class", session: same.session, className: same.className };
+  }
+  const needsTenthProof = isDiploma(className) && !earlier.some((h) => isClass10(h.className) || ceaStage(h.className) !== null);
+  return { repeat, needsTenthProof };
+}
+
+/** Plain-language reason a class needs the "failed" reason and the marksheet */
+export function ceaRepeatText(childName: string, className: string, repeat: NonNullable<CeaClassCheck["repeat"]>): string {
+  if (repeat.kind === "after_twelve") {
+    return `CEA is admissible only up to class 12 (or the second year of a diploma after class 10). ${childName} has already been claimed for ${repeat.className} in ${repeat.session}.`;
+  }
+  if (repeat.kind === "same_stage") {
+    return `${childName} has already been claimed for ${repeat.className} in ${repeat.session}. Class 11 and the first year of a diploma count as one stage, and class 12 and the second year as another: the same stage cannot be claimed twice.`;
+  }
+  return `${childName} was in class ${className} in the session before too.`;
+}
+
 export function ceaEligibleChildren(children: FamilyChild[]): FamilyChild[] {
   const sorted = [...children].filter((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.dob)).sort((a, b) => a.dob.localeCompare(b.dob));
   const births: FamilyChild[][] = [];
@@ -497,6 +553,8 @@ export interface CeaChild extends CeaChildInput {
   schoolName: string;
   schoolLocation: string;
   repeatsClass: boolean;   // same class as in the session before (flag for the dealing assistant)
+  repeatNote?: string;     // why: same class, same stage after class 10, or after class 12
+  needsTenthProof?: boolean; // diploma with no earlier record of class 10: class 10 marksheet uploaded
   cea: number;             // allowance for the session
   hostelAmount: number;    // hostel subsidy for the session
   amount: number;          // cea + hostelAmount
