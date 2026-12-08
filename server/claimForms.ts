@@ -351,8 +351,11 @@ function hasPcaCeaOhCode(e: EmployeeRow): boolean {
   return /^\d+$/.test(code) && Number(code) === PCA_CEA_OH_CODE;
 }
 
+/** PCA: OH code 36 and a department the Salary Section marked as a PCA department */
 async function pcaBlocked(e: EmployeeRow): Promise<string | null> {
-  return hasPcaCeaOhCode(e) ? null : NOT_ELIGIBLE;
+  if (!hasPcaCeaOhCode(e)) return NOT_ELIGIBLE;
+  if (!(await pcaDepartmentIds()).includes(certifyingDepartment(e).id)) return NOT_ELIGIBLE;
+  return null;
 }
 
 /**
