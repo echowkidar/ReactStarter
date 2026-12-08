@@ -82,7 +82,7 @@ export const CLAIM_FORM_DEFS: Record<ClaimFormType, ClaimFormDef> = {
     type: "pca", code: "PCA",
     title: "H.P.C.A. / P.C.A. Claim Form",
     shortTitle: "PCA",
-    description: "Hospital Patient Care Allowance / Patient Care Allowance. To be filled twice a year, for January to June and for July to December. Not for temporary staff.",
+    description: "Hospital Patient Care Allowance / Patient Care Allowance. To be filled twice a year, for January to June and for July to December.",
     needsUndertaking: false,
   },
   cea: {

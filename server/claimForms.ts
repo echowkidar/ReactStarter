@@ -28,7 +28,7 @@ import { ceaRates } from "./ceaSettings";
 import { codesForUserCode } from "../shared/sections";
 import {
   CLAIM_DATA_SCHEMAS, CLAIM_FORM_DEFS, CLAIM_FORM_TYPES, CLAIM_STATUS_HELP, CLAIM_STATUS_LABELS,
-  DEFAULT_CONVEYANCE_RATES, DEPARTMENT_ACTIONABLE, EMPLOYEE_EDITABLE, PCA_STATUSES, appointmentKey, claimableHalfYears,
+  DEFAULT_CONVEYANCE_RATES, DEPARTMENT_ACTIONABLE, EMPLOYEE_EDITABLE, appointmentKey, claimableHalfYears,
   claimableQuarters, conveyanceAmounts, formatClaimDate, halfYearLabel, halfYearRange, isClaimFormType, monthLabel,
   quarterLabel, quarterMonths, CEA_APPROVALS, ceaApprovalFor, ceaChildAmounts, ceaClaimableSessions,
   ceaEligibleChildren, ceaOverAge, ceaClassCheck, ceaRepeatText, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, sessionRange, type CeaChild, type FamilyChild,
@@ -200,7 +200,7 @@ type EmployeeRow = {
   id: number; epid: string; name: string; designation: string; department_id: number; pay_level: string | null;
   salary_register_no: string | null; salary_asstt: string | null; is_active: string; bank_account: string | null;
   bank_name: string | null; bank_code: string | null; joining_date: string | null; payroll_joining_date: string | null;
-  conveyance_flag: string | null; vacation_code: string | null;
+  conveyance_flag: string | null; vacation_code: string | null; oh_code: string | null;
   employment_status: string | null; payroll_confirm_date: string | null;
   department_name: string | null; hod_title: string | null; host_department_id: number | null;
   host_department_name: string | null; host_hod_title: string | null;
@@ -209,7 +209,7 @@ type EmployeeRow = {
 const EMPLOYEE_SELECT = sql`
   SELECT e.id, e.epid, e.name, e.designation, e.department_id, e.pay_level, e.salary_register_no, e.salary_asstt,
          e.is_active, e.bank_account, e.bank_name, e.bank_code, e.conveyance_flag, e.vacation_code,
-         e.employment_status, e.payroll_confirm_date::text AS payroll_confirm_date,
+         e.employment_status, e.oh_code, e.payroll_confirm_date::text AS payroll_confirm_date,
          e.joining_date::text AS joining_date, e.payroll_joining_date::text AS payroll_joining_date,
          d.name AS department_name, d.hod_title,
          h.id AS host_department_id, h.name AS host_department_name, h.hod_title AS host_hod_title
@@ -341,12 +341,18 @@ async function pcaDepartmentIds(): Promise<number[]> {
 }
 
 /** Why this employee cannot claim PCA, or null when they can */
+/**
+ * PCA and CEA forms are only for employees whose OH code (from the payroll master,
+ * copied by the Oracle sync) is 36 — whatever their employment status.
+ */
+const PCA_CEA_OH_CODE = 36;
+function hasPcaCeaOhCode(e: EmployeeRow): boolean {
+  const code = clean(e.oh_code);
+  return /^\d+$/.test(code) && Number(code) === PCA_CEA_OH_CODE;
+}
+
 async function pcaBlocked(e: EmployeeRow): Promise<string | null> {
-  if (!PCA_STATUSES.includes(clean(e.employment_status))) {
-    return "The PCA claim form is not applicable for temporary staff. Please contact your Department and the Salary Section.";
-  }
-  if (!(await pcaDepartmentIds()).includes(certifyingDepartment(e).id)) return NOT_ELIGIBLE;
-  return null;
+  return hasPcaCeaOhCode(e) ? null : NOT_ELIGIBLE;
 }
 
 /**
@@ -416,6 +422,7 @@ async function ceaHistory(epid: string, employeeId: number, exceptClaimId = 0) {
 const previousSession = (s: string) => `${Number(s.slice(0, 4)) - 1}-${Number(s.slice(0, 4))}`;
 
 async function checkCea(data: Record<string, any>, e: EmployeeRow, exceptClaimId: number): Promise<Checked> {
+  if (!hasPcaCeaOhCode(e)) return { error: NOT_ELIGIBLE, status: 403 };
   const session = String(data.session);
   if (!ceaClaimableSessions(todayIst()).includes(session)) return { error: "This session cannot be claimed here. Please contact the Salary Section." };
   if (data.spouseEmployment !== "none" && !clean(data.spouseDetails)) {
@@ -836,6 +843,7 @@ export function registerClaimFormRoutes(app: Express) {
   app.get("/api/public/forms/cea", wrap(async (req, res) => {
     const e = await claimant(req);
     if (!e) return res.status(401).json({ message: "Please enter your details again.", code: "CLAIMANT_REQUIRED" });
+    if (!hasPcaCeaOhCode(e)) return res.json({ eligible: false, message: NOT_ELIGIBLE });
     const family = await familyChildren(e.epid);
     if (!family.length) {
       return res.json({

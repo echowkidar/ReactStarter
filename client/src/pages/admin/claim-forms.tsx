@@ -106,7 +106,6 @@ export default function AdminClaimForms() {
             <h1 className="text-2xl font-semibold">Claim Forms</h1>
             <p className="text-sm text-slate-600">NPA, HRA, PCA, Conveyance Allowance and CEA forms, signed and uploaded by the departments.</p>
           </div>
-          <PcaDepartments canEdit={access.settings} />
           <ConveyanceRates canEdit={access.settings} />
           <CeaRates canEdit={access.settings} />
           <CeaSchools canEdit={!access.isViewOnly} />

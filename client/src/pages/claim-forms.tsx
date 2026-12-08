@@ -598,7 +598,6 @@ function PcaEditor({ employee, initial, fixedPeriod, onSave, onCancel, onError }
     <Card>
       <CardHeader className="pb-2">
         <CardTitle className="text-lg">H.P.C.A. / P.C.A. Claim Form</CardTitle>
-        <p className="text-sm text-slate-600">This form is not applicable for temporary staff.</p>
       </CardHeader>
       <CardContent className="space-y-5">
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm rounded border bg-slate-50 px-3 py-2">
