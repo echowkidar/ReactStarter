@@ -665,8 +665,8 @@ function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFiles
     hint: "Every employee with earnings, deductions, net and employer's share — all rolls of the month, with their status." };
   const groups: { title: string; tone: Tone; files: DownloadFile[] }[] = [
     { title: "Payment & bank", tone: "emerald", files: [
-      { name: "cashbook.xlsx", label: "Cash-Book Wise", icon: BookOpenCheck,
-        hint: "For the cash book: one row per fund (Payment Code) with its amount and cheque number(s)." },
+      { name: "cashbook.xlsx", label: "Cash-Book", icon: BookOpenCheck,
+        hint: "For the cash book: each employee's net pay and every deduction / employer share, with the cheque (or payment) that paid it, then a summary per Payment Code." },
       { name: "bankwise.xlsx", label: "Bank-Wise letter", icon: Landmark,
         hint: "Excel letter to each bank branch: cheque at the top, then Emp ID, name, account no. and net amount." },
       { name: "bank-advice.pdf", label: "Bank Advice", icon: Printer,

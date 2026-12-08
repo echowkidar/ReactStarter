@@ -1815,60 +1815,77 @@ export function registerWagePayrollRoutes(app: Express) {
     sendPdf(res, bytes, `bank-advice-${a.tag}.pdf`, true);
   }));
 
-  // Cash-Book Wise (Accounts Section format): one row per fund (Payment Code) with the cheque(s) paying its staff
+  // Cash-Book (Accounts Section format): one row per employee and component (net pay and each deduction / employer share)
+  // with the cheque or payment that paid it, then a summary per Payment Code
   app.get(`${base}/exports/cashbook.xlsx`, wrap(async (req, res) => {
     const a = await monthArgs(req, res);
     if (!a) return;
     const lines = await monthLines(a.who.section, a.month, a.year, a.sel, a.who.depts);
     if (!lines.length) return res.status(404).json({ message: "No roll has been passed for payment this month." });
     const groups = await byBranch(a.who.section, a.month, a.year, lines);
-    const funds = new Map<string, { code: string; head: string; amount: number; cheques: string[]; dates: string[]; missing: boolean }>();
-    for (const g of groups) for (const f of g.funds) {
-      const x = funds.get(f.paymentCode) || { code: f.paymentCode, head: f.headName, amount: 0, cheques: [], dates: [], missing: false };
-      x.amount += f.amount;
-      if (g.missingBank) x.missing = true;
-      else {
-        const no = g.chequeNo || "(not entered)";
-        if (!x.cheques.includes(no)) x.cheques.push(no);
-        const d = g.chequeDate ? fmtDmy(g.chequeDate) : "";
-        if (d && !x.dates.includes(d)) x.dates.push(d);
-      }
-      funds.set(f.paymentCode, x);
-    }
-    const rows: Record<string, unknown>[] = [...funds.values()].sort((x, y) => x.code.localeCompare(y.code)).map((x) => ({
-      "Code No": x.code || "-", "Description": x.head, "Amount": x.amount,
-      "Cheque No": [...x.cheques, ...(x.missing ? ["bank details missing"] : [])].join(", "), "Cheque Dated": x.dates.join(", "),
-    }));
-    rows.push({ "Code No": "", "Description": "TOTAL", "Amount": lines.reduce((s, l) => s + Number(l.net), 0), "Cheque No": "", "Cheque Dated": "" });
-    // Deductions of each fund and the payment that took each one (from the fund's paying account)
+    const groupOf = new Map<any, ChequeGroup>();
+    for (const g of groups) for (const l of g.lines) groupOf.set(l, g);
     const rem = await remLookup(a.who.section, a.month, a.year, lines);
-    const ded = new Map<string, Record<string, any>>();
-    const addRef = (f: Record<string, any>, col: string, ref: string) => {
-      if (!ref) ref = "(not entered)";
-      const list = String(f[col] || "").split(", ").filter(Boolean);
-      if (!list.includes(ref)) f[col] = [...list, ref].join(", ");
-    };
+    type Row = { code: string; head: string; chequeNo: string; chequeDate: string; branch: string; epid: string; name: string; dept: string; comp: string; order: number; amount: number };
+    const out: Row[] = [];
     for (const l of lines) {
-      const code = String(l.payment_code || "").toUpperCase();
-      const f = ded.get(code) || { "Code No": l.payment_code || "-", "Description": l.head_name || "", "Paid from": accountLabel(String(l.paid_from || "").trim()),
-        "EPF (employee + employer)": 0, "EPF paid by": "", "ESI (employee + employer)": 0, "ESI paid by": "", "MAS": 0, "MAS paid by": "",
-        "Revenue Stamp": 0, "Stamp credited by": "", "Recoveries": 0, "Recoveries credited by": "" };
-      const epf = +l.epf + +l.er_epf_total, esi = +l.esi + +l.er_esi, mas = +l.mas, st = +l.rev_stamp || 0, rc = +l.other_ded || 0;
-      if (epf) { f["EPF (employee + employer)"] += epf; addRef(f, "EPF paid by", remRef(rem(l, "EPF"))); }
-      if (esi) { f["ESI (employee + employer)"] += esi; addRef(f, "ESI paid by", remRef(rem(l, "ESI"))); }
-      if (mas) { f["MAS"] += mas; addRef(f, "MAS paid by", remRef(rem(l, "MAS"))); }
-      if (st) { f["Revenue Stamp"] += st; addRef(f, "Stamp credited by", remRef(rem(l, "STAMP"))); }
-      if (rc) { f["Recoveries"] += rc; addRef(f, "Recoveries credited by", `${recoveryLabel(l).split(" - ")[0]}: ${remRef(rem(l, recHeadOf(l))) || "(not entered)"}`); }
-      ded.set(code, f);
+      const base0 = { code: String(l.payment_code || "").trim().toUpperCase() || "-", head: String(l.head_name || "").trim(),
+        epid: String(l.epid || ""), name: String(l.name || ""), dept: String(l.department_name || "") };
+      const g = groupOf.get(l);
+      const net = Number(l.net) || 0;
+      if (net) out.push({ ...base0, comp: "Net Pay", order: 0, amount: net,
+        chequeNo: !g || g.missingBank ? "bank details missing" : g.chequeNo || "(not entered)",
+        chequeDate: g && !g.missingBank && g.chequeDate ? fmtDmy(g.chequeDate) : "",
+        branch: g && !g.missingBank ? [g.bankName, g.branch].filter(Boolean).join(", ") + (g.ifsc ? ` (${g.ifsc})` : "") : "" });
+      const ded = (comp: string, order: number, amount: number, head: string) => {
+        if (!amount) return;
+        const it = rem(l, head);
+        const no = it && it.refNo ? `${it.mode && it.mode !== "cheque" ? `${remModeLabel[it.mode] || it.mode} ` : ""}${it.refNo}${it.challanRef ? ` (${it.challanRef})` : ""}` : "(not entered)";
+        out.push({ ...base0, comp, order, amount, chequeNo: no, chequeDate: it && it.refNo && it.refDate ? fmtDmy(it.refDate) : "", branch: "" });
+      };
+      ded("EPF (Employee)", 1, Number(l.epf) || 0, "EPF");
+      ded("EPF (Employer)", 2, Number(l.er_epf_total) || 0, "EPF");
+      ded("ESI (Employee)", 3, Number(l.esi) || 0, "ESI");
+      ded("ESI (Employer)", 4, Number(l.er_esi) || 0, "ESI");
+      ded("MAS", 5, Number(l.mas) || 0, "MAS");
+      ded("Revenue Stamp", 6, Number(l.rev_stamp) || 0, "STAMP");
+      ded(recoveryLabel(l).split(" - ")[0] || "Other Recovery", 7, Number(l.other_ded) || 0, recHeadOf(l));
     }
-    const dedRows = [...ded.values()].filter((f) => f["EPF (employee + employer)"] || f["ESI (employee + employer)"] || f["MAS"] || f["Revenue Stamp"] || f["Recoveries"])
-      .sort((x, y) => String(x["Code No"]).localeCompare(String(y["Code No"])));
-    if (dedRows.length) {
-      const t: Record<string, any> = { "Code No": "", "Description": "TOTAL" };
-      for (const k of ["EPF (employee + employer)", "ESI (employee + employer)", "MAS", "Revenue Stamp", "Recoveries"]) t[k] = dedRows.reduce((s, r) => s + (Number(r[k]) || 0), 0);
-      dedRows.push(t);
+    out.sort((x, y) => x.code.localeCompare(y.code) || x.dept.localeCompare(y.dept) || x.name.localeCompare(y.name) || x.epid.localeCompare(y.epid) || x.order - y.order);
+    const total = out.reduce((s, r) => s + r.amount, 0);
+    const txt = (v: string) => ({ t: "s", v });
+    const aoa: any[][] = [
+      [`Cash-Book — ${sectionLabel(a.who.section)} — Wages for ${MONTH_NAMES[a.month - 1]} ${a.year}`],
+      [],
+      ["Payment Code", "Cheque No.", "Cheque Date", "Bank Branch Name", "EPID", "Name of Employee", "Name of Department", "Component", "Amount"],
+      ...out.map((r) => [r.code, txt(r.chequeNo), r.chequeDate, r.branch, txt(r.epid), r.name, r.dept, r.comp, r.amount]),
+      ["", "", "", "", "", "", "", "TOTAL", total],
+      [],
+      ["PAYMENT CODE SUMMARY"],
+      ["Payment Code", "Cheque No.", "Cheque Date", "Bank Branch Name", "Employees", "Description", "", "Component", "Amount"],
+    ];
+    // per Payment Code: each component and cheque once, with the number of employees, then the code's total
+    const codes = [...new Set(out.map((r) => r.code))];
+    for (const code of codes) {
+      const sum = new Map<string, Row & { emp: Set<string> }>();
+      for (const r of out.filter((x) => x.code === code)) {
+        const k = `${r.order}|${r.comp}|${r.chequeNo}|${r.chequeDate}|${r.branch}`;
+        const s = sum.get(k) || { ...r, amount: 0, emp: new Set<string>() };
+        s.amount += r.amount; s.emp.add(r.epid);
+        sum.set(k, s);
+      }
+      const list = [...sum.values()].sort((x, y) => x.order - y.order || x.comp.localeCompare(y.comp) || x.chequeNo.localeCompare(y.chequeNo));
+      for (const s of list) aoa.push([code, txt(s.chequeNo), s.chequeDate, s.branch, s.emp.size, s.head, "", s.comp, s.amount]);
+      aoa.push(["", "", "", "", "", "", "", `Total ${code}`, list.reduce((t, s) => t + s.amount, 0)]);
     }
-    sendXlsx(res, [["Cash-Book Wise", rows], ...(dedRows.length ? [["Deductions", dedRows] as [string, Record<string, unknown>[]]] : [])], `cash-book-wise-${a.tag}.xlsx`);
+    aoa.push(["", "", "", "", "", "", "", "GRAND TOTAL", total]);
+    const ws = XLSX.utils.aoa_to_sheet(aoa.map((r) => r.map((c) => (c && typeof c === "object" ? c.v : c))));
+    // cheque numbers and EPIDs stay text
+    aoa.forEach((r, ri) => r.forEach((c, ci) => {
+      if (c && typeof c === "object") ws[XLSX.utils.encode_cell({ r: ri, c: ci })] = { t: "s", v: c.v };
+    }));
+    ws["!cols"] = [{ wch: 13 }, { wch: 22 }, { wch: 12 }, { wch: 36 }, { wch: 10 }, { wch: 30 }, { wch: 30 }, { wch: 22 }, { wch: 13 }];
+    sendXlsx(res, [["Cash-Book", { ws }]], `cash-book-${a.tag}.xlsx`);
   }));
 
   // Bank-Wise (Accounts Section format): a letter sheet per bank branch — the cheque once at the top, then each account
