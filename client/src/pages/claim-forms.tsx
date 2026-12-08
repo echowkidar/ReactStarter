@@ -390,7 +390,7 @@ function Identify({ onDone }: { onDone: (e: Employee, claims: ClaimForm[]) => vo
               <Input id="doj" type="date" value={joiningDate} max={localToday()}
                 onChange={(e) => setJoiningDate(e.target.value)} required />
               <button type="button" className="text-sm rounded-sm text-blue-700 underline underline-offset-2 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background" onClick={() => setUseAccount(true)}>
-                My date of joining is not accepted
+                Use last four digits of salary account instead
               </button>
             </div>
           ) : (
@@ -398,7 +398,6 @@ function Identify({ onDone }: { onDone: (e: Employee, claims: ClaimForm[]) => vo
               <Label htmlFor="acct">Last four digits of your salary account number</Label>
               <Input id="acct" inputMode="numeric" maxLength={4} autoComplete="off" value={accountLast4}
                 onChange={(e) => setAccountLast4(e.target.value.replace(/\D/g, ""))} placeholder="4 digits" required />
-              <p className="text-xs text-slate-500">Used only where no date of joining is on record.</p>
               <button type="button" className="text-sm rounded-sm text-blue-700 underline underline-offset-2 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background" onClick={() => setUseAccount(false)}>
                 Use date of joining instead
               </button>

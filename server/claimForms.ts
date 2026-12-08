@@ -707,8 +707,8 @@ export function registerClaimFormRoutes(app: Express) {
     });
   }));
 
-  // Permanent ID + date of joining (or, where no date of joining is on record, the
-  // last four digits of the salary account). The answer never says which part was wrong.
+  // Permanent ID + either the date of joining or the last four digits of the salary
+  // account. The answer never says which part was wrong.
   app.post("/api/public/forms/identify", wrap(async (req, res) => {
     const epid = clean(req.body?.epid);
     const joiningDate = clean(req.body?.joiningDate);
@@ -727,11 +727,11 @@ export function registerClaimFormRoutes(app: Express) {
     const row = (await db.execute(sql`${EMPLOYEE_SELECT} WHERE e.epid = ${epid} AND e.is_active = 'active' ORDER BY e.id LIMIT 1`)).rows[0] as any as EmployeeRow | undefined;
     let ok = false;
     if (row) {
-      const dates = [realDate(row.payroll_joining_date), realDate(row.joining_date)].filter(Boolean);
-      if (dates.length) {
-        ok = isIsoDate(joiningDate) && dates.includes(joiningDate);
+      // Either the date of joining or the last four digits of the salary account
+      if (isIsoDate(joiningDate)) {
+        const dates = [realDate(row.payroll_joining_date), realDate(row.joining_date)].filter(Boolean);
+        ok = dates.includes(joiningDate);
       } else {
-        // no date of joining on record: last four digits of the salary account
         const account = clean(row.bank_account).replace(/\D/g, "");
         ok = accountLast4.length === 4 && account.length >= 4 && account.slice(-4) === accountLast4;
       }
