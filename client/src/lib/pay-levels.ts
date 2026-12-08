@@ -1,6 +1,6 @@
 export const PAY_LEVELS = [
   "L-1", "L-2", "L-3", "L-4", "L-5", "L-6", "L-7", "L-8", "L-9", "L-10", "AL-10", "L-11",
-"AL-11", "L-12", "AL-12", "L-13", "L-13A", "L-14", "AL-14", "L-0" // Default level
+"AL-11", "L-12", "AL-12", "L-13", "L-13A", "L-14", "AL-14", "AL-15", "L-0" // Default level
 ] as const;
 
 export type PayLevel = typeof PAY_LEVELS[number];

@@ -144,7 +144,7 @@ export const EMP_STATUS: Record<string, { label: string; app: string | null }> =
   D: { label: "Confirm / Temporary", app: null },
 };
 
-/** Oracle PAY_GRADE → app pay level. L0007→L-7, AL014→AL-14, AL13A→L-13A, L0051→L-0 */
+/** Oracle PAY_GRADE → app pay level. L0007→L-7, AL014→AL-14, AL015→AL-15, AL13A→L-13A, L0051→L-0 */
 export function mapPayLevel(grade: string | null): string | null {
   const g = (grade || "").trim().toUpperCase();
   if (!g) return null;
@@ -153,7 +153,7 @@ export function mapPayLevel(grade: string | null): string | null {
   let m = g.match(/^L00(\d{2})$/);
   if (m) { const n = Number(m[1]); return n >= 1 && n <= 14 ? `L-${n}` : null; }
   m = g.match(/^AL0(\d{2})$/);
-  if (m) { const n = Number(m[1]); return [10, 11, 12, 14].includes(n) ? `AL-${n}` : null; }
+  if (m) { const n = Number(m[1]); return [10, 11, 12, 14, 15].includes(n) ? `AL-${n}` : null; }
   return null;
 }
 
