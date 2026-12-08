@@ -31,7 +31,7 @@ import {
   DEFAULT_CONVEYANCE_RATES, DEPARTMENT_ACTIONABLE, EMPLOYEE_EDITABLE, PCA_STATUSES, appointmentKey, claimableHalfYears,
   claimableQuarters, conveyanceAmounts, formatClaimDate, halfYearLabel, halfYearRange, isClaimFormType, monthLabel,
   quarterLabel, quarterMonths, CEA_APPROVALS, ceaApprovalFor, ceaChildAmounts, ceaClaimableSessions,
-  ceaEligibleChildren, sessionRange, type CeaChild, type FamilyChild,
+  ceaEligibleChildren, ceaOverAge, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, sessionRange, type CeaChild, type FamilyChild,
   type ClaimForm, type ClaimFormType, type ClaimSnapshot, type ClaimStatus, type ConveyanceRate, type PcaCategory,
 } from "@shared/claimForms";
 
@@ -441,6 +441,10 @@ async function checkCea(data: Record<string, any>, e: EmployeeRow, exceptClaimId
     if (school.status !== "recognised") return { error: `${clean(school.name)}: ${SCHOOL_NOT_RECOGNISED}` };
     if (input.disabled && (!clean(input.disabilityNature) || !input.disabilityCertDate || !(Number(input.disabilityPercent) > 0))) {
       return { error: `For ${child.name}, please give the nature of the disability, the date of the certificate and the percentage.` };
+    }
+    const overAge = ceaOverAge(child.dob, session, !!input.disabled);
+    if (overAge !== null) {
+      return { error: `${child.name} was ${overAge} years old on 1 April ${session.slice(0, 4)}. CEA is admissible only up to ${CEA_AGE_LIMIT} years of age (${CEA_AGE_LIMIT_DISABLED} for a child with disability).` };
     }
     if (input.hostel && !(Number(input.hostelDistanceKm) > 0)) {
       return { error: `For ${child.name}, please give the distance of the hostel from your residence.` };

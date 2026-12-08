@@ -12,7 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, CheckCircle2, FileText, Loader2, LogOut, Pencil, Printer, Search, Upload, XCircle } from "lucide-react";
 import {
-  CEA_APPROVALS, CEA_CLASSES, CEA_REPEAT_REASONS, SPOUSE_EMPLOYMENT, type CeaApproval, type SpouseEmployment,
+  CEA_APPROVALS, CEA_CLASSES, CEA_REPEAT_REASONS, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, ceaOverAge, SPOUSE_EMPLOYMENT, type CeaApproval, type SpouseEmployment,
   CLAIM_STATUS_HELP, CLAIM_STATUS_LABELS, CONVEYANCE_VEHICLES, DEFAULT_CONVEYANCE_RATES, EMPLOYEE_EDITABLE, HRA_OPTIONS,
   claimSummary, conveyanceAmounts, localToday, monthLabel, quarterMonths,
   type ClaimForm, type ClaimFormType, type ClaimStatus, type ConveyanceMonthReason, type ConveyanceRate,
@@ -1044,9 +1044,14 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
     return !!child && !!entry(key).className && child.history.some((h) => h.session === prevSession && h.className === entry(key).className);
   };
   const notRecognised = chosen.some((k) => schoolOf(k) && !schoolOf(k)!.recognised);
+  /** Age on 1 April of the chosen session when over the limit (20; 22 with disability), else null */
+  const overAge = (key: string) => {
+    const child = info.children?.find((c) => c.key === key);
+    return child && session ? ceaOverAge(child.dob, session, entry(key).disabled) : null;
+  };
   const childReady = (key: string) => {
     const e = entry(key);
-    return !!e.className && !!e.schoolId && !!schoolOf(key)?.recognised
+    return overAge(key) === null && !!e.className && !!e.schoolId && !!schoolOf(key)?.recognised
       && (!e.hostel || Number(e.hostelDistanceKm) > 0)
       && (!e.disabled || (e.disabilityNature.trim() && e.disabilityCertDate && Number(e.disabilityPercent) > 0))
       && (!repeats(key) || !!e.repeatReason);
@@ -1112,7 +1117,7 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
 
         <fieldset className="space-y-3">
           <legend className="text-sm font-medium">Children</legend>
-          <p className="text-xs text-slate-500">Tick the children you are claiming for. CEA can be claimed for the two eldest surviving children only.</p>
+          <p className="text-xs text-slate-500">Tick the children you are claiming for. CEA can be claimed for the two eldest surviving children only (both twins if the second birth gave twins), up to class 12 or {CEA_AGE_LIMIT} years of age, whichever is earlier ({CEA_AGE_LIMIT_DISABLED} years for a child with disability).</p>
           {(info.children || []).map((c) => {
             const on = chosen.includes(c.key);
             const e = entry(c.key);
@@ -1126,6 +1131,12 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
                   <span className="text-xs text-slate-500">{c.relation === "S" ? "Son" : "Daughter"} · born {c.dob.split("-").reverse().join("-")}</span>
                   {!c.eligible && <span className="text-xs">— not one of the two eldest children</span>}
                 </label>
+                {on && overAge(c.key) !== null && (
+                  <p role="alert" className="mx-3 mb-2 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+                    {c.name} was {overAge(c.key)} years old on 1 April {session.slice(0, 4)}. CEA is admissible only up to {CEA_AGE_LIMIT} years
+                    of age ({CEA_AGE_LIMIT_DISABLED} for a child with disability), so it cannot be claimed for this child for this session.
+                  </p>
+                )}
                 {on && (
                   <div className="px-3 pb-3 space-y-3">
                     <div className="grid gap-3 sm:grid-cols-2">

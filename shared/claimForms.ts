@@ -427,6 +427,28 @@ export interface FamilyChild {
  * twins (or more), all children of that birth. Children of a birth are those with
  * the same date of birth.
  */
+/**
+ * Age limit (DoPT OM A-27012/02/2017-Estt.(AL) dated 16.08.2017): CEA is admissible up to
+ * class 12 or 20 years of age, whichever is earlier; for a child with disability up to 22.
+ * Taken here as: the child has not reached the limit on the first day of the session (1 April).
+ */
+export const CEA_AGE_LIMIT = 20;
+export const CEA_AGE_LIMIT_DISABLED = 22;
+
+/** Age in completed years on a day ("YYYY-MM-DD") */
+export function ageOn(dob: string, day: string): number {
+  const [by, bm, bd] = dob.split("-").map(Number);
+  const [y, m, d] = day.split("-").map(Number);
+  return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+}
+
+/** null when the child is within the age limit for the session, else the child's age on 1 April */
+export function ceaOverAge(dob: string, session: string, disabled: boolean): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || !isSession(session)) return null;
+  const age = ageOn(dob, sessionRange(session)[0]);
+  return age >= (disabled ? CEA_AGE_LIMIT_DISABLED : CEA_AGE_LIMIT) ? age : null;
+}
+
 export function ceaEligibleChildren(children: FamilyChild[]): FamilyChild[] {
   const sorted = [...children].filter((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.dob)).sort((a, b) => a.dob.localeCompare(b.dob));
   const births: FamilyChild[][] = [];
