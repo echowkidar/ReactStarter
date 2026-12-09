@@ -62,6 +62,28 @@ async function sectionCodeRefusal(req: any, asstt: unknown, before?: unknown): P
   const codes = codesForUserCode(a.userCode);
   return codes.includes(c) ? null : `Choose your own section's dealing assistant (${codes.join(" / ")}).`;
 }
+
+/** Placeholder EPID while a section login's blank-EPID employee is checked; the real number is given at save */
+const AUTO_EPID_PLACEHOLDER = "R0000";
+/** One at a time, so two people saving together never get the same new EPID */
+let epidQueue: Promise<unknown> = Promise.resolve();
+function withEpidLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = epidQueue.then(fn, fn);
+  epidQueue = run.catch(() => undefined);
+  return run;
+}
+/** Next free wage / fund staff EPID (R0001, R0002…): above every R number of current staff and of past payrolls */
+async function nextFundEpid(): Promise<string> {
+  const r: any = await db.execute(sql`
+    SELECT COALESCE(MAX(n), 0) AS n FROM (
+      SELECT substring(upper(trim(epid)) from 2)::int AS n FROM employees WHERE upper(trim(epid)) ~ '^R[0-9]{4}$'
+      UNION ALL
+      SELECT substring(upper(trim(epid)) from 2)::int AS n FROM wage_roll_lines WHERE upper(trim(epid)) ~ '^R[0-9]{4}$'
+    ) t`);
+  const n = Number(r.rows?.[0]?.n ?? 0) + 1;
+  if (n > 9999) throw new Error("No free R number is left (R9999 is used). Please type the EPID.");
+  return `R${String(n).padStart(4, "0")}`;
+}
 import { isFundReportOpen, fundReportMonth, fundStaffCount, fundSupplementaryAllowed as fundSupplementaryAllowedFor, useUpFundSupplementary } from "./fundReports";
 
 // Helper: Check if employee's current-month attendance BLOCKS transfer.
@@ -4769,7 +4791,10 @@ export async function registerRoutes(app: Express) {
       };
 
       if (typeof employeeData.epid === "string") employeeData.epid = employeeData.epid.trim().toUpperCase();
-      if (employeeData.epid) {
+      // A section login (Accounts / Bill / Students) may leave the EPID blank: it gets the next free R number at save
+      const autoEpid = !employeeData.epid && !!sectionRoleOf(await sessionAdmin(req).catch(() => null));
+      if (autoEpid) employeeData.epid = AUTO_EPID_PLACEHOLDER;
+      else if (employeeData.epid) {
         const existingEmployee = await storage.getEmployeeByEpid(employeeData.epid);
         if (existingEmployee) {
           const dept = await storage.getDepartment(existingEmployee.departmentId);
@@ -4788,7 +4813,9 @@ export async function registerRoutes(app: Express) {
       if (kindError) return res.status(400).json({ message: kindError, details: kindError });
 
       try {
-        const employee = await storage.createEmployee(parsedData);
+        const employee = autoEpid
+          ? await withEpidLock(async () => storage.createEmployee({ ...parsedData, epid: await nextFundEpid() }))
+          : await storage.createEmployee(parsedData);
         res.status(201).json(employee);
       } catch (createEmployeeError) {
         console.error("Error creating employee:", createEmployeeError);

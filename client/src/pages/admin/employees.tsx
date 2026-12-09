@@ -114,7 +114,9 @@ export default function AdminEmployees() {
   // DUPLICATE EPID CHECK
   const [watchedEpid, setWatchedEpid] = useState("");
   // EPID that decides the employee kind (locked EPID when editing, typed EPID when adding)
-  const kindEpid = selectedEmployee?.epid || watchedEpid;
+  // A section login (Accounts / Bill / Students) may leave the EPID blank when adding: the server gives the next R number
+  const autoEpid = isSectionLogin() && !selectedEmployee?.epid && !watchedEpid.trim();
+  const kindEpid = selectedEmployee?.epid || watchedEpid || (isSectionLogin() ? "R" : "");
   // Add / Edit dialog: Salary Section staff and Revolving Funds staff have their own switches
   const showPan = fieldShown(fieldSettings, "pan", kindEpid);
   const showBank = fieldShown(fieldSettings, "bank", kindEpid);
@@ -836,7 +838,7 @@ export default function AdminEmployees() {
       return;
     }
 
-    if (!isValidEpid(kindEpid)) {
+    if (!autoEpid && !isValidEpid(kindEpid)) {
       toast({ variant: "destructive", title: "Error", description: EPID_FORMAT_MESSAGE });
       return;
     }
@@ -904,12 +906,14 @@ export default function AdminEmployees() {
     }
 
 
+    let newEpid = "";
     try {
       if (selectedEmployee) {
         await apiRequest('PATCH', `/api/employees/${selectedEmployee.id}`, apiFormData, false);
       } else {
         const res = await apiRequest('POST', '/api/admin/employees', apiFormData, false);
         const created = await res.json().catch(() => null);
+        newEpid = created?.epid ?? "";
         if (epfLetterBlob && created?.id) {
           try {
             await uploadEpfLetter(created.id, epfLetterBlob);
@@ -926,7 +930,7 @@ export default function AdminEmployees() {
       setUploads({});
       toast({
         title: "Success",
-        description: `Employee ${selectedEmployee ? 'updated' : 'created'} successfully`
+        description: selectedEmployee ? "Employee updated successfully" : `Employee created successfully${newEpid ? ` with EPID ${newEpid}` : ""}`
       });
     } catch (error) {
       console.error("Error saving employee:", error);
@@ -1335,7 +1339,7 @@ export default function AdminEmployees() {
                         className="bg-gradient-to-r from-primary to-primary/90 hover:to-primary"
                         onClick={() => {
                           setSelectedEmployee(null);
-                          setEmploymentStatus("Permanent");
+                          setEmploymentStatus(isSectionLogin() ? "" : "Permanent");
                           setSelectedDepartmentId("");
                           setSelectedDesignation("");
                           setSelectedSalaryRegisterNo("");
@@ -1368,10 +1372,10 @@ export default function AdminEmployees() {
                                   name="epid"
                                   defaultValue={selectedEmployee?.epid}
                                   className={`bg-white dark:bg-slate-800 ${selectedEmployee?.epid ? 'opacity-70 cursor-not-allowed' : ''}`}
-                                  required
+                                  required={!isSectionLogin()}
                                   maxLength={5}
                                   disabled={!!selectedEmployee?.epid}
-                                  placeholder="5 digits or 1 letter + 4 digits"
+                                  placeholder={isSectionLogin() ? "Leave blank for the next R number" : "5 digits or 1 letter + 4 digits"}
                                   onChange={(e) => {
                                     // 5 digits, or 1 letter followed by 4 digits
                                     let value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1379,14 +1383,18 @@ export default function AdminEmployees() {
                                     e.target.value = value;
                                     // Kind changed: drop a status / dealing assistant that no longer fits
                                     if (!selectedEmployee?.epid) {
-                                      if (!statusesForEpid(value).includes(employmentStatus)) {
-                                        setEmploymentStatus(isLetterEpid(value) ? "" : "Permanent");
+                                      const kv = value || (isSectionLogin() ? "R" : "");
+                                      if (!statusesForEpid(kv).includes(employmentStatus)) {
+                                        setEmploymentStatus(isLetterEpid(kv) ? "" : "Permanent");
                                       }
-                                      if (!dealingAssistantAllowed(value, selectedSalaryAsstt)) setSelectedSalaryAsstt("");
+                                      if (!dealingAssistantAllowed(kv, selectedSalaryAsstt)) setSelectedSalaryAsstt("");
                                     }
                                     setWatchedEpid(value);
                                   }}
                                 />
+                                {autoEpid && (
+                                  <p className="mt-1 text-xs text-muted-foreground">Left blank: the next free R number (e.g. R0124) is given when you save.</p>
+                                )}
                                 {duplicateEmployee && (
                                   <div className="mt-2 p-3 bg-amber-50 border border-amber-200 rounded-md text-sm text-amber-800 animate-in fade-in slide-in-from-top-1">
                                     <div className="font-semibold flex items-center gap-2">
