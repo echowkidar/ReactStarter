@@ -52,6 +52,16 @@ import { normalizePayrollFields } from "../shared/wagePayroll";
 import { applyBankList } from "./bankBranches";
 import { applyDepartmentEditRules } from "./departmentEditRules";
 import { codesForUserCode, isSectionLoginCode, sectionRoleOf } from "../shared/sections";
+
+/** A section login (Accounts / Bill / Students admin or dealing assistant) gives its staff only its own section's code */
+async function sectionCodeRefusal(req: any, asstt: unknown, before?: unknown): Promise<string | null> {
+  const a: any = await sessionAdmin(req).catch(() => null);
+  if (!sectionRoleOf(a)) return null;
+  const c = String(asstt ?? "").trim().toUpperCase();
+  if (!c || c === String(before ?? "").trim().toUpperCase()) return null;
+  const codes = codesForUserCode(a.userCode);
+  return codes.includes(c) ? null : `Choose your own section's dealing assistant (${codes.join(" / ")}).`;
+}
 import { isFundReportOpen, fundReportMonth, fundStaffCount, fundSupplementaryAllowed as fundSupplementaryAllowedFor, useUpFundSupplementary } from "./fundReports";
 
 // Helper: Check if employee's current-month attendance BLOCKS transfer.
@@ -1473,7 +1483,8 @@ export async function registerRoutes(app: Express) {
       if (typeof safeUpdates.epid === "string") safeUpdates.epid = safeUpdates.epid.trim().toUpperCase();
       {
         const cur: any = currentEmployee;
-        const payErr = normalizePayrollFields(safeUpdates, isLetterEpid(safeUpdates.epid ?? cur.epid), cur)
+        const payErr = ("salary_asstt" in safeUpdates ? await sectionCodeRefusal(req, (safeUpdates as any).salary_asstt, cur.salary_asstt) : null)
+          ?? normalizePayrollFields(safeUpdates, isLetterEpid(safeUpdates.epid ?? cur.epid), cur)
           ?? (isLetterEpid(safeUpdates.epid ?? cur.epid) ? await applyBankList(safeUpdates, cur) : null);
         if (payErr) return res.status(400).json({ message: payErr, details: payErr });
         const norm = (v: any) => String(v ?? "").trim().toUpperCase();
@@ -4770,7 +4781,8 @@ export async function registerRoutes(app: Express) {
       }
 
       const parsedData = insertEmployeeSchema.parse(employeeData);
-      const kindError = employeeKindError(parsedData, () => true)
+      const kindError = (await sectionCodeRefusal(req, (parsedData as any).salary_asstt))
+        ?? employeeKindError(parsedData, () => true)
         ?? normalizePayrollFields(parsedData as any, isLetterEpid(parsedData.epid))
         ?? (isLetterEpid(parsedData.epid) ? await applyBankList(parsedData as any) : null);
       if (kindError) return res.status(400).json({ message: kindError, details: kindError });

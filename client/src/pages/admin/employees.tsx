@@ -1,5 +1,5 @@
 import { serverLogout } from "@/lib/auth";
-import { useAdminSection, isSectionLogin, getAdminAccess } from "@/lib/admin-access";
+import { useAdminSection, isSectionLogin, getAdminAccess, getAdminSection } from "@/lib/admin-access";
 import { FundEmployeeImportDialog } from "@/components/admin/fund-employee-import-dialog";
 import { sectionCodes, codesForUserCode } from "@shared/sections";
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -18,7 +18,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import type { Employee, Department, InsertEmployee } from "@shared/schema";
 import { fieldShown } from "@shared/fieldVisibility";
-import { statusesForEpid, isLetterEpid, isValidEpid, EPID_FORMAT_MESSAGE, showsTermExpiry, dealingAssistantAllowed, dealingAssistantOptionsFor } from "@shared/employeeKind";
+import { statusesForEpid, isLetterEpid, isValidEpid, EPID_FORMAT_MESSAGE, showsTermExpiry, dealingAssistantAllowed, dealingAssistantOptionsFor, FUND_DEALING_ASSISTANTS } from "@shared/employeeKind";
 import AdminHeader from "@/components/layout/admin-header";
 import { format } from "date-fns";
 import * as XLSX from "xlsx";
@@ -134,7 +134,14 @@ export default function AdminEmployees() {
     </div>
   );
   const statusOptions = statusesForEpid(kindEpid);
-  const assistantOptions = dealingAssistantOptionsFor(kindEpid, salaryAssistantOptions);
+  // A section login (Accounts / Bill / Students) gives its staff only its own section's code (Accounts: ACC or OTH)
+  const ownSectionCodes = isSectionLogin() ? sectionCodes(getAdminSection()) : [];
+  const assistantOptions = ownSectionCodes.length
+    ? FUND_DEALING_ASSISTANTS.filter((d) => ownSectionCodes.includes(d.value)).map((d) => ({ value: d.value, label: d.label }))
+    : dealingAssistantOptionsFor(kindEpid, salaryAssistantOptions);
+  useEffect(() => {
+    if (isDialogOpen && ownSectionCodes.length === 1 && !selectedSalaryAsstt) setSelectedSalaryAsstt(ownSectionCodes[0]);
+  }, [isDialogOpen, ownSectionCodes.join(), selectedSalaryAsstt]);
   const [duplicateEmployee, setDuplicateEmployee] = useState<{ name: string; departmentName: string } | null>(null);
 
   useEffect(() => {
