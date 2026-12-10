@@ -81,12 +81,17 @@ export async function setupSessions(app: Express) {
  * Cookie domain shared by "www.<site>" and "<site>": the site is reachable on both,
  * while stored file links use one of them. Without this, a login made on www is not
  * sent to links without www (and the other way round). No domain for localhost / IPs.
+ * "fast.<site>" (the same app reached through a second route, not Cloudflare) shares it
+ * too: otherwise the "<site>" cookie is also sent there, two cookies of the same name
+ * arrive and a fresh login on "fast." is lost.
  */
+const SHARED_HOST_PREFIXES = ["www.", "fast."];
 export function cookieDomainFor(req: Request): string | undefined {
   if (process.env.COOKIE_DOMAIN) return process.env.COOKIE_DOMAIN;
   const host = String(req.hostname || "").toLowerCase();
   if (!host || host === "localhost" || !host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":")) return undefined;
-  return host.startsWith("www.") ? host.slice(4) : host;
+  const prefix = SHARED_HOST_PREFIXES.find((p) => host.startsWith(p) && host.slice(p.length).includes("."));
+  return prefix ? host.slice(prefix.length) : host;
 }
 
 /** Start a fresh session id at login (no session fixation), keeping the other role's login */
