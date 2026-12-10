@@ -348,7 +348,20 @@ export function registerWageSlipPublicRoutes(app: Express) {
   const base = "/api/public/wage-slip";
   app.use(`${base}/login`, rateLimit({ windowMs: 15 * 60_000, max: 30, message: "Too many attempts from this network. Please wait 15 minutes." }));
   app.use(`${base}/identify`, rateLimit({ windowMs: 15 * 60_000, max: 20, message: "Too many attempts from this network. Please wait 15 minutes." }));
+  app.use(`${base}/start`, rateLimit({ windowMs: 15 * 60_000, max: 30, message: "Too many attempts from this network. Please wait 15 minutes." }));
   app.use(base, rateLimit({ windowMs: 60_000, max: 120 }));
+
+  // Step 1 of signing in: the Employee ID alone says what comes next - the PIN (a PIN is set)
+  // or the details check (first time). An unknown ID gets the same answer as "no PIN yet", so
+  // the only thing this tells is whether an ID has a PIN; the details check then needs a match.
+  app.post(`${base}/start`, wrap(async (req, res) => {
+    const epid = clean(req.body?.epid).toUpperCase();
+    if (!/^[A-Z]\d{4}$/.test(epid)) return res.status(400).json({ message: "Enter your Employee ID (e.g. R0001)." });
+    const e = (await db.execute(sql`
+      SELECT id FROM employees WHERE UPPER(TRIM(epid)) = ${epid} ORDER BY (is_active = 'active') DESC, id LIMIT 1`)).rows[0] as any;
+    const row = e ? await pinRow(Number(e.id)) : null;
+    res.json({ next: row ? "pin" : "details" });
+  }));
 
   // EPID + date of joining, or EPID + full bank account number
   app.post(`${base}/identify`, wrap(async (req, res) => {

@@ -122,13 +122,16 @@ export default function WageSlipPage() {
   const [employee, setEmployee] = useState<Employee | null>(null);
   const [slips, setSlips] = useState<SlipItem[]>([]);
   const [open, setOpen] = useState<number | null>(null);
-  const [screen, setScreen] = useState<"login" | "details" | "set-pin">("login");
+  // Signing in: the Employee ID first, then the PIN (PIN set) or the details check (first time / forgot PIN)
+  const [screen, setScreen] = useState<"id" | "pin" | "details" | "set-pin">("id");
+  const [epid, setEpid] = useState("");
+  const [detailsFor, setDetailsFor] = useState<"first" | "forgot">("first");
   const [notice, setNotice] = useState("");
   const [tab, setTab] = useState<"slips" | "profile">("slips");
   const [hasPhoto, setHasPhoto] = useState(false);
   const [photoV, setPhotoV] = useState(0);
 
-  const reset = () => { setEmployee(null); setSlips([]); setOpen(null); setScreen("login"); setTab("slips"); setHasPhoto(false); };
+  const reset = () => { setEmployee(null); setSlips([]); setOpen(null); setScreen("id"); setTab("slips"); setHasPhoto(false); };
   const fail = (error: any) => {
     if (error?.code === "SLIP_REQUIRED") {
       reset();
@@ -150,16 +153,25 @@ export default function WageSlipPage() {
   }, []);
 
   if (loading) return <Shell><div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-slate-400" /></div></Shell>;
-  const enter = async () => { try { setNotice(""); setScreen("login"); await loadMe(); } catch (e) { fail(e); } };
-  const toLogin = (msg = "") => { setNotice(msg); setScreen("login"); };
+  const enter = async () => { try { setNotice(""); setScreen("id"); await loadMe(); } catch (e) { fail(e); } };
+  // back to the start; with a message (a PIN was e-mailed) straight to the PIN step of the same ID
+  const toLogin = (msg = "") => { setNotice(msg); setScreen(msg && epid ? "pin" : "id"); };
   if (!employee && screen === "set-pin") {
     return <Shell><SetPin onDone={enter} onRestart={() => toLogin()} /></Shell>;
   }
   if (!employee && screen === "details") {
-    return <Shell><Identify onSetPin={() => setScreen("set-pin")} onBack={toLogin} /></Shell>;
+    return <Shell><Identify initialEpid={epid} mode={detailsFor} onEpid={setEpid} onSetPin={() => setScreen("set-pin")} onBack={toLogin} /></Shell>;
+  }
+  if (!employee && screen === "pin") {
+    return <Shell><PinLogin epid={epid} notice={notice} onDone={(step) => (step === "set-pin" ? setScreen("set-pin") : enter())}
+      onChangeId={() => { setNotice(""); setScreen("id"); }}
+      onForgot={() => { setNotice(""); setDetailsFor("forgot"); setScreen("details"); }} /></Shell>;
   }
   if (!employee) {
-    return <Shell><PinLogin notice={notice} onDone={(step) => (step === "set-pin" ? setScreen("set-pin") : enter())} onDetails={() => { setNotice(""); setScreen("details"); }} /></Shell>;
+    return <Shell><EpidStep initial={epid} notice={notice} onNext={(id, next) => {
+      setEpid(id); setNotice("");
+      if (next === "pin") setScreen("pin"); else { setDetailsFor("first"); setScreen("details"); }
+    }} /></Shell>;
   }
 
   return (
@@ -465,15 +477,56 @@ const epidInput = (epid: string, setEpid: (v: string) => void) => (
   </div>
 );
 
-/** Employee ID + 6-digit PIN */
-function PinLogin({ notice, onDone, onDetails }: { notice: string; onDone: (step: string | null) => void; onDetails: () => void }) {
-  const [epid, setEpid] = useState("");
+/** Step 1: the Employee ID alone; the server says whether the PIN or the details check comes next */
+function EpidStep({ initial, notice, onNext }: { initial: string; notice: string; onNext: (epid: string, next: "pin" | "details") => void }) {
+  const [epid, setEpid] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ok = /^[A-Z]\d{4}$/.test(epid);
+
+  const submit = async (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setError(""); setBusy(true);
+    try {
+      const r = await api("POST", "/start", { epid });
+      onNext(epid, r.next === "pin" ? "pin" : "details");
+    } catch (e: any) {
+      setError(e.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-lg">View your pay slip</CardTitle>
+        <p className="text-sm text-slate-600">For Revolving Funds or Other Similar Funds staff. Enter your Employee ID to begin.</p>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit} className="space-y-4 max-w-sm">
+          {notice && <Alert kind="info">{notice}</Alert>}
+          {epidInput(epid, setEpid)}
+          {error && <Alert kind="error">{error}</Alert>}
+          <Button type="submit" className="h-10 w-full sm:w-auto" disabled={busy || !ok}>
+            {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Continue
+          </Button>
+          <p className="text-xs text-slate-500">If you have set a PIN you will be asked for it next. The first time, you will confirm your details and set a PIN.</p>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Step 2 (a PIN is set): the 6-digit PIN for the chosen Employee ID */
+function PinLogin({ epid, notice, onDone, onChangeId, onForgot }: {
+  epid: string; notice: string; onDone: (step: string | null) => void; onChangeId: () => void; onForgot: () => void;
+}) {
   const [pin, setPin] = useState("");
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const captcha = useCaptcha();
-  const ok = /^[A-Z]\d{4}$/.test(epid) && pin.length === 6 && !!captcha.token;
+  const ok = pin.length === 6 && !!captcha.token;
 
   const submit = async (ev: React.FormEvent) => {
     ev.preventDefault();
@@ -490,26 +543,33 @@ function PinLogin({ notice, onDone, onDetails }: { notice: string; onDone: (step
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-lg">View your pay slip</CardTitle>
-        <p className="text-sm text-slate-600">For Revolving Funds or Other Similar Funds staff. Sign in with your Employee ID and your 6-digit PIN.</p>
+        <CardTitle className="text-lg">Enter your PIN</CardTitle>
+        <p className="text-sm text-slate-600">
+          Employee ID <span className="font-mono font-medium">{epid}</span>{" "}
+          <button type="button" className="text-blue-700 underline text-xs" onClick={onChangeId}>Not you? Change</button>
+        </p>
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="space-y-4 max-w-sm">
           {notice && <Alert kind="info">{notice}</Alert>}
-          {epidInput(epid, setEpid)}
           <div className="space-y-1.5">
-            <Label htmlFor="ws-pin">PIN</Label>
-            <PinInput id="ws-pin" value={pin} onChange={setPin} />
+            <Label htmlFor="ws-pin">6-digit PIN</Label>
+            <PinInput id="ws-pin" value={pin} onChange={setPin} autoFocus />
           </div>
           <Remember checked={remember} onChange={setRemember} />
           <div ref={captcha.ref} />
           {error && <Alert kind="error">{error}</Alert>}
-          <Button type="submit" disabled={busy || !ok}>
-            {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Sign in
-          </Button>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+            <Button type="button" variant="outline" className="h-10 w-full sm:w-auto" onClick={onChangeId} disabled={busy}>
+              <ArrowLeft className="h-4 w-4 mr-1" /> Back
+            </Button>
+            <Button type="submit" className="h-10 w-full sm:w-auto" disabled={busy || !ok}>
+              {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Sign in
+            </Button>
+          </div>
           <div className="border-t pt-3 text-sm text-slate-600">
-            First time here, or forgot your PIN?{" "}
-            <button type="button" className="text-blue-700 underline" onClick={onDetails}>First time / Forgot PIN</button>
+            Forgot your PIN?{" "}
+            <button type="button" className="text-blue-700 underline" onClick={onForgot}>Get a new PIN</button>
           </div>
         </form>
       </CardContent>
@@ -518,8 +578,11 @@ function PinLogin({ notice, onDone, onDetails }: { notice: string; onDone: (step
 }
 
 /** Employee ID + date of joining or bank account: first PIN, or a new PIN by e-mail */
-function Identify({ onSetPin, onBack }: { onSetPin: () => void; onBack: (msg?: string) => void }) {
-  const [epid, setEpid] = useState("");
+function Identify({ initialEpid, mode, onEpid, onSetPin, onBack }: {
+  initialEpid: string; mode: "first" | "forgot"; onEpid: (epid: string) => void; onSetPin: () => void; onBack: (msg?: string) => void;
+}) {
+  const [epid, setEpidState] = useState(initialEpid);
+  const setEpid = (v: string) => { setEpidState(v); onEpid(v); };
   const [joiningDate, setJoiningDate] = useState("");
   const [useAccount, setUseAccount] = useState(false);
   const [bankAccount, setBankAccount] = useState("");
@@ -575,8 +638,10 @@ function Identify({ onSetPin, onBack }: { onSetPin: () => void; onBack: (msg?: s
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-lg">First time / Forgot PIN</CardTitle>
-        <p className="text-sm text-slate-600">Enter your Employee ID and your date of joining or bank account number. The first time, you will then set your PIN.</p>
+        <CardTitle className="text-lg">{mode === "forgot" ? "Forgot your PIN" : "First time here? Set up your PIN"}</CardTitle>
+        <p className="text-sm text-slate-600">{mode === "forgot"
+          ? "Confirm who you are with your date of joining or bank account number. A new PIN will then be e-mailed to you."
+          : "No PIN is set for this Employee ID yet. Confirm who you are with your date of joining or bank account number, then choose your PIN."}</p>
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="space-y-4 max-w-sm">
