@@ -10,7 +10,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, CheckCircle2, FileText, Loader2, LogOut, Pencil, Printer, Search, Upload, XCircle } from "lucide-react";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { ArrowLeft, CheckCircle2, ChevronRight, FileText, Loader2, LogOut, Pencil, Printer, Search, Send, Upload, XCircle } from "lucide-react";
 import {
   CEA_APPROVALS, CEA_CLASSES, CEA_REPEAT_REASONS, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, ceaOverAge, ceaClassCheck, ceaRepeatText, SPOUSE_EMPLOYMENT, type CeaApproval, type SpouseEmployment,
   CLAIM_STATUS_HELP, CLAIM_STATUS_LABELS, CONVEYANCE_VEHICLES, DEFAULT_CONVEYANCE_RATES, EMPLOYEE_EDITABLE, HRA_OPTIONS,
@@ -55,22 +56,53 @@ export function ClaimStatusBadge({ status }: { status: ClaimStatus }) {
   return <Badge variant="outline" className={`${STATUS_COLOURS[status]} border-0 font-medium whitespace-nowrap`}>{CLAIM_STATUS_LABELS[status]}</Badge>;
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+const HOME_LINK = (
+  <a href="/" className="flex shrink-0 items-center gap-1 rounded-md border border-input px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <ArrowLeft className="h-4 w-4" /><span className="hidden sm:inline">Back to</span> Home
+  </a>
+);
+
+function Shell({ children, right = HOME_LINK }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b">
+      <header className="sticky top-0 z-30 border-b bg-white print:hidden">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-3">
           <img src="/logo_favicon/favicon-32x32.png" onError={retryImage} alt="" className="h-8 w-8" />
-          <div>
-            <h1 className="text-base font-semibold leading-tight">Salary Section — Online Claim Forms</h1>
+          <div className="min-w-0">
+            <h1 className="text-base font-semibold leading-tight"><span className="hidden sm:inline">Salary Section — </span>Online Claim Forms</h1>
             <p className="text-xs text-slate-500">Aligarh Muslim University</p>
           </div>
-          <a href="/" className="ml-auto flex shrink-0 items-center gap-1 rounded-md border border-input px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <ArrowLeft className="h-4 w-4" /><span className="hidden sm:inline">Back to</span> Home
-          </a>
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
+            {right}
+          </div>
         </div>
       </header>
       <main className="max-w-3xl mx-auto px-4 py-6 space-y-4">{children}</main>
+    </div>
+  );
+}
+
+function PageBar({ label, onBack }: { label: string; onBack: () => void }) {
+  return (
+    <div className="flex items-center print:hidden">
+      <Button variant="outline" className="h-10" onClick={onBack}><ArrowLeft className="h-4 w-4 mr-1" />{label}</Button>
+    </div>
+  );
+}
+
+function FormActions({ ready, busy, onSave, onBack, hint }: {
+  ready: boolean; busy: boolean; onSave: () => void | Promise<void>; onBack: () => void; hint?: string;
+}) {
+  return (
+    <div className="sticky bottom-0 z-20 -mx-6 -mb-6 mt-2 rounded-b-lg border-t bg-white px-6 py-3 print:hidden">
+      {!ready && !busy && <p className="text-xs text-slate-500 mb-2">{hint ?? "Fill in all the required details and tick the declaration to save."}</p>}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="outline" className="h-10 w-full sm:w-auto" onClick={onBack} disabled={busy}>Back without saving</Button>
+        <Button className="h-10 w-full sm:w-auto" disabled={!ready || busy} onClick={() => { void onSave(); }}>
+          {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save and continue
+        </Button>
+      </div>
     </div>
   );
 }
@@ -86,6 +118,9 @@ export default function ClaimFormsPage() {
   const [filledBy, setFilledBy] = useState<string | null>(null);
   // what is open: the list, a new form of one type, or one existing claim
   const [view, setView] = useState<{ kind: "home" } | { kind: "new"; type: ClaimFormType } | { kind: "claim"; id: number; edit?: boolean }>({ kind: "home" });
+
+  // A new page (list, form, edit) starts at the top, with its back button in view
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [view.kind, (view as any).id, (view as any).type, (view as any).edit]);
 
   const fail = (error: any) => {
     if (error?.code === "CLAIMANT_REQUIRED") {
@@ -138,21 +173,23 @@ export default function ClaimFormsPage() {
   const openClaim = view.kind === "claim" ? claims.find((c) => c.id === view.id) : undefined;
 
   return (
-    <Shell>
+    <Shell right={
+      <Button variant="outline" className="h-10 shrink-0" title={filledBy ? "Finish filling for this employee" : "Close the forms and log out"}
+        aria-label={filledBy ? "Finish filling for this employee" : "Close the forms and log out"} onClick={async () => {
+          await api("POST", "/logout").catch(() => { });
+          if (filledBy) { window.close(); window.location.href = "/dashboard/forms"; return; }
+          setEmployee(null); setClaims([]); setView({ kind: "home" });
+        }}>
+        <LogOut className="h-4 w-4 mr-1" />{filledBy ? "Finish" : <><span className="hidden sm:inline">Close & </span>Logout</>}
+      </Button>
+    }>
       <Card>
-        <CardContent className="py-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+        <CardContent className="py-3 flex flex-wrap items-center gap-x-6 gap-y-2">
           <div className="flex-1 min-w-[220px]">
             <p className="font-semibold">{employee.name}</p>
             <p className="text-sm text-slate-600">{employee.designation} · {employee.departmentName}</p>
             <p className="text-xs text-slate-500">Permanent ID {employee.epid}</p>
           </div>
-          <Button variant="outline" size="sm" onClick={async () => {
-            await api("POST", "/logout").catch(() => { });
-            if (filledBy) { window.close(); window.location.href = "/dashboard/forms"; return; }
-            setEmployee(null); setClaims([]); setView({ kind: "home" });
-          }}>
-            <LogOut className="h-4 w-4 mr-1" /> {filledBy ? "Finish" : "Close"}
-          </Button>
           {filledBy && (
             <p className="w-full rounded-md bg-blue-50 border border-blue-200 px-3 py-2 text-sm text-blue-800">
               Being filled by <b>{filledBy}</b> on behalf of this employee. The employee must sign the printed form.
@@ -168,9 +205,12 @@ export default function ClaimFormsPage() {
             <CardContent className="grid gap-3 sm:grid-cols-2">
               {forms.map((f) => (
                 <button key={f.type} onClick={() => setView({ kind: "new", type: f.type })}
-                  className="text-left rounded-lg border bg-white p-4 hover:border-blue-500 hover:bg-blue-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
-                  <p className="font-semibold flex items-center gap-2"><FileText className="h-4 w-4 text-blue-600" />{f.title}</p>
-                  <p className="text-sm text-slate-600 mt-1">{f.description}</p>
+                  className="text-left min-h-[44px] flex items-start justify-between gap-3 rounded-lg border bg-white p-4 hover:border-blue-500 hover:bg-blue-50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                  <div>
+                    <p className="font-semibold flex items-center gap-2"><FileText className="h-4 w-4 text-blue-600" />{f.title}</p>
+                    <p className="text-sm text-slate-600 mt-1">{f.description}</p>
+                  </div>
+                  <span className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-blue-700 pt-0.5">Fill form <ChevronRight className="h-4 w-4" /></span>
                 </button>
               ))}
             </CardContent>
@@ -190,6 +230,7 @@ export default function ClaimFormsPage() {
                       {c.filledBy && <p className="text-xs text-blue-600">Filled by department</p>}
                     </div>
                     <ClaimStatusBadge status={c.status} />
+                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
                   </button>
                 ))}
               </div>
@@ -197,6 +238,10 @@ export default function ClaimFormsPage() {
           </Card>
         </>
       )}
+
+      {view.kind === "new" && <PageBar label="All forms" onBack={() => setView({ kind: "home" })} />}
+      {view.kind === "claim" && openClaim && view.edit && <PageBar label="Back to the form" onBack={() => setView({ kind: "claim", id: openClaim.id })} />}
+      {view.kind === "claim" && openClaim && !view.edit && <PageBar label="All forms" onBack={() => setView({ kind: "home" })} />}
 
       {view.kind === "new" && view.type === "conveyance" && (
         <ConveyanceEditor
@@ -312,7 +357,6 @@ export default function ClaimFormsPage() {
       {view.kind === "claim" && openClaim && !view.edit && (
         <ClaimView
           claim={openClaim} info={forms.find((f) => f.type === openClaim.formType)!}
-          onBack={() => setView({ kind: "home" })}
           onEdit={() => setView({ kind: "claim", id: openClaim.id, edit: true })}
           onChange={putClaim} onError={fail}
         />
@@ -405,7 +449,7 @@ function Identify({ onDone }: { onDone: (e: Employee, claims: ClaimForm[]) => vo
           )}
           <div ref={captchaRef} />
           {error && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">{error}</p>}
-          <Button type="submit" disabled={busy || !token || epid.length !== 5}>
+          <Button type="submit" className="h-10 w-full sm:w-auto" disabled={busy || !token || epid.length !== 5}>
             {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Continue
           </Button>
         </form>
@@ -439,7 +483,7 @@ function TrackStatus() {
             <Label htmlFor="track-epid">Permanent ID Number</Label>
             <Input id="track-epid" inputMode="numeric" maxLength={5} value={epid} onChange={(e) => setEpid(e.target.value.replace(/\D/g, ""))} className="w-32" required />
           </div>
-          <Button type="submit" variant="outline" disabled={busy}><Search className="h-4 w-4 mr-1" /> Check</Button>
+          <Button type="submit" variant="outline" className="h-10" disabled={busy}><Search className="h-4 w-4 mr-1" /> Check</Button>
         </form>
         {error && <p role="alert" className="text-sm text-red-700 mt-3">{error}</p>}
         {result && (
@@ -485,7 +529,7 @@ function ClaimEditor({ info, employee, initial, onSave, onCancel }: {
         <CardHeader className="pb-2"><CardTitle className="text-lg">{info.title}</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{npaCheck.message}</p>
-          <Button variant="outline" onClick={onCancel}>Back</Button>
+          <Button variant="outline" className="h-10" onClick={onCancel}><ArrowLeft className="h-4 w-4 mr-1" />Back to all forms</Button>
         </CardContent>
       </Card>
     );
@@ -541,16 +585,11 @@ function ClaimEditor({ info, employee, initial, onSave, onCancel }: {
           <span>I have read the above and it is correct to the best of my knowledge.</span>
         </label>
 
-        <div className="flex gap-2">
-          <Button disabled={!ready || busy} onClick={async () => {
-            setBusy(true);
-            await onSave(info.type === "hra" ? { wefDate, option, declared: true } : { wefDate, declared: true });
-            setBusy(false);
-          }}>
-            {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save and continue
-          </Button>
-          <Button variant="outline" onClick={onCancel} disabled={busy}>Cancel</Button>
-        </div>
+        <FormActions ready={ready} busy={busy} onBack={onCancel} onSave={async () => {
+          setBusy(true);
+          await onSave(info.type === "hra" ? { wefDate, option, declared: true } : { wefDate, declared: true });
+          setBusy(false);
+        }} />
       </CardContent>
     </Card>
   );
@@ -603,7 +642,7 @@ function PcaEditor({ employee, initial, fixedPeriod, onSave, onCancel, onError }
         <CardHeader className="pb-2"><CardTitle className="text-lg">H.P.C.A. / P.C.A. Claim Form</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{info.message}</p>
-          <Button variant="outline" onClick={onCancel}>Back</Button>
+          <Button variant="outline" className="h-10" onClick={onCancel}><ArrowLeft className="h-4 w-4 mr-1" />Back to all forms</Button>
         </CardContent>
       </Card>
     );
@@ -691,16 +730,11 @@ function PcaEditor({ employee, initial, fixedPeriod, onSave, onCancel, onError }
           <span>I have read the above and it is correct to the best of my knowledge.</span>
         </label>
 
-        <div className="flex gap-2">
-          <Button disabled={!ready || busy} onClick={async () => {
-            setBusy(true);
-            await onSave({ period, confirmation: confirmation.trim(), joiningDate, joiningSession, transferFrom: transferred ? transferFrom.trim() : "", transferDate: transferred ? transferDate : "", declared: true });
-            setBusy(false);
-          }}>
-            {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save and continue
-          </Button>
-          <Button variant="outline" onClick={onCancel} disabled={busy}>Cancel</Button>
-        </div>
+        <FormActions ready={ready} busy={busy} onBack={onCancel} onSave={async () => {
+          setBusy(true);
+          await onSave({ period, confirmation: confirmation.trim(), joiningDate, joiningSession, transferFrom: transferred ? transferFrom.trim() : "", transferDate: transferred ? transferDate : "", declared: true });
+          setBusy(false);
+        }} />
       </CardContent>
     </Card>
   );
@@ -765,7 +799,7 @@ function ConveyanceEditor({ employee, initial, fixedQuarter, onSave, onCancel, o
         <CardHeader className="pb-2"><CardTitle className="text-lg">Conveyance Allowance Bill</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{info.message}</p>
-          <Button variant="outline" onClick={onCancel}>Back</Button>
+          <Button variant="outline" className="h-10" onClick={onCancel}><ArrowLeft className="h-4 w-4 mr-1" />Back to all forms</Button>
         </CardContent>
       </Card>
     );
@@ -884,16 +918,11 @@ function ConveyanceEditor({ employee, initial, fixedQuarter, onSave, onCancel, o
           <span>I hereby declare that the above statement is true to the best of my knowledge and belief and based on record.</span>
         </label>
 
-        <div className="flex gap-2">
-          <Button disabled={!ready || busy} onClick={async () => {
-            setBusy(true);
-            await onSave(bills.map((b) => ({ quarter: b.quarter, address: address.trim(), vehicleType, vehicleRegNo: vehicleRegNo.trim(), months: b.months, declared: true })));
-            setBusy(false);
-          }}>
-            {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save and continue
-          </Button>
-          <Button variant="outline" onClick={onCancel} disabled={busy}>Cancel</Button>
-        </div>
+        <FormActions ready={ready} busy={busy} onBack={onCancel} onSave={async () => {
+          setBusy(true);
+          await onSave(bills.map((b) => ({ quarter: b.quarter, address: address.trim(), vehicleType, vehicleRegNo: vehicleRegNo.trim(), months: b.months, declared: true })));
+          setBusy(false);
+        }} />
       </CardContent>
     </Card>
   );
@@ -1043,7 +1072,7 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
         <CardHeader className="pb-2"><CardTitle className="text-lg">Children Education Allowance (CEA) / Hostel Subsidy</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">{info.message}</p>
-          <Button variant="outline" onClick={onCancel}>Back</Button>
+          <Button variant="outline" className="h-10" onClick={onCancel}><ArrowLeft className="h-4 w-4 mr-1" />Back to all forms</Button>
         </CardContent>
       </Card>
     );
@@ -1286,12 +1315,7 @@ function CeaEditor({ employee, initial, fixedSession, onSave, onCancel, onError 
         </label>
         {notRecognised && <p className="text-sm text-red-700">The form cannot be saved while a chosen school is not recognised.</p>}
 
-        <div className="flex gap-2">
-          <Button disabled={!ready || busy} onClick={save}>
-            {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save and continue
-          </Button>
-          <Button variant="outline" onClick={onCancel} disabled={busy}>Cancel</Button>
-        </div>
+        <FormActions ready={ready} busy={busy} onBack={onCancel} onSave={save} />
       </CardContent>
     </Card>
   );
@@ -1313,8 +1337,8 @@ function Step({ n, done, title, children }: { n: number; done?: boolean; title: 
   );
 }
 
-function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
-  claim: ClaimForm; info: FormInfo; onBack: () => void; onEdit: () => void;
+function ClaimView({ claim, info, onEdit, onChange, onError }: {
+  claim: ClaimForm; info: FormInfo; onEdit: () => void;
   onChange: (c: ClaimForm) => void; onError: (e: any) => void;
 }) {
   const [busy, setBusy] = useState("");
@@ -1341,7 +1365,6 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
   return (
     <Card>
       <CardHeader className="pb-2">
-        <button onClick={onBack} className="text-sm font-medium text-blue-700 flex items-center gap-1 mb-1 w-fit rounded-sm underline-offset-2 hover:underline hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ring-offset-background"><ArrowLeft className="h-4 w-4" /> All forms</button>
         <div className="flex flex-wrap items-center gap-3">
           <CardTitle className="text-lg flex-1">{info.title}</CardTitle>
           <ClaimStatusBadge status={claim.status} />
@@ -1379,8 +1402,8 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
                 ? "The file has the form and, for every child, the school certificate (Annexure B) and the self declaration. Print on A4 paper."
                 : info.needsUndertaking ? "Both pages are in one file. Print on A4 paper." : "Print on A4 paper."}</p>
               <div className="flex flex-wrap gap-2">
-                <Button asChild variant="outline" size="sm"><a href={pdfUrl} target="_blank" rel="noopener"><Printer className="h-4 w-4 mr-1" /> Open to print</a></Button>
-                <Button variant="outline" size="sm" onClick={onEdit}><Pencil className="h-4 w-4 mr-1" /> Edit form</Button>
+                <Button asChild variant="outline" className="h-9"><a href={pdfUrl} target="_blank" rel="noopener"><Printer className="h-4 w-4 mr-1" /> Open to print</a></Button>
+                <Button variant="outline" className="h-9" onClick={onEdit}><Pencil className="h-4 w-4 mr-1" /> Edit form</Button>
               </div>
               <p className="text-xs">If you edit the form after printing, print it again: the old print will not be accepted.</p>
             </Step>
@@ -1407,7 +1430,7 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
                       return (
                         <li key={x.kind} className="flex flex-wrap items-center gap-2">
                           <span className="min-w-[200px]">{x.label}</span>
-                          <Button variant="outline" size="sm" disabled={!!busy} aria-label={`${have ? "Upload again" : "Choose file"}: ${x.label}`}
+                          <Button variant="outline" className="h-9" disabled={!!busy} aria-label={`${have ? "Upload again" : "Choose file"}: ${x.label}`}
                             onClick={() => { ceaKind.current = x.kind; ceaFileRef.current?.click(); }}>
                             {busy === x.kind ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Upload className="h-4 w-4 mr-1" />}
                             {have ? "Upload again" : "Choose file"}
@@ -1419,8 +1442,8 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
                   </ul>
                 </Step>
                 <Step n={4} title="Submit the form">
-                  <Button disabled={!!busy || ceaMissing.length > 0} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
-                    {busy === "submit" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Submit the form
+                  <Button className="h-10" disabled={!!busy || ceaMissing.length > 0} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
+                    {busy === "submit" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />} Submit the form
                   </Button>
                   {ceaMissing.length > 0 && <p className="text-xs font-medium text-amber-800">The form can be submitted after all the uploads above are done.</p>}
                 </Step>
@@ -1444,15 +1467,15 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
                       body.append("file", file);
                       run("upload", () => api("POST", `/claims/${claim.id}/undertaking`, body));
                     }} />
-                  <Button variant="outline" size="sm" disabled={!!busy} onClick={() => fileRef.current?.click()}>
+                  <Button variant="outline" className="h-9" disabled={!!busy} onClick={() => fileRef.current?.click()}>
                     {busy === "upload" ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Upload className="h-4 w-4 mr-1" />}
                     {claim.hasUndertaking ? "Upload again" : "Choose file"}
                   </Button>
                   {claim.hasUndertaking && <p className="text-green-700">Undertaking uploaded.</p>}
                 </Step>
                 <Step n={4} title="Submit, then hand the signed certificate to your department">
-                  <Button disabled={!!busy || !claim.hasUndertaking} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
-                    {busy === "submit" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Submit the form
+                  <Button className="h-10" disabled={!!busy || !claim.hasUndertaking} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
+                    {busy === "submit" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />} Submit the form
                   </Button>
                   {!claim.hasUndertaking && <p className="text-xs font-medium text-amber-800">The form can be submitted after the signed undertaking is uploaded.</p>}
                 </Step>
@@ -1460,8 +1483,8 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
             ) : (
               <>
                 <Step n={2} title="Submit the form">
-                  <Button disabled={!!busy} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
-                    {busy === "submit" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Submit the form
+                  <Button className="h-10" disabled={!!busy} onClick={() => run("submit", () => api("POST", `/claims/${claim.id}/submit`))}>
+                    {busy === "submit" ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />} Submit the form
                   </Button>
                 </Step>
                 <Step n={3} title="Sign the printed form and hand it to your department">
@@ -1474,7 +1497,7 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
           <div className="space-y-3">
             <p className="text-sm rounded border bg-slate-50 px-3 py-2">{CLAIM_STATUS_HELP[claim.status]}</p>
             {claim.status !== "cancelled" && (
-              <Button asChild variant="outline" size="sm"><a href={pdfUrl} target="_blank" rel="noopener"><Printer className="h-4 w-4 mr-1" /> Open to print</a></Button>
+              <Button asChild variant="outline" className="h-9"><a href={pdfUrl} target="_blank" rel="noopener"><Printer className="h-4 w-4 mr-1" /> Open to print</a></Button>
             )}
           </div>
         )}
@@ -1494,10 +1517,13 @@ function ClaimView({ claim, info, onBack, onEdit, onChange, onError }: {
         )}
 
         {["draft", "submitted", "returned_employee"].includes(claim.status) && (
-          <Button variant="outline" size="sm" className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800" disabled={!!busy}
-            onClick={() => { if (window.confirm("Cancel this form? This cannot be undone.")) run("cancel", () => api("POST", `/claims/${claim.id}/cancel`)); }}>
-            <XCircle className="h-4 w-4 mr-1" /> Cancel this form
-          </Button>
+          <div className="border-t pt-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
+            <p className="text-xs text-slate-500">Don't need this form any more? Cancelling cannot be undone.</p>
+            <Button variant="outline" className="h-9 border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800" disabled={!!busy}
+              onClick={() => { if (window.confirm("Cancel this form? This cannot be undone.")) run("cancel", () => api("POST", `/claims/${claim.id}/cancel`)); }}>
+              <XCircle className="h-4 w-4 mr-1" /> Cancel this form
+            </Button>
+          </div>
         )}
       </CardContent>
     </Card>
