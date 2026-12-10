@@ -283,17 +283,29 @@ export function halfYearRange(key: string): [string, string] {
   return half === "1" ? [`${year}-01-01`, `${year}-06-30`] : [`${year}-07-01`, `${year}-12-31`];
 }
 
+/** Earliest half-year a PCA claim can be filled for online (January to June 2025) */
+export const PCA_EARLIEST_HALF_YEAR = "2025-1";
+/** How many half-years before the present one can still be claimed (late claims) */
+const PCA_HALF_YEARS_BACK = 6;
+
 /**
  * Half-years a PCA claim can be filled for on `today` ("YYYY-MM-DD"), newest first:
  * the next one (only in June / December, just before it starts), the present one and
- * the one before it (a late claim).
+ * the ones before it (late claims) back to January 2025, at most six back.
  */
 export function claimableHalfYears(today: string): string[] {
   const [y, m] = today.split("-").map(Number);
   const present = m <= 6 ? `${y}-1` : `${y}-2`;
-  const before = m <= 6 ? `${y - 1}-2` : `${y}-1`;
   const next = m <= 6 ? `${y}-2` : `${y + 1}-1`;
-  return [...(m === 6 || m === 12 ? [next] : []), present, before];
+  const out = m === 6 || m === 12 ? [next] : [];
+  let [py, ph] = present.split("-").map(Number);
+  for (let i = 0; i <= PCA_HALF_YEARS_BACK; i++) {
+    const key = `${py}-${ph}`;
+    if (Number(py) * 2 + ph < Number(PCA_EARLIEST_HALF_YEAR.slice(0, 4)) * 2 + Number(PCA_EARLIEST_HALF_YEAR.slice(5))) break;
+    out.push(key);
+    if (ph === 1) { py -= 1; ph = 2; } else { ph = 1; }
+  }
+  return out;
 }
 
 /** How the claim stands against the payroll of the six months before it */
