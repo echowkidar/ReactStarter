@@ -1,10 +1,11 @@
 // Admin dashboard: Active Users timeline.
 // Stacked areas per type (Departments / Admins / Employees, same colours as the
-// count boxes). Hover: counts and names at that time. Click: the full list.
+// count boxes) with a thin line for the total on top. Mid-tone colours that read on
+// both the light and the dark theme. Hover: counts and names. Click: the full list.
 // The server sends one point per time bucket (1 min for 1h / 6h, larger for
 // longer periods): the highest count of each type in it and everyone online in it.
 import { useMemo, useState } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
@@ -21,12 +22,14 @@ export type ActiveHistory = { stepSeconds: number; start: string; points: Active
 
 type SeriesKey = "departments" | "admins" | "employees";
 const SERIES: { key: SeriesKey; t: ActiveUserKind; short: string; label: string; color: string }[] = [
-  { key: "departments", t: "d", short: "Depts", label: "Departments", color: "#3b82f6" },
-  { key: "admins", t: "a", short: "Admins", label: "Admins", color: "#a855f7" },
-  { key: "employees", t: "e", short: "Emps", label: "Employees", color: "#10b981" },
+  { key: "departments", t: "d", short: "Depts", label: "Departments", color: "#6366f1" }, // indigo
+  { key: "admins", t: "a", short: "Admins", label: "Admins", color: "#f59e0b" },           // amber
+  { key: "employees", t: "e", short: "Emps", label: "Employees", color: "#14b8a6" },       // teal
 ];
 
-type Row = { ts: number; departments: number; admins: number; employees: number; total: number; users: ActiveHistoryPoint["users"]; gap?: boolean };
+type Row = { ts: number; departments: number; admins: number; employees: number; total: number; users: ActiveHistoryPoint["users"]; gap?: boolean; shown?: number };
+
+const MUTED = "hsl(var(--muted-foreground))";
 
 const TZ = "Asia/Kolkata";
 const hm = (t: number) => new Date(t).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: TZ });
@@ -107,6 +110,39 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
     return [start, Math.max(last, Date.now() - stepSeconds * 1000)];
   }, [history, rows, stepSeconds]);
 
+  // At most ~120 points on the chart: neighbouring buckets are joined (highest count of
+  // each type, everyone online in them), so minute-to-minute jitter does not turn the
+  // chart into a comb. The hover and the click list use the joined bucket.
+  const MAX_POINTS = 120;
+  const factor = Math.max(1, Math.ceil(rows.length / MAX_POINTS));
+  const chartStep = stepSeconds * factor;
+  const chartRows = useMemo(() => {
+    const joined: Row[] = [];
+    for (let i = 0; i < rows.length; i += factor) {
+      const part = rows.slice(i, i + factor);
+      const seen = new Set<string>();
+      const users = part.flatMap((r) => r.users).filter((u) => {
+        const k = `${u.t}|${u.n}|${u.x ?? ""}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      joined.push({
+        ts: part[0].ts,
+        departments: Math.max(...part.map((r) => r.departments)),
+        admins: Math.max(...part.map((r) => r.admins)),
+        employees: Math.max(...part.map((r) => r.employees)),
+        total: Math.max(...part.map((r) => r.total)),
+        users,
+        gap: part.every((r) => r.gap),
+      });
+    }
+    // Total of the types on show: the line on top of the stack
+    return joined.map((r) => ({ ...r, shown: SERIES.reduce((sum, s) => sum + (hidden.has(s.key) ? 0 : r[s.key]), 0) }));
+  }, [rows, hidden, factor]);
+  // Minute-by-minute steps for one hour; a smooth curve for longer periods (much calmer)
+  const curve = period === "1h" ? "stepAfter" : "monotone";
+
   const shortAxis = period === "1h" || period === "6h" || period === "24h";
   const toggle = (k: SeriesKey) => setHidden((h) => {
     const n = new Set(h);
@@ -126,16 +162,16 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
             title={hidden.has(s.key) ? `Show ${s.label}` : `Hide ${s.label}`}
             className={cn("inline-flex items-center gap-1 text-[9px] font-semibold uppercase tracking-wide transition-opacity", hidden.has(s.key) && "opacity-40 line-through")}
           >
-            <span className="h-2 w-2 rounded-sm" style={{ background: s.color }} />
-            <span style={{ color: s.color }}>{s.short}</span>
+            <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />
+            <span className="text-muted-foreground">{s.short}</span>
           </button>
         ))}
       </div>
 
       <div className="min-h-0 flex-1">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart
-            data={rows}
+          <ComposedChart
+            data={chartRows}
             margin={{ top: 4, right: 4, left: -25, bottom: 0 }}
             onClick={(s: any) => {
               const row: Row | undefined = s?.activePayload?.[0]?.payload;
@@ -146,28 +182,28 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
             <defs>
               {SERIES.map((s) => (
                 <linearGradient key={s.key} id={`au-fill-${s.key}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={s.color} stopOpacity={0.95} />
-                  <stop offset="100%" stopColor={s.color} stopOpacity={0.7} />
+                  <stop offset="0%" stopColor={s.color} stopOpacity={0.55} />
+                  <stop offset="100%" stopColor={s.color} stopOpacity={0.18} />
                 </linearGradient>
               ))}
             </defs>
-            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="currentColor" strokeOpacity={0.12} />
+            <CartesianGrid vertical={false} stroke={MUTED} strokeOpacity={0.15} />
             <XAxis
               dataKey="ts"
               type="number"
               scale="time"
               domain={domain}
               allowDataOverflow
-              tick={{ fontSize: 9 }}
+              tick={{ fontSize: 9, fill: MUTED }}
               axisLine={false}
               tickLine={false}
-              minTickGap={30}
+              minTickGap={40}
               tickFormatter={(v) => (shortAxis ? hm(v) : dayMonth(v))}
             />
-            <YAxis tick={{ fontSize: 9 }} width={45} axisLine={false} tickLine={false} allowDecimals={false} domain={[0, (max: number) => Math.max(2, max)]} />
+            <YAxis tick={{ fontSize: 9, fill: MUTED }} width={45} tickCount={4} axisLine={false} tickLine={false} allowDecimals={false} domain={[0, (max: number) => Math.max(2, max)]} />
             <Tooltip
-              content={<ChartTooltip stepSeconds={stepSeconds} hidden={hidden} />}
-              cursor={{ stroke: "currentColor", strokeOpacity: 0.35, strokeDasharray: "3 3" }}
+              content={<ChartTooltip stepSeconds={chartStep} hidden={hidden} />}
+              cursor={{ stroke: MUTED, strokeOpacity: 0.5, strokeDasharray: "3 3" }}
               wrapperStyle={{ zIndex: 50, outline: "none" }}
               allowEscapeViewBox={{ x: false, y: true }}
               isAnimationActive={false}
@@ -178,7 +214,7 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
                 dataKey={s.key}
                 name={s.label}
                 stackId="users"
-                type="stepAfter"
+                type={curve}
                 // No outline: in a stack a type with 0 would draw its line on top of the others
                 stroke="none"
                 fill={`url(#au-fill-${s.key})`}
@@ -187,11 +223,23 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
                 dot={false}
                 activeDot={(p: any) =>
                   p?.payload?.[s.key] > 0
-                    ? <circle key={`${s.key}-${p.index}`} cx={p.cx} cy={p.cy} r={3} fill={s.color} stroke="#fff" strokeWidth={1} />
+                    ? <circle key={`${s.key}-${p.index}`} cx={p.cx} cy={p.cy} r={3} fill={s.color} stroke="hsl(var(--background))" strokeWidth={1.5} />
                     : <g key={`${s.key}-${p.index}`} />}
               />
             ))}
-          </AreaChart>
+            {/* Thin outline of the total (the areas themselves have none) */}
+            <Line
+              dataKey="shown"
+              type={curve}
+              stroke={MUTED}
+              strokeOpacity={0.55}
+              strokeWidth={1}
+              dot={false}
+              activeDot={false}
+              isAnimationActive={false}
+              legendType="none"
+            />
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
 
@@ -201,9 +249,9 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
           {selected && (
             <>
               <DialogHeader>
-                <DialogTitle>Online · {whenLabel(selected.ts, stepSeconds)}</DialogTitle>
+                <DialogTitle>Online · {whenLabel(selected.ts, chartStep)}</DialogTitle>
                 <DialogDescription>
-                  {stepSeconds <= 60
+                  {chartStep <= 60
                     ? `${selected.total} ${selected.total === 1 ? "person" : "people"} online at this minute.`
                     : `Most at one time: ${selected.total}. The list shows everyone who was online in this time.`}
                 </DialogDescription>
@@ -216,7 +264,7 @@ export function ActiveUsersChart({ history, period }: { history?: ActiveHistory;
                       <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
                         <span className="h-2.5 w-2.5 rounded-sm" style={{ background: s.color }} />
                         {s.label}
-                        <span className="text-muted-foreground">({stepSeconds <= 60 ? selected[s.key] : list.length})</span>
+                        <span className="text-muted-foreground">({chartStep <= 60 ? selected[s.key] : list.length})</span>
                       </div>
                       {list.length === 0 ? (
                         <p className="pl-4 text-xs text-muted-foreground">{selected[s.key] > 0 ? "Names not recorded for this time." : "Nobody."}</p>

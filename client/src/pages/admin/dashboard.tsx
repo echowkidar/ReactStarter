@@ -1577,57 +1577,62 @@ export default function AdminDashboard() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 mb-4">
           {/* Live Active Users */}
           {/* Live Active Users - Expanded with Graph */}
-          <div className="col-span-1 sm:col-span-2 lg:col-span-6 bg-gradient-to-br from-purple-50 to-indigo-50 p-2 rounded-lg border border-purple-200 shadow-sm flex gap-3 h-[160px]">
+          <div className="col-span-1 sm:col-span-2 lg:col-span-6 bg-card p-2 rounded-lg border shadow-sm flex gap-3 h-[160px]">
 
             {/* Sidebar: Header + Stats + Controls */}
-            <div className="flex flex-col justify-between w-32 shrink-0 border-r border-purple-100 pr-2">
+            <div className="flex flex-col justify-between w-32 shrink-0 border-r pr-2">
               <div className="space-y-1">
                 <div className="flex items-center gap-1.5">
-                  <div className="p-1 bg-purple-100 rounded-full">
-                    <Users className="h-3.5 w-3.5 text-purple-600" />
+                  <div className="p-1 bg-card border rounded-full">
+                    <Users className="h-3.5 w-3.5 text-foreground/70" />
                   </div>
                   <div>
-                    <h3 className="text-[11px] font-bold text-purple-800 leading-tight">Active Users</h3>
-                    <p className="text-[8px] text-purple-600">Live • Auto-refresh</p>
+                    <h3 className="text-[11px] font-bold text-foreground leading-tight">Active Users</h3>
+                    <p className="text-[8px] text-muted-foreground flex items-center gap-1">
+                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#14b8a6] animate-pulse" />Live • Auto-refresh
+                    </p>
                   </div>
                 </div>
 
                 {/* Compact Stats Grid */}
                 <div className="grid grid-cols-3 gap-1 mt-2">
                   <div
-                    className="text-center py-1 px-1 bg-white/70 rounded border border-purple-100 shadow-sm col-span-3 cursor-pointer hover:bg-purple-50 transition-colors"
+                    className="text-center py-1 px-1 bg-card rounded border col-span-3 cursor-pointer hover:border-foreground/30 transition-colors"
                     onClick={() => setActiveUsersPopup({ open: true, type: 'all' })}
                   >
-                    <p className="text-xl font-bold text-purple-700 leading-none">{activeUsersStats.total}</p>
-                    <p className="text-[8px] uppercase tracking-wider text-purple-600 font-semibold">Total</p>
+                    <p className="text-xl font-bold text-foreground leading-none tabular-nums">{activeUsersStats.total}</p>
+                    <p className="text-[8px] uppercase tracking-wider text-muted-foreground font-semibold">Total</p>
                   </div>
                   <div
-                    className="text-center py-1 px-0.5 bg-white/70 rounded border border-purple-100 cursor-pointer hover:bg-purple-50 transition-colors"
+                    className="text-center py-1 px-0.5 bg-card rounded border border-t-2 cursor-pointer hover:border-foreground/30 transition-colors"
+                    style={{ borderTopColor: "#6366f1" }}
                     onClick={() => setActiveUsersPopup({ open: true, type: 'department' })}
                   >
-                    <p className="text-sm font-bold text-blue-600 leading-none">{activeUsersStats.departments}</p>
-                    <p className="text-[7px] uppercase tracking-wider text-blue-500 font-semibold">Depts</p>
+                    <p className="text-sm font-bold text-foreground leading-none tabular-nums">{activeUsersStats.departments}</p>
+                    <p className="text-[7px] uppercase tracking-wider text-muted-foreground font-semibold">Depts</p>
                   </div>
                   <div
-                    className="text-center py-1 px-0.5 bg-white/70 rounded border border-purple-100 cursor-pointer hover:bg-purple-50 transition-colors"
+                    className="text-center py-1 px-0.5 bg-card rounded border border-t-2 cursor-pointer hover:border-foreground/30 transition-colors"
+                    style={{ borderTopColor: "#f59e0b" }}
                     onClick={() => setActiveUsersPopup({ open: true, type: 'admin' })}
                   >
-                    <p className="text-sm font-bold text-purple-600 leading-none">{activeUsersStats.admins}</p>
-                    <p className="text-[7px] uppercase tracking-wider text-purple-500 font-semibold">Admins</p>
+                    <p className="text-sm font-bold text-foreground leading-none tabular-nums">{activeUsersStats.admins}</p>
+                    <p className="text-[7px] uppercase tracking-wider text-muted-foreground font-semibold">Admins</p>
                   </div>
                   <div
-                    className="text-center py-1 px-0.5 bg-white/70 rounded border border-purple-100 cursor-pointer hover:bg-purple-50 transition-colors"
+                    className="text-center py-1 px-0.5 bg-card rounded border border-t-2 cursor-pointer hover:border-foreground/30 transition-colors"
+                    style={{ borderTopColor: "#14b8a6" }}
                     onClick={() => setActiveUsersPopup({ open: true, type: 'employee' })}
                   >
-                    <p className="text-sm font-bold text-emerald-600 leading-none">{activeUsersStats.employees ?? 0}</p>
-                    <p className="text-[7px] uppercase tracking-wider text-emerald-500 font-semibold">Emps</p>
+                    <p className="text-sm font-bold text-foreground leading-none tabular-nums">{activeUsersStats.employees ?? 0}</p>
+                    <p className="text-[7px] uppercase tracking-wider text-muted-foreground font-semibold">Emps</p>
                   </div>
                 </div>
               </div>
 
               {/* Time Period Selector - Compact */}
               <Select value={activeUsersPeriod} onValueChange={setActiveUsersPeriod}>
-                <SelectTrigger className="w-full h-6 text-[10px] bg-white/80 border-purple-200 px-2 min-h-0">
+                <SelectTrigger className="w-full h-6 text-[10px] bg-card px-2 min-h-0">
                   <SelectValue placeholder="Period" />
                 </SelectTrigger>
                 <SelectContent>
