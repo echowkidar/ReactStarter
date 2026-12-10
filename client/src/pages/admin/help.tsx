@@ -412,7 +412,7 @@ function sectionTopics(): HelpTopic[] {
       summary: t("Add, change, import and disable staff.", "स्टाफ़ जोड़ना, बदलना, इम्पोर्ट और disable करना।"),
       blocks: [
         { kind: "steps", items: [
-          t("Open **Employees**. Press **Add Employee** for a new person (the Employee ID starts with a letter, for example R0001; leave it blank and the next free R number is given when you save).", "**Employees** खोलें। नए कर्मचारी के लिए **Add Employee** दबाएँ (Employee ID अक्षर से शुरू होती है, जैसे R0001; खाली छोड़ें तो Save करने पर अगला खाली R नंबर अपने आप मिल जाता है)।"),
+          t("Open **Employees**. Press **Add Employee** for a new person (the Employee ID starts with a letter, for example R0001; leave it blank and the next free number of your section's series is given when you save: Accounts R…, Bill B…, Students S…).", "**Employees** खोलें। नए कर्मचारी के लिए **Add Employee** दबाएँ (Employee ID अक्षर से शुरू होती है, जैसे R0001; खाली छोड़ें तो Save करने पर आपके सेक्शन की सीरीज़ का अगला खाली नंबर अपने आप मिल जाता है: Accounts R…, Bill B…, Students S…)।"),
           t("Fill the wage details:", "वेतन की जानकारी भरें:"),
         ] },
         { kind: "list", items: [

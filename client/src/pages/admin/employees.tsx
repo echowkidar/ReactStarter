@@ -1,7 +1,7 @@
 import { serverLogout } from "@/lib/auth";
 import { useAdminSection, isSectionLogin, getAdminAccess, getAdminSection } from "@/lib/admin-access";
 import { FundEmployeeImportDialog } from "@/components/admin/fund-employee-import-dialog";
-import { sectionCodes, codesForUserCode } from "@shared/sections";
+import { sectionCodes, codesForUserCode, epidLetterOf } from "@shared/sections";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -113,10 +113,11 @@ export default function AdminEmployees() {
 
   // DUPLICATE EPID CHECK
   const [watchedEpid, setWatchedEpid] = useState("");
-  // EPID that decides the employee kind (locked EPID when editing, typed EPID when adding)
-  // A section login (Accounts / Bill / Students) may leave the EPID blank when adding: the server gives the next R number
+  // A section login (Accounts / Bill / Students) may leave the EPID blank when adding: the server gives the next number of its own series (Accounts R, Bill B, Students S)
+  const ownEpidLetter = isSectionLogin() ? epidLetterOf(getAdminSection()) : "";
   const autoEpid = isSectionLogin() && !selectedEmployee?.epid && !watchedEpid.trim();
-  const kindEpid = selectedEmployee?.epid || watchedEpid || (isSectionLogin() ? "R" : "");
+  // EPID that decides the employee kind (locked EPID when editing, typed EPID when adding)
+  const kindEpid = selectedEmployee?.epid || watchedEpid || ownEpidLetter;
   // Add / Edit dialog: Salary Section staff and Revolving Funds staff have their own switches
   const showPan = fieldShown(fieldSettings, "pan", kindEpid);
   const showBank = fieldShown(fieldSettings, "bank", kindEpid);
@@ -1375,7 +1376,7 @@ export default function AdminEmployees() {
                                   required={!isSectionLogin()}
                                   maxLength={5}
                                   disabled={!!selectedEmployee?.epid}
-                                  placeholder={isSectionLogin() ? "Leave blank for the next R number" : "5 digits or 1 letter + 4 digits"}
+                                  placeholder={isSectionLogin() ? `Leave blank for the next ${ownEpidLetter} number` : "5 digits or 1 letter + 4 digits"}
                                   onChange={(e) => {
                                     // 5 digits, or 1 letter followed by 4 digits
                                     let value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1383,7 +1384,7 @@ export default function AdminEmployees() {
                                     e.target.value = value;
                                     // Kind changed: drop a status / dealing assistant that no longer fits
                                     if (!selectedEmployee?.epid) {
-                                      const kv = value || (isSectionLogin() ? "R" : "");
+                                      const kv = value || ownEpidLetter;
                                       if (!statusesForEpid(kv).includes(employmentStatus)) {
                                         setEmploymentStatus(isLetterEpid(kv) ? "" : "Permanent");
                                       }
@@ -1393,7 +1394,7 @@ export default function AdminEmployees() {
                                   }}
                                 />
                                 {autoEpid && (
-                                  <p className="mt-1 text-xs text-muted-foreground">Left blank: the next free R number (e.g. R0124) is given when you save.</p>
+                                  <p className="mt-1 text-xs text-muted-foreground">Left blank: the next free {ownEpidLetter} number (e.g. {ownEpidLetter}0124) is given when you save.</p>
                                 )}
                                 {duplicateEmployee && (
                                   <div className="mt-2 p-3 bg-amber-50 border border-amber-200 rounded-md text-sm text-amber-800 animate-in fade-in slide-in-from-top-1">

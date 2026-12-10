@@ -29,6 +29,12 @@ export function sectionCodes(section: SectionKey): string[] {
   return section === "salary" ? [] : CODES[section];
 }
 
+/** EPID series letter of a fund section's staff: Accounts R0001…, Bill B0001…, Students S0001… (empty for salary) */
+const EPID_LETTER: Record<Exclude<SectionKey, "salary">, string> = { accounts: "R", bill: "B", students: "S" };
+export function epidLetterOf(section: SectionKey): string {
+  return section === "salary" ? "" : EPID_LETTER[section];
+}
+
 /** The section a section-login admin belongs to (by user code); everyone else → salary */
 export function sectionOfAdmin(userCode: string | null | undefined): SectionKey {
   const c = String(userCode ?? "").trim().toUpperCase();
