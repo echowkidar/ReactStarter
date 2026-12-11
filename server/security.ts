@@ -5,20 +5,20 @@ import crypto from "crypto";
 import path from "path";
 import { sql } from "drizzle-orm";
 import { db } from "./db";
-import { sessionAdmin, sessionDepartmentId, cookieDomainFor } from "./auth";
+import { sessionAdmin, sessionDepartmentId, cookieDomainFor, SHARED_HOST_PREFIXES } from "./auth";
 
 // ── Headers ──────────────────────────────────────────────────────────────────
 // No full script CSP yet (the app loads Turnstile, Google fonts, OpenCV, a local
 // scanner websocket…); these directives are safe for all pages.
 
 /**
- * This site on both hosts ("<site>" and "www.<site>"): stored file links use one of
- * them while the page may be open on the other, so PDFs shown in <object>/<iframe>
- * must be allowed from both.
+ * This site on all its hosts ("<site>", "www.<site>", "fast.<site>"): stored file links
+ * use one of them while the page may be open on another, so PDFs shown in
+ * <object>/<iframe> must be allowed from all.
  */
 function siteSources(req: Request): string {
   const domain = cookieDomainFor(req);
-  return domain ? `'self' https://${domain} https://www.${domain}` : "'self'";
+  return domain ? ["'self'", `https://${domain}`, ...SHARED_HOST_PREFIXES.map((p) => `https://${p}${domain}`)].join(" ") : "'self'";
 }
 
 export function securityHeaders(req: Request, res: Response, next: NextFunction) {
