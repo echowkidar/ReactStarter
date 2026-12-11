@@ -788,7 +788,11 @@ export function registerClaimFormRoutes(app: Express) {
   app.get("/api/public/forms/me", wrap(async (req, res) => {
     const e = await claimant(req);
     if (!e) return res.status(401).json({ message: "Please enter your details again.", code: "CLAIMANT_REQUIRED" });
-    res.json({ employee: employeeSummary(e), claims: await claimsOfEmployee(Number(e.id)), filledBy: filledByDepartment(req) });
+    res.json({
+      employee: employeeSummary(e), claims: await claimsOfEmployee(Number(e.id)), filledBy: filledByDepartment(req),
+      // who fills it on behalf: the page offers "Back to Claim Forms" of that login and its Logout
+      filledByType: req.session.claimByDepartment?.actorType || null,
+    });
   }));
 
   app.post("/api/public/forms/logout", wrap(async (req, res) => {

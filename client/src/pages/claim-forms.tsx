@@ -10,6 +10,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { logout as departmentLogout } from "@/lib/auth";
+import { logoutAdmin } from "@/components/layout/admin-header";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ArrowLeft, CheckCircle2, ChevronRight, FileText, Loader2, LogOut, Pencil, Printer, Search, Send, Upload, XCircle } from "lucide-react";
 import {
@@ -116,6 +118,7 @@ export default function ClaimFormsPage() {
   const [claims, setClaims] = useState<ClaimForm[]>([]);
   // a department login filling the forms for the employee (its name), or null
   const [filledBy, setFilledBy] = useState<string | null>(null);
+  const [filledByType, setFilledByType] = useState<"department" | "staff" | "admin" | null>(null);
   // what is open: the list, a new form of one type, or one existing claim
   const [view, setView] = useState<{ kind: "home" } | { kind: "new"; type: ClaimFormType } | { kind: "claim"; id: number; edit?: boolean }>({ kind: "home" });
 
@@ -142,6 +145,7 @@ export default function ClaimFormsPage() {
             setEmployee(me.employee);
             setClaims(me.claims);
             setFilledBy(me.filledBy || null);
+            setFilledByType(me.filledByType || null);
           } catch { /* not identified yet */ }
         }
       } catch { /* shown as closed */ }
@@ -173,16 +177,38 @@ export default function ClaimFormsPage() {
   const openClaim = view.kind === "claim" ? claims.find((c) => c.id === view.id) : undefined;
 
   return (
-    <Shell right={
-      <Button variant="outline" className="h-10 shrink-0" title={filledBy ? "Finish filling for this employee" : "Close the forms and log out"}
-        aria-label={filledBy ? "Finish filling for this employee" : "Close the forms and log out"} onClick={async () => {
+    <Shell right={filledBy ? (
+      // Filled on behalf by a department / staff / admin login: back to its Claim Forms page, or log out fully
+      <div className="flex items-center gap-2">
+        <Button variant="outline" className="h-10 shrink-0" title="Finish filling for this employee and go back to Claim Forms"
+          aria-label="Finish filling for this employee and go back to Claim Forms" onClick={async () => {
+            await api("POST", "/logout").catch(() => { });
+            window.location.href = filledByType === "admin" ? "/admin/claim-forms" : "/dashboard/forms";
+          }}>
+          <ArrowLeft className="h-4 w-4 mr-1" /><span className="hidden sm:inline">Back to</span>Claim Forms
+        </Button>
+        <Button variant="outline" className="h-10 shrink-0 border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800"
+          title="Close the forms and log out" aria-label="Close the forms and log out" onClick={async () => {
+            if (!window.confirm("Log out? You will need to sign in again.")) return;
+            await api("POST", "/logout").catch(() => { });
+            if (filledByType === "admin") {
+              logoutAdmin((to) => { window.location.href = to; });
+            } else {
+              departmentLogout(true);
+            }
+          }}>
+          <LogOut className="h-4 w-4 mr-1" /><span className="hidden sm:inline">Close &amp;</span>Logout
+        </Button>
+      </div>
+    ) : (
+      <Button variant="outline" className="h-10 shrink-0" title="Close the forms and log out"
+        aria-label="Close the forms and log out" onClick={async () => {
           await api("POST", "/logout").catch(() => { });
-          if (filledBy) { window.close(); window.location.href = "/dashboard/forms"; return; }
           setEmployee(null); setClaims([]); setView({ kind: "home" });
         }}>
-        <LogOut className="h-4 w-4 mr-1" />{filledBy ? "Finish" : <><span className="hidden sm:inline">Close & </span>Logout</>}
+        <LogOut className="h-4 w-4 mr-1" /><span className="hidden sm:inline">Close &amp;</span>Logout
       </Button>
-    }>
+    )}>
       <Card>
         <CardContent className="py-3 flex flex-wrap items-center gap-x-6 gap-y-2">
           <div className="flex-1 min-w-[220px]">
