@@ -79,7 +79,10 @@ export async function setupSessions(app: Express) {
       && (String(req.headers.cookie || "").match(/(?:^|;\s*)amu\.sid=/g) || []).length > 1) {
       res.clearCookie(SESSION_COOKIE, { path: "/" });
     }
-    if (domain && req.session && (req.session.adminId || req.session.departmentId) && req.session.cookie.domain !== domain) {
+    // Every session gets the shared domain (logins, claim forms, pay slip): a session made on
+    // "fast." / "www." with a host-only cookie would clash with the "<site>" one. Changing only
+    // the cookie does not save an empty session, so visitors without a session get no cookie.
+    if (domain && req.session && req.session.cookie.domain !== domain) {
       req.session.cookie.domain = domain;
     }
     next();
@@ -94,7 +97,7 @@ export async function setupSessions(app: Express) {
  * too: otherwise the "<site>" cookie is also sent there, two cookies of the same name
  * arrive and a fresh login on "fast." is lost.
  */
-const SHARED_HOST_PREFIXES = ["www.", "fast."];
+export const SHARED_HOST_PREFIXES = ["www.", "fast."];
 export function cookieDomainFor(req: Request): string | undefined {
   if (process.env.COOKIE_DOMAIN) return process.env.COOKIE_DOMAIN;
   const host = String(req.hostname || "").toLowerCase();
