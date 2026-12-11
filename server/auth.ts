@@ -68,8 +68,15 @@ export async function setupSessions(app: Express) {
     },
   }));
   // Logins made before the shared-domain cookie: give them the shared domain too
-  app.use((req: Request, _res: Response, next: NextFunction) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
     const domain = cookieDomainFor(req);
+    // Two session cookies of the same name (an old host-only one of "www." / "fast." beside the
+    // shared "<site>" one): the server may read the wrong one and the login is lost. Remove the
+    // host-only one; the shared-domain cookie stays.
+    if (domain && String(req.hostname || "").toLowerCase() !== domain
+      && (String(req.headers.cookie || "").match(/(?:^|;\s*)amu\.sid=/g) || []).length > 1) {
+      res.clearCookie(SESSION_COOKIE, { path: "/" });
+    }
     if (domain && req.session && (req.session.adminId || req.session.departmentId) && req.session.cookie.domain !== domain) {
       req.session.cookie.domain = domain;
     }
