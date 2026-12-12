@@ -383,7 +383,7 @@ export default function AttendanceReports() {
   const [salaryRegisterFilter, setSalaryRegisterFilter] = useTabState<string[]>("register", []);
 
   // Dealing assistant's own salary-register order (saved per admin login)
-  const { data: registerOrderPref } = useQuery<{ value: string[] | null }>({
+  const { data: registerOrderPref, refetch: refetchRegisterOrder } = useQuery<{ value: string[] | null }>({
     queryKey: ["/api/admin/preferences/salary_register_order"],
     staleTime: 5 * 60 * 1000,
     retry: false,
@@ -393,6 +393,18 @@ export default function AttendanceReports() {
     [registerOrderPref]
   );
   const [showRegisterOrder, setShowRegisterOrder] = useState(false);
+  // Arrange only on top of the really saved order: if it could not be loaded, the
+  // dialog would start from A–Z and "Save order" would overwrite the saved one.
+  const openRegisterOrder = async () => {
+    if (!registerOrderPref) {
+      const r = await refetchRegisterOrder();
+      if (!r.data) {
+        toast({ variant: "destructive", title: "Saved order could not be loaded", description: "Please try again. Your saved register order has not been changed." });
+        return;
+      }
+    }
+    setShowRegisterOrder(true);
+  };
   const saveRegisterOrder = useMutation({
     mutationFn: async (order: string[]) => {
       const res = await apiRequest("PUT", "/api/admin/preferences/salary_register_order", { value: order });
@@ -2254,7 +2266,7 @@ export default function AttendanceReports() {
                   size="icon"
                   className="h-10 w-9 shrink-0"
                   title="Arrange register order (as in your paper register)"
-                  onClick={() => setShowRegisterOrder(true)}
+                  onClick={openRegisterOrder}
                 >
                   <ListOrdered className="h-4 w-4" />
                 </Button>

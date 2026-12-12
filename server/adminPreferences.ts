@@ -36,9 +36,10 @@ export function registerAdminPreferenceRoutes(app: Express, storage: DbStorage) 
         SELECT value FROM admin_preferences WHERE admin_email = ${admin.email.toLowerCase()} AND pref_key = ${key}`);
       res.json({ key, value: r.rows.length ? (r.rows[0] as any).value : null });
     } catch (e) {
-      // table missing etc. — behave as "no preference saved"
+      // Never answer "nothing saved" here: the user would then arrange from scratch
+      // and overwrite the order that is still stored.
       console.error("[AdminPrefs] read failed:", e);
-      res.json({ key, value: null });
+      res.status(500).json({ message: "Could not load preference" });
     }
   });
 

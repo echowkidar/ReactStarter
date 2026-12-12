@@ -40,8 +40,13 @@ export function RegisterOrderDialog({ open, onOpenChange, savedOrder, availableR
   const [pickFilter, setPickFilter] = React.useState("");
   const pickSearchRef = React.useRef<HTMLInputElement>(null);
 
+  // Start from the saved order ONLY at the moment the dialog opens. The page may
+  // refresh its data while the user is arranging; that must never undo their work.
+  const wasOpen = React.useRef(false);
   React.useEffect(() => {
-    if (open) {
+    const justOpened = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (justOpened) {
       setList(mergeOrder(savedOrder, availableRegisters));
       setMode("drag");
       setPaste("");
@@ -118,6 +123,16 @@ export function RegisterOrderDialog({ open, onOpenChange, savedOrder, availableR
     pickSearchRef.current?.focus();
   };
 
+  // Back to "Drag / position": keep what was clicked in order, so it is shown there and saved
+  const switchToDrag = () => {
+    if (mode === "pick" && picked.length > 0) {
+      setList([...picked, ...remaining]);
+      setPicked([]);
+      setPickFilter("");
+    }
+    setMode("drag");
+  };
+
   const finalOrder = mode === "pick" ? [...picked, ...remaining] : list;
   const f = filter.trim().toUpperCase();
 
@@ -135,7 +150,7 @@ export function RegisterOrderDialog({ open, onOpenChange, savedOrder, availableR
         {/* Mode switch */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-md border p-0.5">
-            <Button type="button" size="sm" variant={mode === "drag" ? "default" : "ghost"} className="h-7" onClick={() => setMode("drag")}>
+            <Button type="button" size="sm" variant={mode === "drag" ? "default" : "ghost"} className="h-7" onClick={switchToDrag}>
               <Move className="h-4 w-4 mr-1" /> Drag / position
             </Button>
             <Button type="button" size="sm" variant={mode === "pick" ? "default" : "ghost"} className="h-7"
