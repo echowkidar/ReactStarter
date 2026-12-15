@@ -2378,7 +2378,9 @@ export function registerWagePayrollRoutes(app: Express) {
       LEFT JOIN departments d ON d.id = w.department_id
       ${LINE_IDS_JOIN}
       WHERE w.section = ${a.who.section} AND w.month = ${a.month} AND w.year = ${a.year} ${deptCond(a.who.depts, "w")}
+        ${a.sel.kind === "released" ? sql`AND w.pay_batch = ${a.sel.no}` : a.sel.kind === "pending" ? sql`AND w.pay_batch IS NULL AND w.status = 'passed'` : sql``}
       ORDER BY d.name, w.payment_code NULLS LAST, l.sno, l.id`)).rows as any[];
+    if (!lines.length && a.sel.kind !== "all") return res.status(404).json({ message: `No roll in batch ${a.sel.no} of this month.` });
     sendXlsx(res, registerSheets(lines), `pay-register-${a.tag}.xlsx`);
   }));
 

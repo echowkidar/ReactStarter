@@ -193,7 +193,7 @@ export default function AdminClaimForms() {
 
       {openId !== null && (
         <AdminClaimDialog claimId={openId} onClose={() => setOpenId(null)}
-          onChanged={() => queryClient.invalidateQueries({ queryKey: LIST_KEY })} />
+          onChanged={() => { queryClient.invalidateQueries({ queryKey: LIST_KEY }); queryClient.invalidateQueries({ queryKey: ["/api/admin/claim-forms/count"] }); }} />
       )}
     </div>
   );

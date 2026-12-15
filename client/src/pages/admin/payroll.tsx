@@ -650,8 +650,8 @@ function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFiles
   });
   const passed = data?.rolls?.passed || 0;
   const t = data?.totals || {};
-  const fileUrl = (name: string) => `${API}/exports/${name}?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}${name === "register.xlsx" ? "" : batchQ}`;
-  // Rolls of any status this month (the Pay Register lists them all, with their status)
+  const fileUrl = (name: string) => `${API}/exports/${name}?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}${batchQ}`;
+  // Rolls of any status this month (the whole-month Pay Register lists them all, with their status)
   const anyRoll = Object.values(data?.rolls || {}).reduce((s: number, n: any) => s + (Number(n) || 0), 0);
   const { toast } = useToast();
   const [downloading, setDownloading] = useState("");
@@ -662,7 +662,8 @@ function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFiles
     setDownloading("");
   };
   const registerFile: DownloadFile = { name: "register.xlsx", label: "Pay Register", icon: FileSpreadsheet,
-    hint: "Every employee with earnings, deductions, net and employer's share — all rolls of the month, with their status." };
+    hint: fileBatch ? `Every employee with earnings, deductions, net and employer's share — only the rolls of batch ${fileBatch}. Choose the whole month for all rolls with their status.`
+      : "Every employee with earnings, deductions, net and employer's share — all rolls of the month, with their status." };
   const groups: { title: string; tone: Tone; files: DownloadFile[] }[] = [
     { title: "Payment & bank", tone: "emerald", files: [
       { name: "cashbook.xlsx", label: "Cash-Book", icon: BookOpenCheck,
@@ -697,7 +698,7 @@ function MonthlyFiles({ section, ym, onOpen, batch, setBatch, filesAll, setFiles
       <CardContent className="p-4 space-y-3">
         <div>
           <h2 className="font-semibold">Monthly files — {MONTHS[ym.month - 1]} {ym.year}</h2>
-          <p className="text-xs text-slate-500">The Pay Register lists every roll of the month with its status; the bank, EPF, ESI and liability files include only rolls passed for payment.</p>
+          <p className="text-xs text-slate-500">The Pay Register follows the batch chosen (for the whole month it lists every roll with its status); the bank, EPF, ESI and liability files include only rolls passed for payment.</p>
           {assistantView && (
             <p className="mt-1 text-xs text-slate-500">Pay Register, Cash-Book, Bank-wise, ESI / EPF sheet and Liability have only your departments; the bank files, ECR and Payment Statement are of the whole section.</p>
           )}

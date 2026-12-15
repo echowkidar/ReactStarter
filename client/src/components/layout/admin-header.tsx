@@ -36,7 +36,7 @@ type NavItem = {
   icon: React.ComponentType<{ className?: string }>;
   /** other routes that belong to this menu item (highlighting + breadcrumb) */
   match?: string[];
-  badge?: "email" | "tickets";
+  badge?: "email" | "tickets" | "claims";
   /** show the text label already on medium-large screens */
   primary?: boolean;
 };
@@ -113,8 +113,15 @@ export default function AdminHeader({ className }: AdminHeaderProps) {
     enabled: !!email && !isViewOnly && !isQasim,
     refetchInterval: 120000,
   });
+  const { data: claimCount } = useQuery<{ pending: number }>({
+    queryKey: ["/api/admin/claim-forms/count"],
+    queryFn: async () => (await apiRequest("GET", "/api/admin/claim-forms/count")).json(),
+    enabled: !!email && !isQasim && section === "salary",
+    refetchInterval: 60000,
+  });
   const badgeCount = (b?: NavItem["badge"]) =>
-    b === "email" ? unreadEmailData?.count || 0 : b === "tickets" ? ticketStats?.open || 0 : 0;
+    b === "email" ? unreadEmailData?.count || 0 : b === "tickets" ? ticketStats?.open || 0
+      : b === "claims" ? claimCount?.pending || 0 : 0;
 
   const dashboardItem: NavItem = { href: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard, primary: true };
   const onDashboard = location === "/admin/dashboard";
@@ -129,7 +136,7 @@ export default function AdminHeader({ className }: AdminHeaderProps) {
     // LPC and Claim Forms belong to the Salary Section: not for Accounts / Bill / Students
     ...(section === "salary" ? [{ href: "/admin/lpc", label: "LPC", icon: ScrollText }] : []),
     { href: "/admin/dispatch", label: "Dak", icon: Send },
-    ...(section === "salary" ? [{ href: "/admin/claim-forms", label: "Claim Forms", icon: FileSignature }] : []),
+    ...(section === "salary" ? [{ href: "/admin/claim-forms", label: "Claim Forms", icon: FileSignature, badge: "claims" as const }] : []),
     ...(sectionLogin || (canPickSection && section !== "salary") ? [{ href: "/admin/payroll", label: "Payroll", icon: Wallet }] : []),
     ...(access.tickets ? [{ href: "/admin/tickets", label: "Tickets", icon: Ticket, badge: "tickets" as const }] : []),
     ...(access.notices ? [{ href: "/admin/notices", label: "Notices", icon: Megaphone }] : []),

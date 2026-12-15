@@ -1285,6 +1285,21 @@ export function registerClaimFormRoutes(app: Express) {
     res.json(r.rows.map((row: any) => ({ ...toClaim(row), currentDealingAssistant: row.currentDealingAssistant || null })));
   }));
 
+  // Forms received in the Salary Section and waiting for a decision (header badge):
+  // a dealing assistant counts only the employees it deals with; super / ALL logins count all
+  app.get("/api/admin/claim-forms/count", wrap(async (req, res) => {
+    const admin = await sessionAdmin(req);
+    if (!admin) return res.json({ pending: 0 });
+    const code = clean(admin?.userCode).toUpperCase();
+    const codes = !isSuper(admin) && code && code !== "ALL" && code !== "VEW" ? codesForUserCode(code) : null;
+    const r = await db.execute(sql`
+      SELECT COUNT(*)::int AS n FROM claim_forms c
+      LEFT JOIN employees e ON e.id = c.employee_id
+      WHERE c.status = 'sent'
+        ${codes ? sql`AND UPPER(TRIM(COALESCE(e.salary_asstt, ''))) IN (${sql.join(codes.map((x) => sql`${x}`), sql`, `)})` : sql``}`);
+    res.json({ pending: Number((r.rows[0] as any)?.n || 0) });
+  }));
+
   app.get("/api/admin/claim-forms/settings", wrap(async (_req, res) => {
     const counts = (await db.execute(sql`SELECT status, COUNT(*)::int AS n FROM claim_forms GROUP BY status`)).rows as any[];
     res.json({ enabled: await claimFormsEnabled(), counts: Object.fromEntries(counts.map((c) => [c.status, Number(c.n)])) });
