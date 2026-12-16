@@ -238,7 +238,7 @@ function MonthView({ section, ym, setYm, onOpen, onFunds }: {
   useEffect(() => { const t = setTimeout(() => setTerm(search.trim()), 300); return () => clearTimeout(t); }, [search]);
   const [onlyDisabled, setOnlyDisabled] = useState(false);
   // Finalised / passed rolls whose attendance, rates, employee settings or bank details changed afterwards
-  const { data: changesData } = useQuery<{ rolls: Array<{ rollId: number; status: string; items: Array<{ epid: string; name: string; what: string[] }> }> }>({
+  const { data: changesData } = useQuery<{ rolls: Array<{ rollId: number; status: string; items: Array<{ epid: string; name: string; what: string[]; newStaff?: boolean }> }> }>({
     queryKey: [`${API}/changes`, section, ym.month, ym.year],
     queryFn: async () => (await apiRequest("GET", `${API}/changes?month=${ym.month}&year=${ym.year}&${sectionQuery(section)}`)).json(),
     staleTime: 60_000,
@@ -489,8 +489,22 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
                       <div className="text-xs text-amber-700 dark:text-amber-400">Fund not set <span className="text-slate-500">— set the Payment Code in the employee record</span></div>
                     )}
                     <div className="text-xs text-slate-500">{d.assistant ? `Assistant: ${d.assistant.name}` : "Not assigned"}</div>
-                    {d.roll && changesBy.has(d.roll.id) && (() => {
-                      const ch = changesBy.get(d.roll!.id)!;
+                    {d.roll && (changesBy.get(d.roll.id)?.items || []).some((it) => it.newStaff) && (() => {
+                      const fresh = changesBy.get(d.roll!.id)!.items.filter((it) => it.newStaff);
+                      return (
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                          <span className="rounded bg-blue-100 px-1.5 py-0.5 font-medium text-blue-800 dark:bg-blue-900/50 dark:text-blue-200"
+                            title={fresh.map((it) => `${it.epid} ${it.name}`).join("\n")}>
+                            New attendance: {fresh.length} employee(s) not on any roll
+                          </span>
+                          <button type="button" className="text-blue-700 underline dark:text-blue-400" onClick={() => onOpen(d.roll!.id)}>
+                            Open roll → add to supplementary roll
+                          </button>
+                        </div>
+                      );
+                    })()}
+                    {d.roll && (changesBy.get(d.roll.id)?.items || []).some((it) => !it.newStaff) && (() => {
+                      const ch = { ...changesBy.get(d.roll!.id)!, items: changesBy.get(d.roll!.id)!.items.filter((it) => !it.newStaff) };
                       const open = openChanges.has(d.roll!.id);
                       return (
                         <div className="mt-1 text-xs text-amber-800 dark:text-amber-300">

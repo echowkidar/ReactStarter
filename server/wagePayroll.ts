@@ -1420,7 +1420,8 @@ export function registerWagePayrollRoutes(app: Express) {
         .filter((l) => !held.has(Number(l.employee_id)));
       const nowBy = new Map(now.map((l) => [Number(l.employee_id), l]));
       const old = (await db.execute(sql`SELECT * FROM wage_roll_lines WHERE roll_id = ${roll.id} ORDER BY sno`)).rows as any[];
-      const items: Array<{ epid: string; name: string; what: string[] }> = [];
+      // newStaff: in the received attendance but on no roll of the month (attendance came later): goes to a supplementary roll
+      const items: Array<{ epid: string; name: string; what: string[]; newStaff?: boolean }> = [];
       for (const o of old) {
         const n = nowBy.get(Number(o.employee_id));
         if (!n) { items.push({ epid: o.epid, name: o.name, what: ["no longer in this fund's received attendance (attendance removed, or Payment Code / section changed)"] }); continue; }
@@ -1436,7 +1437,7 @@ export function registerWagePayrollRoutes(app: Express) {
       }
       const oldIds = new Set(old.map((o) => Number(o.employee_id)));
       for (const n of now) if (!oldIds.has(Number(n.employee_id)) && !onAnyRoll.has(Number(n.employee_id)))
-        items.push({ epid: n.epid, name: n.name, what: [`in the received attendance (${n.attendance_days} days) but on no roll of the month: open the roll and add to the supplementary roll`] });
+        items.push({ epid: n.epid, name: n.name, what: [`in the received attendance (${n.attendance_days} days) but on no roll of the month: open the roll and add to the supplementary roll`], newStaff: true });
       if (items.length) out.push({ rollId: Number(roll.id), status: roll.status, items });
     }
     res.json({ rolls: out });
