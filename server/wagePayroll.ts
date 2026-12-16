@@ -445,6 +445,25 @@ async function heldIds(section: string, month: number, year: number): Promise<Se
   return new Set((r.rows as any[]).map((x) => Number(x.employee_id)));
 }
 
+/**
+ * Attendance that came after a main roll was finalised / passed (e.g. a Supplementary Attendance Report):
+ * add = employees of this roll's fund in the received attendance who are on NO roll of the section this month
+ *       (they can go to a supplementary roll; staff already paid, e.g. in batch 1, are never taken again);
+ * moreDays = employees already on a roll of the month whose received attendance days are now more than the days on their rolls.
+ */
+async function lateAttendance(roll: any, rates: RatesSnapshot) {
+  const built = await buildLines(Number(roll.department_id), roll.section, String(roll.fund_code || ""), Number(roll.month), Number(roll.year), rates);
+  const onRolls = new Map<number, number>();
+  for (const r of (await db.execute(sql`
+    SELECT l.employee_id, SUM(COALESCE(l.attendance_days, l.days))::float AS days FROM wage_roll_lines l JOIN wage_rolls w ON w.id = l.roll_id
+    WHERE w.section = ${roll.section} AND w.month = ${roll.month} AND w.year = ${roll.year}
+    GROUP BY l.employee_id`)).rows as any[]) onRolls.set(Number(r.employee_id), Number(r.days) || 0);
+  const add = built.filter((l) => !onRolls.has(Number(l.employee_id)));
+  const moreDays = built.filter((l) => onRolls.has(Number(l.employee_id)) && Number(l.attendance_days) > (onRolls.get(Number(l.employee_id)) || 0))
+    .map((l) => ({ epid: String(l.epid), name: String(l.name), onRolls: onRolls.get(Number(l.employee_id)) || 0, attendance: Number(l.attendance_days) }));
+  return { add, moreDays };
+}
+
 /** Apply a revenue stamp rule to every line of a roll: only the stamp and the net change (gross, EPF, ESI, MAS
  *  and the employer's share stay exactly as they are). The rule is kept in the roll's rates for later edits. */
 async function stampRoll(tx: any, rollId: number, stamp: RevenueStamp | null) {
@@ -1074,6 +1093,11 @@ export function registerWagePayrollRoutes(app: Express) {
       lines: withChecks,
       blocking: withChecks.some((l) => l.warnings.some((w: any) => w.block)),
       noAttendance: noAttendance.rows,
+      // main roll no longer a draft: attendance received after it (new names → supplementary roll; more days → information)
+      late: roll.kind === "main" && roll.status !== "draft"
+        ? await lateAttendance(roll, await ratesFor(Number(roll.month), Number(roll.year), roll.section)).then((x) => ({
+            add: x.add.map((l) => ({ epid: String(l.epid), name: String(l.name), days: Number(l.attendance_days) })), moreDays: x.moreDays }))
+        : { add: [], moreDays: [] },
       history,
     });
   }));
@@ -1186,6 +1210,50 @@ export function registerWagePayrollRoutes(app: Express) {
       await log(tx, suppId, "held", who.name, `${line.epid} held from roll #${roll.id}: ${reason}`);
     });
     res.json({ id: roll.id, supplementaryId: suppId });
+  }));
+
+  // Attendance received after the main roll was finalised / passed (a Supplementary Attendance Report): its new names
+  // (on no roll of the month) go to the department's draft supplementary roll, made when needed; it is passed and
+  // released later in its own batch. Staff already on a roll (e.g. paid in batch 1) are never added again.
+  app.post(`${base}/rolls/:id/add-late`, wrap(async (req, res) => {
+    const got = await rollFor(req, res);
+    if (!got) return;
+    const { roll, who } = got;
+    if (roll.kind !== "main") return res.status(409).json({ message: "Open the main roll of this fund to add the staff." });
+    if (roll.status === "draft") return res.status(409).json({ message: "This roll is a draft: use Rebuild to take in the new attendance." });
+    let suppId = 0, added: string[] = [];
+    await db.transaction(async (tx) => {
+      // one at a time per roll (a second click waits here and then finds nobody left to add)
+      await tx.execute(sql`SELECT id FROM wage_rolls WHERE id = ${roll.id} FOR UPDATE`);
+      const open = (await tx.execute(sql`
+        SELECT id, rates FROM wage_rolls WHERE kind = 'supplementary' AND status = 'draft' AND department_id = ${roll.department_id}
+          AND section = ${roll.section} AND COALESCE(fund_code, '') = ${String(roll.fund_code ?? "")}
+          AND month = ${roll.month} AND year = ${roll.year} ORDER BY id LIMIT 1`)).rows[0] as any;
+      const rates: RatesSnapshot = open?.rates?.wage ? open.rates : await ratesFor(Number(roll.month), Number(roll.year), roll.section);
+      const { add } = await lateAttendance(roll, rates);
+      if (!add.length) throw Object.assign(new Error("Nobody to add: every employee in the received attendance of this fund is already on a roll of the month."), { status: 400 });
+      if (open) suppId = Number(open.id);
+      else {
+        const ins = await tx.execute(sql`
+          INSERT INTO wage_rolls (department_id, section, month, year, kind, status, head_name, payment_code, fund_code, rates, created_by, hold_of)
+          VALUES (${roll.department_id}, ${roll.section}, ${roll.month}, ${roll.year}, 'supplementary', 'draft', ${roll.head_name}, ${roll.payment_code},
+            ${roll.fund_code}, ${JSON.stringify(rates)}::jsonb, ${who.name}, ${roll.id})
+          RETURNING id`);
+        suppId = Number((ins.rows[0] as any).id);
+        await log(tx, suppId, "created", who.name, `supplementary roll for attendance received after roll #${roll.id} was ${roll.status}`);
+      }
+      const start = Number(((await tx.execute(sql`SELECT COALESCE(MAX(sno), 0) AS n FROM wage_roll_lines WHERE roll_id = ${suppId}`)).rows[0] as any).n);
+      await insertLines(tx, suppId, add.map((l, i): LineRow => ({ ...l, sno: start + i + 1 })));
+      await saveTotals(tx, suppId);
+      added = add.map((l) => String(l.epid));
+      await log(tx, suppId, "late_added", who.name, `${added.join(", ")}: attendance received after roll #${roll.id} was ${roll.status}`);
+      await log(tx, roll.id, "late_added", who.name, `${added.join(", ")} added to the supplementary roll #${suppId} (attendance received later)`);
+    }).catch((e: any) => {
+      if (e?.status === 400) { res.status(400).json({ message: e.message }); return; }
+      throw e;
+    });
+    if (res.headersSent) return;
+    res.json({ id: roll.id, supplementaryId: suppId, added });
   }));
 
   // Put a held employee back in the main roll (both rolls draft); an empty supplementary roll is removed
@@ -1368,7 +1436,7 @@ export function registerWagePayrollRoutes(app: Express) {
       }
       const oldIds = new Set(old.map((o) => Number(o.employee_id)));
       for (const n of now) if (!oldIds.has(Number(n.employee_id)) && !onAnyRoll.has(Number(n.employee_id)))
-        items.push({ epid: n.epid, name: n.name, what: [`in the received attendance (${n.attendance_days} days) but on no roll of the month`] });
+        items.push({ epid: n.epid, name: n.name, what: [`in the received attendance (${n.attendance_days} days) but on no roll of the month: open the roll and add to the supplementary roll`] });
       if (items.length) out.push({ rollId: Number(roll.id), status: roll.status, items });
     }
     res.json({ rolls: out });

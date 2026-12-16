@@ -74,6 +74,8 @@ type RollDetail = {
   lines: Line[];
   blocking: boolean;
   noAttendance: Array<{ epid: string; name: string }>;
+  // main roll not a draft: attendance received after it (new names → supplementary roll; more days → information)
+  late?: { add: Array<{ epid: string; name: string; days: number }>; moreDays: Array<{ epid: string; name: string; onRolls: number; attendance: number }> };
   history: Array<{ action: string; detail: string | null; by_user: string; at: string }>;
 };
 
@@ -549,7 +551,7 @@ ${summary.missingStaff} staff whose attendance has not come, full month ${inr(su
                   <TableRow key={`${deptKey(d)}-s${sp.id}`} className="bg-slate-50/70 cursor-pointer hover:bg-slate-100 dark:bg-slate-800/40" onClick={() => onOpen(sp.id)}>
                     <TableCell colSpan={8} className="py-1.5 pl-8 text-sm">
                       <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="text-slate-600 dark:text-slate-400">Supplementary (held staff)</span> ·
+                        <span className="text-slate-600 dark:text-slate-400">Supplementary roll</span> ·
                         <StatusBadge status={sp.status} /> ·
                         <span>{num(sp.totals?.employees)} employees</span> ·
                         <span className="tabular-nums">Net {inr(sp.totals?.net)}</span>
@@ -1375,6 +1377,19 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
     setBusy("");
   };
 
+  const late = data.late || { add: [], moreDays: [] };
+  const addLate = async () => {
+    setBusy("late");
+    try {
+      const r = await apiRequest("POST", `${url}/add-late`, body());
+      const j = await r.json() as { supplementaryId: number; added: string[] };
+      queryClient.invalidateQueries({ queryKey: [`${API}/month`] }); queryClient.invalidateQueries({ queryKey: [`${API}/changes`] });
+      toast({ title: "Added to the supplementary roll", description: `${j.added.length} employee(s): ${j.added.join(", ")}. Check, finalise and pass the supplementary roll.` });
+      onOpen(j.supplementaryId);
+    } catch (e: any) { fail("Not added")(e); }
+    setBusy("");
+  };
+
   const unhold = async (l: Line) => {
     setBusy("unhold");
     try {
@@ -1403,15 +1418,39 @@ function RollEditor({ id, section, onBack, onOpen }: { id: number; section: stri
         </div>
         {isSupp && (
           <div className="rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
-            Supplementary roll: staff held from the main roll of this department, paid later in the same month.
+            Supplementary roll: staff held from the main roll of this department, or staff whose attendance came after the main roll was finalised / passed; paid later in their own batch.
             {canUnhold ? " Use “Move back to main roll” on a line to return the employee." : mainRel && mainRel.status !== "draft" ? " The main roll is no longer a draft, so staff cannot be moved back." : ""}
           </div>
         )}
         {!isSupp && suppRels.map((r) => (
           <div key={r.id} className="text-sm">
-            Held staff: <button type="button" className="text-blue-700 underline" onClick={() => onOpen(r.id)}>supplementary roll ({STATUS_BADGE[r.status]?.label || r.status}) →</button>
+            Held / later staff: <button type="button" className="text-blue-700 underline" onClick={() => onOpen(r.id)}>supplementary roll ({STATUS_BADGE[r.status]?.label || r.status}) →</button>
           </div>
         ))}
+        {!isSupp && late.add.length > 0 && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 space-y-2 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-800">
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="flex-1 min-w-[16rem]">
+                <b>Attendance received after this roll was {roll.status}: {late.add.length} employee(s) on no roll of the month.</b>{" "}
+                They go to the supplementary roll of this fund, which is passed and paid in the next batch. Staff already on a roll (e.g. paid in batch 1) are not taken again.
+              </div>
+              <Button size="sm" disabled={!!busy} onClick={addLate}>
+                {busy === "late" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Add {late.add.length} to supplementary roll
+              </Button>
+            </div>
+            <ul className="columns-1 md:columns-3 text-xs">
+              {late.add.map((e) => <li key={e.epid}><span className="font-mono">{e.epid}</span> {e.name} · {e.days} days</li>)}
+            </ul>
+          </div>
+        )}
+        {!isSupp && late.moreDays.length > 0 && (
+          <div className="rounded-md border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+            <b>More days in the received attendance than on the rolls</b> (not added automatically; check the reports — the difference is not paid by any roll yet):
+            <ul className="mt-1 columns-1 md:columns-2">
+              {late.moreDays.map((e) => <li key={e.epid}><span className="font-mono">{e.epid}</span> {e.name}: {e.onRolls} on rolls, {e.attendance} in attendance</li>)}
+            </ul>
+          </div>
+        )}
 
         <Card><CardContent className="p-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
           <div>
