@@ -33,8 +33,10 @@ export function registerAdminPreferenceRoutes(app: Express, storage: DbStorage) 
     if (!ALLOWED_KEYS[key]) return res.status(400).json({ message: "Unknown preference" });
     try {
       const r = await db.execute(sql`
-        SELECT value FROM admin_preferences WHERE admin_email = ${admin.email.toLowerCase()} AND pref_key = ${key}`);
-      res.json({ key, value: r.rows.length ? (r.rows[0] as any).value : null });
+        SELECT value, updated_at FROM admin_preferences WHERE admin_email = ${admin.email.toLowerCase()} AND pref_key = ${key}`);
+      const row = r.rows[0] as any;
+      res.set("Cache-Control", "no-store");
+      res.json({ key, value: row ? row.value : null, updatedAt: row?.updated_at ? new Date(row.updated_at).toISOString() : null });
     } catch (e) {
       // Never answer "nothing saved" here: the user would then arrange from scratch
       // and overwrite the order that is still stored.
@@ -51,12 +53,33 @@ export function registerAdminPreferenceRoutes(app: Express, storage: DbStorage) 
     if (!validate) return res.status(400).json({ message: "Unknown preference" });
     const value = req.body?.value;
     if (!validate(value)) return res.status(400).json({ message: "Invalid value" });
+    // The version the user started editing from (null = nothing was saved then).
+    // If the stored value changed since (another window / PC saved), refuse instead
+    // of silently overwriting the newer order with an older one.
+    const hasBase = req.body && Object.prototype.hasOwnProperty.call(req.body, "baseUpdatedAt");
+    const base = hasBase ? req.body.baseUpdatedAt : undefined;
+    if (hasBase && base !== null && (typeof base !== "string" || isNaN(Date.parse(base)))) {
+      return res.status(400).json({ message: "Invalid value" });
+    }
+    const email = admin.email.toLowerCase();
     try {
-      await db.execute(sql`
+      if (hasBase) {
+        const cur = await db.execute(sql`
+          SELECT updated_at FROM admin_preferences WHERE admin_email = ${email} AND pref_key = ${key}`);
+        const curAt = (cur.rows[0] as any)?.updated_at;
+        const curIso = curAt ? new Date(curAt).toISOString() : null;
+        if (curIso !== base) {
+          return res.status(409).json({ message: "This order was changed in another window or on another computer. Close this window and open Arrange again." });
+        }
+      }
+      const r = await db.execute(sql`
         INSERT INTO admin_preferences (admin_email, pref_key, value, updated_at)
-        VALUES (${admin.email.toLowerCase()}, ${key}, ${JSON.stringify(value)}::jsonb, NOW())
-        ON CONFLICT (admin_email, pref_key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`);
-      res.json({ key, value });
+        VALUES (${email}, ${key}, ${JSON.stringify(value)}::jsonb, NOW())
+        ON CONFLICT (admin_email, pref_key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        RETURNING updated_at`);
+      const updatedAt = new Date((r.rows[0] as any).updated_at).toISOString();
+      console.log(`[AdminPrefs] ${email} saved ${key} (${Array.isArray(value) ? value.length : "?"} items)`);
+      res.json({ key, value, updatedAt });
     } catch (e) {
       console.error("[AdminPrefs] save failed:", e);
       res.status(500).json({ message: "Could not save preference" });

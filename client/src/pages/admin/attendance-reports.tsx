@@ -383,9 +383,12 @@ export default function AttendanceReports() {
   const [salaryRegisterFilter, setSalaryRegisterFilter] = useTabState<string[]>("register", []);
 
   // Dealing assistant's own salary-register order (saved per admin login)
-  const { data: registerOrderPref, refetch: refetchRegisterOrder } = useQuery<{ value: string[] | null }>({
+  // Re-read when the user comes back to this tab: the order may have been saved
+  // in another tab or on another computer, and « » must follow the latest one.
+  const { data: registerOrderPref, refetch: refetchRegisterOrder } = useQuery<{ value: string[] | null; updatedAt?: string | null }>({
     queryKey: ["/api/admin/preferences/salary_register_order"],
-    staleTime: 5 * 60 * 1000,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const savedRegisterOrder = useMemo<string[]>(
@@ -395,19 +398,22 @@ export default function AttendanceReports() {
   const [showRegisterOrder, setShowRegisterOrder] = useState(false);
   // Arrange only on top of the really saved order: if it could not be loaded, the
   // dialog would start from A–Z and "Save order" would overwrite the saved one.
+  // Always start from the order as it is on the server NOW (not an old copy kept
+  // by this tab), and remember which version that was, so saving can never
+  // overwrite a newer order saved from another tab / computer.
+  const registerOrderBase = useRef<string | null>(null);
   const openRegisterOrder = async () => {
-    if (!registerOrderPref) {
-      const r = await refetchRegisterOrder();
-      if (!r.data) {
-        toast({ variant: "destructive", title: "Saved order could not be loaded", description: "Please try again. Your saved register order has not been changed." });
-        return;
-      }
+    const r = await refetchRegisterOrder();
+    if (r.isError || !r.data) {
+      toast({ variant: "destructive", title: "Saved order could not be loaded", description: "Please try again. Your saved register order has not been changed." });
+      return;
     }
+    registerOrderBase.current = r.data.updatedAt ?? null;
     setShowRegisterOrder(true);
   };
   const saveRegisterOrder = useMutation({
     mutationFn: async (order: string[]) => {
-      const res = await apiRequest("PUT", "/api/admin/preferences/salary_register_order", { value: order });
+      const res = await apiRequest("PUT", "/api/admin/preferences/salary_register_order", { value: order, baseUpdatedAt: registerOrderBase.current });
       return res.json();
     },
     onSuccess: (data) => {
