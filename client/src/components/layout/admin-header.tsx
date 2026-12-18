@@ -20,6 +20,7 @@ import {
 import { AdminChangePasswordDialog } from "@/components/admin-change-password";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { apiRequest } from "@/lib/queryClient";
+import { useHeartbeat } from "@/hooks/useHeartbeat";
 import { cn } from "@/lib/utils";
 import { getAdminAccess, useAdminSection, setAdminSectionView, isSectionLogin } from "@/lib/admin-access";
 import { SECTIONS, sectionLabel, pageFitsSection, type SectionKey } from "@shared/sections";
@@ -88,6 +89,8 @@ export default function AdminHeader({ className }: AdminHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const adminInfo = readAdmin();
+  // "Active Users": every admin page (not only the Dashboard) tells the server this admin is here
+  useHeartbeat({ type: "admin", name: String(adminInfo.name || adminInfo.email || "Admin"), email: adminInfo.email || "" });
   const access = getAdminAccess();
   const { email, isViewOnly, isQasim } = access;
   const section = useAdminSection();

@@ -31,7 +31,6 @@ import { FileCheck, LogOut, Eye, Download, Search, Users, Loader2, CheckCircle, 
 import { AttendanceReport, Department } from "@shared/schema";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { useHeartbeat } from "@/hooks/useHeartbeat";
 import { ReportingEmployeesDialog, useAdminReportingEmployees } from "@/components/admin/reporting-employees-dialog";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Label, BarChart, Bar, Legend } from 'recharts';
 import { ActiveUsersChart, type ActiveHistory } from "@/components/admin/active-users-chart";
@@ -170,14 +169,8 @@ export default function AdminDashboard() {
   };
 
   const adminInfo = JSON.parse(localStorage.getItem("admin") || "{}");
-  const adminName = getDisplayName(adminInfo.email, adminInfo.name);
-  const adminEmail = adminInfo.email || "";
 
-  useHeartbeat({
-    type: 'admin',
-    name: adminName,
-    email: adminEmail
-  });
+  // Active Users heartbeat: sent by AdminHeader on every admin page
 
   // Fetch available attendance months from database
   const { data: dbMonths = [] } = useQuery<{ month: number; year: number }[]>({

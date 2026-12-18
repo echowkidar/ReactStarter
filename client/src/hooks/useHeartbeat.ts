@@ -63,12 +63,13 @@ export function useHeartbeat(options: HeartbeatOptions) {
         // Set up interval
         intervalRef.current = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL);
 
-        // Cleanup on unmount
+        // Leaving a page only stops this page's heartbeat. No "logout" here: the server keeps one entry per
+        // login session (shared by every page and tab), so the next page's heartbeat keeps it; logging out
+        // ends it, and a closed browser drops off after two minutes without a heartbeat.
         return () => {
             if (intervalRef.current) {
                 clearInterval(intervalRef.current);
             }
-            sendLogout();
         };
     }, [options.type, options.name, options.email]);
 
