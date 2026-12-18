@@ -108,6 +108,8 @@ export async function initApp() {
     registerWagePayrollRoutes(app);
     const { registerBankBranchRoutes } = await import("./bankBranches");
     registerBankBranchRoutes(app);
+    const { registerDesignationRoutes } = await import("./designations");
+    registerDesignationRoutes(app);
     const { registerPaperAttendanceRoutes } = await import("./paperAttendance");
     registerPaperAttendanceRoutes(app);
     // Public wage slips (no login; EPID + date of joining / bank account)

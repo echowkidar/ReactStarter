@@ -21,7 +21,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { WAGE_CATEGORIES, WAGE_CATEGORY_LABELS, categoryFromDesignation } from "@shared/wagePayroll";
 
 // Import master data for designations
-import designationsData from "@/lib/designations.json";
+import { DesignationSelect } from "@/components/forms/designation-select";
 import salaryAssistantsData from "@/lib/salary-assistants.json";
 import { getCurrentDepartment } from "@/lib/auth";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -77,7 +77,6 @@ function AddBranchDialog({ bankName, onClose, onAdded }: { bankName: string; onC
 }
 
 // Prepare options for searchable selects
-const designationOptions: ComboboxOption[] = designationsData.map((d: string) => ({ value: d, label: d }));
 const salaryAssistantOptions: ComboboxOption[] = salaryAssistantsData as ComboboxOption[];
 
 // ── Wages payroll fields (letter EPIDs only) — shared with the Edit and Admin forms ──
@@ -766,13 +765,9 @@ export default function EmployeeForm({ onSubmit, isLoading }: EmployeeFormProps)
                   <FormItem>
                     <FormLabel>Designation</FormLabel>
                     <FormControl>
-                      <SearchableSelect
-                        options={designationOptions}
+                      <DesignationSelect
                         value={field.value}
                         onValueChange={field.onChange}
-                        placeholder="Select designation..."
-                        searchPlaceholder="Search designation..."
-                        emptyMessage="No designation found."
                         className="bg-white dark:bg-slate-800"
                         disabled={isLoading}
                       />

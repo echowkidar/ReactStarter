@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { DesignationsTab } from "@/components/forms/designation-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { Switch } from "@/components/ui/switch";
@@ -107,6 +108,7 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
               <TabsTrigger value="banks">Banks</TabsTrigger>
               <TabsTrigger value="recovery">Recovery heads</TabsTrigger>
               <TabsTrigger value="assistants">Dealing assistants</TabsTrigger>
+              <TabsTrigger value="designations">Designations</TabsTrigger>
             </TabsList>
 
             <TabsContent value="wage" className="space-y-3 text-sm">
@@ -194,6 +196,8 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
             <TabsContent value="recovery"><RecoveryHeadsList section={section} readOnly={isAssistant} /></TabsContent>
 
             <TabsContent value="assistants"><AssistantsTab section={section} /></TabsContent>
+
+            <TabsContent value="designations"><DesignationsTab /></TabsContent>
           </Tabs>
         )}
       </DialogContent>

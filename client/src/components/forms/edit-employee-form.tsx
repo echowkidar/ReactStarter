@@ -24,12 +24,11 @@ import { WagePayrollFields, PayrollValue, payrollFromEmployee, validatePayroll, 
 import { categoryFromDesignation } from "@shared/wagePayroll";
 
 // Import master data for designations and salary assistants
-import designationsData from "@/lib/designations.json";
+import { DesignationSelect } from "@/components/forms/designation-select";
 import salaryAssistantsData from "@/lib/salary-assistants.json";
 import { EpfLetterUpload } from "@/components/forms/epf-letter-upload";
 
 // Prepare options for searchable selects
-const designationOptions: ComboboxOption[] = designationsData.map((d: string) => ({ value: d, label: d }));
 const salaryAssistantOptions: ComboboxOption[] = salaryAssistantsData as ComboboxOption[];
 
 interface EditEmployeeFormProps {
@@ -1102,16 +1101,12 @@ export function EditEmployeeForm({ employee, isOpen, onClose, onSuccess, liveUpd
 
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">Designation</label>
-                  <SearchableSelect
-                    options={designationOptions}
+                  <DesignationSelect
                     value={selectedDesignation}
                     onValueChange={(value) => {
                       setSelectedDesignation(value);
                       form.setValue("designation", value);
                     }}
-                    placeholder="Select designation..."
-                    searchPlaceholder="Search designation..."
-                    emptyMessage="No designation found."
                     className={`bg-white ${!isAdmin ? '!opacity-100 bg-slate-100 text-slate-900 font-medium cursor-not-allowed' : ''}`}
                     disabled={!isAdmin || isSubmitting}
                   />

@@ -1185,6 +1185,17 @@ export async function runMigrations() {
         );
       `);
       await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_bank_branches ON bank_branches (UPPER(bank_name), UPPER(branch_name))`);
+      // Designations added by a section admin / Super Admin (besides the built-in list); one row per name,
+      // the same name ignoring case, spaces and punctuation cannot be added twice
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS added_designations (
+          id SERIAL PRIMARY KEY,
+          name TEXT NOT NULL,
+          created_by TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS uq_added_designations ON added_designations (REGEXP_REPLACE(UPPER(name), '[^A-Z0-9]', '', 'g'))`);
     } catch (payErr) {
       console.error("[Migrations] wages payroll tables failed (payroll affected):", payErr);
     }
