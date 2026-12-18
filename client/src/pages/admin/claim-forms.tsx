@@ -18,6 +18,7 @@ import { Check, CheckCheck, ExternalLink, Loader2, Printer, Trash2, Undo2, X } f
 import { getAdminAccess } from "@/lib/admin-access";
 import { CeaRates, CeaSchools } from "@/components/admin/cea-settings";
 import { ClaimStatusBadge, EVENT_LABELS } from "@/pages/claim-forms";
+import { ClaimFormsDetailed } from "@/components/admin/claim-forms-detailed";
 import {
   CEA_APPROVALS, CEA_REPEAT_REASONS, CLAIM_FORM_DEFS, CLAIM_FORM_TYPES, CLAIM_STATUS_LABELS, CONVEYANCE_MONTH_REASONS, HRA_OPTIONS, PCA_CATEGORIES, SPOUSE_EMPLOYMENT,
   claimSummary, conveyanceRateFor, formatClaimDate, localToday, monthLabel,
@@ -61,6 +62,14 @@ export default function AdminClaimForms() {
   const [assistant, setAssistant] = useState<string>(ownCode() || "all");
   const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
+  const [view, setViewState] = useState<"list" | "detailed">(() => {
+    try { return localStorage.getItem("claimFormsView") === "detailed" ? "detailed" : "list"; } catch { return "list"; }
+  });
+  const setView = (v: "list" | "detailed") => {
+    setViewState(v);
+    try { localStorage.setItem("claimFormsView", v); } catch { /* storage may be blocked */ }
+  };
+  const detailed = view === "detailed";
 
   const { data: claims = [], isLoading } = useQuery<ClaimForm[]>({
     queryKey: LIST_KEY,
@@ -97,10 +106,17 @@ export default function AdminClaimForms() {
     }
   };
 
+  const filtersLabel = [
+    `Status: ${status === "all" ? "All" : CLAIM_STATUS_LABELS[status as ClaimStatus] || status}`,
+    `Form: ${formType === "all" ? "All" : CLAIM_FORM_DEFS[formType as keyof typeof CLAIM_FORM_DEFS]?.shortTitle || formType}`,
+    `Dealing assistant: ${assistant === "all" ? "All" : assistant === "none" ? "Not assigned" : assistant}`,
+    search.trim() ? `Search: "${search.trim()}"` : "",
+  ].filter(Boolean).join(" · ");
+
   return (
     <div className="min-h-screen bg-slate-50">
       <AdminHeader />
-      <main className="max-w-[1400px] mx-auto px-4 py-6 space-y-4">
+      <main className={`${detailed ? "max-w-[1600px]" : "max-w-[1400px]"} mx-auto px-4 py-6 space-y-4`}>
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex-1 min-w-[260px]">
             <h1 className="text-2xl font-semibold">Claim Forms</h1>
@@ -151,9 +167,21 @@ export default function AdminClaimForms() {
               </SelectContent>
             </Select>
           </div>
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, ID, department, reference, D. No." className="w-80 ml-auto" aria-label="Search claim forms" />
+          <div className="space-y-1 ml-auto">
+            <Label className="text-xs" id="claim-view-label">View</Label>
+            <div role="group" aria-labelledby="claim-view-label" className="inline-flex rounded-md border overflow-hidden">
+              {([["list", "List"], ["detailed", "Detailed view"]] as const).map(([v, label]) => (
+                <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
+                  className={`px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${view === v ? "bg-slate-900 text-white" : "bg-white hover:bg-slate-50"}`}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, ID, department, reference, D. No." className="w-80" aria-label="Search claim forms" />
         </div>
 
+        {detailed ? (
+          <ClaimFormsDetailed claims={shown} isLoading={isLoading} onOpen={setOpenId} canAct={!access.isViewOnly} filtersLabel={filtersLabel} />
+        ) : (
         <div className="rounded-lg border bg-white">
           <Table>
             <TableHeader>
@@ -189,6 +217,7 @@ export default function AdminClaimForms() {
             </TableBody>
           </Table>
         </div>
+        )}
       </main>
 
       {openId !== null && (

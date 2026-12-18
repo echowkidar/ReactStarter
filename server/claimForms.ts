@@ -32,7 +32,7 @@ import {
   claimableQuarters, conveyanceAmounts, formatClaimDate, halfYearLabel, halfYearRange, isClaimFormType, monthLabel,
   quarterLabel, quarterMonths, CEA_APPROVALS, ceaApprovalFor, ceaChildAmounts, ceaClaimableSessions,
   ceaEligibleChildren, ceaOverAge, ceaClassCheck, ceaRepeatText, CEA_AGE_LIMIT, CEA_AGE_LIMIT_DISABLED, sessionRange, type CeaChild, type FamilyChild,
-  type ClaimForm, type ClaimFormType, type ClaimSnapshot, type ClaimStatus, type ConveyanceRate, type PcaCategory,
+  type ClaimBulkResult, type ClaimForm, type ClaimFormType, type ClaimSnapshot, type ClaimStatus, type ConveyanceRate, type PcaCategory,
 } from "@shared/claimForms";
 
 declare module "express-session" {
@@ -1276,13 +1276,56 @@ export function registerClaimFormRoutes(app: Express) {
   app.get("/api/admin/claim-forms", wrap(async (req, res) => {
     const visible = isSuper(await sessionAdmin(req)) ? [...ADMIN_VISIBLE, ...SUPER_ONLY_VISIBLE] : ADMIN_VISIBLE;
     const r = await db.execute(sql`
-      SELECT ${CLAIM_COLUMNS}, UPPER(TRIM(COALESCE(e.salary_asstt, ''))) AS "currentDealingAssistant", d.name AS "currentDepartmentName"
+      SELECT ${CLAIM_COLUMNS}, UPPER(TRIM(COALESCE(e.salary_asstt, ''))) AS "currentDealingAssistant", d.name AS "currentDepartmentName",
+        NULLIF(TRIM(e.salary_register_no), '') AS "currentRegisterNo", e.pay_level AS "currentPayLevel"
       FROM claim_forms c
       LEFT JOIN employees e ON e.id = c.employee_id
       LEFT JOIN departments d ON d.id = c.department_id
       WHERE c.status IN (${sql.join(visible.map((s) => sql`${s}`), sql`, `)})
       ORDER BY c.sent_at DESC NULLS LAST, c.id DESC LIMIT 5000`);
-    res.json(r.rows.map((row: any) => ({ ...toClaim(row), currentDealingAssistant: row.currentDealingAssistant || null })));
+    res.json(r.rows.map((row: any) => ({
+      ...toClaim(row), currentDealingAssistant: row.currentDealingAssistant || null,
+      currentRegisterNo: row.currentRegisterNo || null, currentPayLevel: row.currentPayLevel || null,
+    })));
+  }));
+
+  // Accept / mark as processed many forms at once (detailed view). Each form is checked
+  // on its own like the single actions: only the employee's dealing assistant (or a super
+  // admin) may act, and only from the right status; the rest are reported back as skipped.
+  app.post("/api/admin/claim-forms/bulk", wrap(async (req, res) => {
+    const admin = await sessionAdmin(req);
+    if (!admin) return res.status(401).json({ message: "Please log in again." });
+    const action = clean(req.body?.action);
+    if (action !== "accept" && action !== "process") return res.status(400).json({ message: "Unknown action." });
+    const month = clean(req.body?.month);
+    if (action === "process" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ message: "Please choose the paybill month." });
+    const ids = Array.from(new Set<number>((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number)))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (!ids.length) return res.status(400).json({ message: "No forms chosen." });
+    if (ids.length > 500) return res.status(400).json({ message: "Choose at most 500 forms at a time." });
+
+    const rows = (await db.execute(sql`
+      SELECT c.id, c.ref_no, c.status, COALESCE(NULLIF(UPPER(TRIM(e.salary_asstt)), ''), c.snapshot->>'dealingAssistant') AS da
+      FROM claim_forms c LEFT JOIN employees e ON e.id = c.employee_id
+      WHERE c.id IN (${sql.join(ids.map((x) => sql`${x}`), sql`, `)})`)).rows as any[];
+    const byId = new Map(rows.map((r) => [Number(r.id), r]));
+    const from: ClaimStatus[] = action === "accept" ? ["sent"] : ["sent", "accepted"];
+    const actor = adminActor(admin);
+    const result: ClaimBulkResult = { done: [], skipped: [] };
+    for (const id of ids) {
+      const row = byId.get(id);
+      if (!row) { result.skipped.push({ id, refNo: String(id), reason: "Form not found" }); continue; }
+      if (!mayDecide(admin, row.da || null)) { result.skipped.push({ id, refNo: row.ref_no, reason: "Not your employee" }); continue; }
+      if (!from.includes(row.status)) { result.skipped.push({ id, refNo: row.ref_no, reason: `It is ${CLAIM_STATUS_LABELS[row.status as ClaimStatus] || row.status}` }); continue; }
+      const moved = action === "accept"
+        ? await move(id, from, "accepted", [sql`decided_at = NOW()`, sql`decided_by = ${actor.name}`])
+        : await move(id, from, "processed", [sql`decided_at = NOW()`, sql`decided_by = ${actor.name}`, sql`processed_month = ${month}`]);
+      if (!moved) { result.skipped.push({ id, refNo: row.ref_no, reason: "Its status changed meanwhile" }); continue; }
+      await logEvent(req, id, action === "accept" ? "accepted" : "processed", row.status, moved.status, actor,
+        action === "process" ? `Paybill month ${month}` : null);
+      result.done.push(id);
+    }
+    res.json(result);
   }));
 
   // Forms received in the Salary Section and waiting for a decision (header badge):

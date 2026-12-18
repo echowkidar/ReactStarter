@@ -672,6 +672,15 @@ export interface ClaimForm {
   // only on admin / department lists
   currentDealingAssistant?: string | null;
   currentDepartmentName?: string | null;
+  /** only on the admin list: the employee's register number / pay level today (payroll entry goes there) */
+  currentRegisterNo?: string | null;
+  currentPayLevel?: string | null;
+}
+
+/** Result of a bulk action on the admin list */
+export interface ClaimBulkResult {
+  done: number[];
+  skipped: Array<{ id: number; refNo: string; reason: string }>;
 }
 
 /** "2026-11-11" → "11-11-2026" */
