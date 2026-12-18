@@ -35,12 +35,11 @@ import { AccountDigitsHint } from "@/components/forms/account-digits-hint";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 // Import master data for designations
-import designationsData from "@/lib/designations.json";
+import { DesignationSelect } from "@/components/forms/designation-select";
 import salaryAssistantsData from "@/lib/salary-assistants.json";
 import { EpfLetterUpload, EpfLetterTick, uploadEpfLetter } from "@/components/forms/epf-letter-upload";
 
 // Prepare options for searchable selects
-const designationOptions: ComboboxOption[] = designationsData.map((d: string) => ({ value: d, label: d }));
 const salaryAssistantOptions: ComboboxOption[] = salaryAssistantsData as ComboboxOption[];
 
 interface FileUpload {
@@ -1421,13 +1420,9 @@ export default function AdminEmployees() {
                               </div>
                               <div>
                                 <Label htmlFor="designation">Designation</Label>
-                                <SearchableSelect
-                                  options={designationOptions}
+                                <DesignationSelect
                                   value={selectedDesignation}
                                   onValueChange={setSelectedDesignation}
-                                  placeholder="Select designation..."
-                                  searchPlaceholder="Search designation..."
-                                  emptyMessage="No designation found."
                                   className="bg-white dark:bg-slate-800"
                                 />
                                 <input type="hidden" name="designation" value={selectedDesignation} />
