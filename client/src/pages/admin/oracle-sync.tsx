@@ -36,7 +36,7 @@ type FieldChange = {
   suggested: boolean; sensitive?: boolean; quiet?: boolean; fill?: boolean;
 };
 type DiffItem = {
-  epid: string; kind: "existing" | "new" | "missing"; employeeId: number | null;
+  epid: string; kind: "existing" | "new" | "unpaid" | "missing"; employeeId: number | null;
   name: string; oracleName: string | null; departmentId: number | null; departmentName: string | null; designation?: string | null;
   deptCode: string | null; posting: string | null; appDAst: string | null; oracleDAst: string | null;
   register: string | null; isActive: string | null;
@@ -51,11 +51,11 @@ type DiffItem = {
 };
 type Counts = {
   changes: number; fills: number; disable: number; enable: number;
-  newEmployees: number; missing: number; badDates: number; quietOnly: number;
+  newEmployees: number; missing: number; badDates: number; quietOnly: number; unpaidNew?: number;
 };
 type Snapshot = { id: number; fetchedAt: string; fetchedBy: string; paybill: { year: number; month: number }; rowCount: number };
 type DiffResponse = {
-  snapshot: Snapshot | null; items: DiffItem[]; counts: Counts | null;
+  snapshot: Snapshot | null; items: DiffItem[]; counts: Counts | null; lastEpid?: Record<string, string>;
   departments: Array<{ id: number; name: string; code: string | null }>;
   fields?: Array<{ field: string; label: string; sensitive: boolean; quiet: boolean }>;
 };
@@ -92,15 +92,18 @@ type ConfigResponse = {
   payReleaseFlags: Record<string, string>;
 };
 
-type Tab = "changes" | "fills" | "disable" | "enable" | "new" | "missing";
+type Tab = "changes" | "fills" | "disable" | "enable" | "new" | "unpaid" | "missing";
 const TABS: Array<{ key: Tab; label: string; hint: string; tone: string }> = [
   { key: "changes", label: "Differences", hint: "App value differs from Oracle", tone: "text-amber-700" },
   { key: "fills", label: "Fill empty fields", hint: "Only empty app fields, Oracle has them", tone: "text-sky-700" },
   { key: "disable", label: "Should be disabled", hint: "Active here, no salary in Oracle", tone: "text-red-700" },
   { key: "enable", label: "Should be active", hint: "Inactive here, salary made in Oracle", tone: "text-green-700" },
   { key: "new", label: "New employees", hint: "Salary made in Oracle, not in the app", tone: "text-violet-700" },
+  { key: "unpaid", label: "New, salary not made", hint: "In Oracle master only, not in the app", tone: "text-fuchsia-700" },
   { key: "missing", label: "Not in Oracle", hint: "Active here, ECODE not in Oracle", tone: "text-slate-700" },
 ];
+/** Tabs whose rows are added to the app as new employees */
+const isAddTab = (t: Tab) => t === "new" || t === "unpaid";
 const PAGE_SIZES = [50, 100, 200, 500];
 const NO_HIDDEN: Hidden = {};
 const STATUS_LABELS: Record<string, string> = {
@@ -160,6 +163,7 @@ function inTab(item: DiffItem, tab: Tab, fieldFilter: string): boolean {
     case "disable": return item.status?.action === "disable";
     case "enable": return item.status?.action === "enable";
     case "new": return item.kind === "new";
+    case "unpaid": return item.kind === "unpaid";
     case "missing": return item.kind === "missing";
   }
 }
@@ -346,7 +350,7 @@ function OracleSync() {
       return fields.length ? { epid: i.epid, fields } : null;
     }
     if (tab === "disable" || tab === "enable") return { epid: i.epid, status: tab };
-    if (tab === "new") {
+    if (isAddTab(tab)) {
       const n = newOf(i);
       return n.departmentId && n.status ? { epid: i.epid, create: { departmentId: n.departmentId, employmentStatus: n.status } } : null;
     }
@@ -411,7 +415,7 @@ function OracleSync() {
 
   const askApply = (list: any[], what: string) => {
     if (!list.length) {
-      toast({ variant: "destructive", title: "Nothing to update", description: tab === "new" ? "Choose department and status." : "No field is ticked." });
+      toast({ variant: "destructive", title: "Nothing to update", description: isAddTab(tab) ? "Choose department and status." : "No field is ticked." });
       return;
     }
     setConfirm({
@@ -466,7 +470,7 @@ function OracleSync() {
       }
     } else if (tab === "disable" || tab === "enable") {
       data = rows.map((i) => ({ ...base(i), Reasons: (i.status?.reasons || []).join("; "), Suggested: i.status?.suggested ? "Yes" : "Check" }));
-    } else if (tab === "new") {
+    } else if (isAddTab(tab)) {
       data = rows.map((i) => {
         const v = (f: string) => { const c = i.changes.find((x) => x.field === f); return c ? String(shown(c, c.oracle, showSensitive)) : ""; };
         return {
@@ -531,9 +535,9 @@ function OracleSync() {
         </Button>
         {actionTab && !showHidden && (
           <Button size="sm" disabled={!selected.size || !!busy}
-            onClick={() => askApply(selectedPayload, `${selectedPayload.length} selected employees will be ${tab === "disable" ? "disabled" : tab === "enable" ? "made active" : tab === "new" ? "added" : "updated with the ticked fields"}`)}>
+            onClick={() => askApply(selectedPayload, `${selectedPayload.length} selected employees will be ${tab === "disable" ? "disabled" : tab === "enable" ? "made active" : isAddTab(tab) ? "added" : "updated with the ticked fields"}`)}>
             {busy === "apply" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-            {tab === "disable" ? "Disable" : tab === "enable" ? "Make active" : tab === "new" ? "Add" : "Update"} {selected.size} selected
+            {tab === "disable" ? "Disable" : tab === "enable" ? "Make active" : isAddTab(tab) ? "Add" : "Update"} {selected.size} selected
           </Button>
         )}
       </div>
@@ -606,7 +610,7 @@ function OracleSync() {
       {counts && (
         <>
           {/* Category tiles */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-3">
             {TABS.map((t) => (
               <button key={t.key} onClick={() => setTab(t.key)}
                 className={`rounded-lg border p-3 text-left transition-colors ${tab === t.key ? "border-primary bg-primary/5 ring-1 ring-primary" : "bg-white hover:bg-slate-50"}`}>
@@ -618,6 +622,13 @@ function OracleSync() {
           </div>
           {counts.badDates > 0 && (
             <p className="text-sm text-amber-700">{counts.badDates} employees have a wrong term expiry year in the app (e.g. 22026) — see Differences → Term Expiry.</p>
+          )}
+          {tab === "unpaid" && (
+            <p className="text-sm text-muted-foreground">
+              Employees in the Oracle employee master whose salary is not made yet and who are not in the app.
+              Only ECODEs after the app's last one ({Object.entries(diff.data?.lastEpid || {}).map(([k, v]) => (k ? `${k}-series ${v}` : v)).join(", ") || "—"})
+              {" "}and active in Oracle: pay release Y, or category 2 with pay release N (not retired).
+            </p>
           )}
 
           {/* Filters */}
@@ -714,7 +725,7 @@ function OracleSync() {
                     </th>
                     <th className="p-2">Employee</th>
                     <th className="p-2">D.Ast · Register</th>
-                    <th className="p-2">{tab === "new" ? "Add with" : tab === "changes" || tab === "fills" ? "App → Oracle" : "Why"}</th>
+                    <th className="p-2">{isAddTab(tab) ? "Add with" : tab === "changes" || tab === "fills" ? "App → Oracle" : "Why"}</th>
                     <th className="p-2 w-28"></th>
                   </tr>
                 </thead>
@@ -724,7 +735,7 @@ function OracleSync() {
                       <td className="p-2"><Checkbox checked={selected.has(i.epid)} onCheckedChange={(v) => toggleRow(i.epid, !!v)} aria-label={`Select ${i.epid}`} /></td>
                       <td className="p-2 min-w-[200px]">
                         <div className="font-medium">{i.epid} · {i.name}</div>
-                        {i.oracleName && i.oracleName !== i.name && tab !== "new" && <div className="text-xs text-muted-foreground">Oracle: {i.oracleName}</div>}
+                        {i.oracleName && i.oracleName !== i.name && !isAddTab(tab) && <div className="text-xs text-muted-foreground">Oracle: {i.oracleName}</div>}
                         <div className="text-xs text-muted-foreground">
                           {i.designation ? `${i.designation} · ` : ""}{i.departmentName || "—"}{i.posting ? ` · Oracle posting ${i.posting}` : ""}
                           {i.isActive && i.isActive !== "active" ? " · inactive" : ""}
@@ -779,7 +790,7 @@ function OracleSync() {
                             {tab === "disable" && !i.status?.suggested && <li className="text-amber-700">Only “no salary” — check before disabling</li>}
                           </ul>
                         )}
-                        {tab === "new" && (
+                        {isAddTab(tab) && (
                           <div className="space-y-2">
                             <div className="text-xs text-muted-foreground">
                               {i.changes.filter((c) => ["designation", "salaryRegisterNo", "payLevel", "termExpiry"].includes(c.field))
@@ -808,7 +819,7 @@ function OracleSync() {
                           {actionTab && !showHidden && (
                             <Button size="sm" variant="outline" disabled={!!busy}
                               onClick={() => { const p = payloadFor(i); askApply(p ? [p] : [], `${i.epid} · ${i.name}`); }}>
-                              {tab === "disable" ? "Disable" : tab === "enable" ? "Activate" : tab === "new" ? "Add" : "Update"}
+                              {tab === "disable" ? "Disable" : tab === "enable" ? "Activate" : isAddTab(tab) ? "Add" : "Update"}
                             </Button>
                           )}
                           <Button size="sm" variant="ghost" className="text-muted-foreground" disabled={!!busy}

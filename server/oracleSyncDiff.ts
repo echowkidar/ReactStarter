@@ -27,6 +27,8 @@ export type OracleRow = {
   pay_release_flag: string | null;
   emp_status: string | null;
   emp_cat: string | null;
+  /** payroll category code (absent when the sync container is an older version) */
+  cat_code?: string | null;
   posting: string | null;
   pan_no: string | null;
   acct_no: string | null;
@@ -101,7 +103,8 @@ export type StatusSuggestion = {
 
 export type DiffItem = {
   epid: string;
-  kind: "existing" | "new" | "missing";
+  /** new = salary made, not in the app; unpaid = only in the master (salary not made yet), not in the app */
+  kind: "existing" | "new" | "unpaid" | "missing";
   employeeId: number | null;
   name: string;
   oracleName: string | null;
@@ -313,10 +316,14 @@ function statusFor(a: AppEmployee | null, o: OracleRow, today: string, monthLabe
 
 export type DiffResult = {
   items: DiffItem[];
+  /** last ECODE in the app per series ("" = numeric, "R" = R0001…): unpaid new ones must come after it */
+  lastEpid: Record<string, string>;
   counts: {
     changes: number;      // employees with a real difference (app value ≠ Oracle value)
     fills: number;        // employees whose empty app fields Oracle can fill
     disable: number; enable: number; newEmployees: number; missing: number; badDates: number;
+    unpaidNew: number;    // in the master only (no salary yet), after the app's last ECODE
+
     quietOnly: number;    // only Oracle status / salary group to store
   };
 };
@@ -335,7 +342,7 @@ export function computeDiff(
   const byEcode = new Map(oracleRows.map((o) => [clean(o.ecode), o]));
   const appEpids = new Set<string>();
   const items: DiffItem[] = [];
-  const counts = { changes: 0, fills: 0, disable: 0, enable: 0, newEmployees: 0, missing: 0, badDates: 0, quietOnly: 0 };
+  const counts = { changes: 0, fills: 0, disable: 0, enable: 0, newEmployees: 0, missing: 0, badDates: 0, quietOnly: 0, unpaidNew: 0 };
 
   const oracleSummary = (o: OracleRow) => ({
     payRelease: clean(o.pay_release_flag) || null,
@@ -403,14 +410,11 @@ export function computeDiff(
     });
   }
 
-  // Paid in the latest month but not in the app → new employee
-  for (const o of oracleRows) {
+  const newItem = (o: OracleRow, kind: "new" | "unpaid"): DiffItem => {
     const ecode = clean(o.ecode);
-    if (appEpids.has(ecode) || o.paid_last_month !== 1) continue;
-    counts.newEmployees++;
     const dept = deptByCode.get(upper(o.posting));
-    items.push({
-      epid: ecode, kind: "new", employeeId: null, name: clean(o.emp_name), oracleName: clean(o.emp_name),
+    return {
+      epid: ecode, kind, employeeId: null, name: clean(o.emp_name), oracleName: clean(o.emp_name),
       departmentId: null, departmentName: dept?.name ?? null, designation: clean(o.desig_name) || null, deptCode: null, posting: clean(o.posting) || null,
       appDAst: null, oracleDAst: clean(o.d_ast) || null, register: upper(o.sal_no) || null, isActive: null,
       oracle: oracleSummary(o),
@@ -421,10 +425,63 @@ export function computeDiff(
       status: null,
       suggestedDepartmentId: dept?.id ?? null,
       suggestedEmploymentStatus: isLetterEpid(ecode) ? null : EMP_STATUS[clean(o.emp_status)]?.app ?? null,
-    });
+    };
+  };
+
+  // Paid in the latest month but not in the app → new employee
+  for (const o of oracleRows) {
+    if (appEpids.has(clean(o.ecode)) || o.paid_last_month !== 1) continue;
+    counts.newEmployees++;
+    items.push(newItem(o, "new"));
   }
 
-  return { items, counts };
+  // In the master but no salary made yet, not in the app → a new joiner whose first salary is still to come.
+  // Only ECODEs after the app's last one (old / retired employees have lower ECODEs) and active in Oracle.
+  const last = lastEpidBySeries(employees.map((a) => a.epid));
+  for (const o of oracleRows) {
+    const ecode = clean(o.ecode);
+    if (appEpids.has(ecode) || o.paid_last_month === 1) continue;
+    if (!isAfterLast(ecode, last) || !activeInMaster(o, today)) continue;
+    counts.unpaidNew++;
+    items.push(newItem(o, "unpaid"));
+  }
+
+  return { items, counts, lastEpid: Object.fromEntries(last) };
+}
+
+// ── New joiners still without salary ───────────────────────────────────────
+
+/** "24600" → series "" no 24600; "R0001" → series "R" no 1; anything else → null */
+function epidParts(epid: string): { series: string; no: number } | null {
+  const m = clean(epid).toUpperCase().match(/^([A-Z]?)(\d+)$/);
+  return m ? { series: m[1], no: Number(m[2]) } : null;
+}
+
+/** Highest ECODE in the app for each series */
+export function lastEpidBySeries(epids: string[]): Map<string, string> {
+  const best = new Map<string, { no: number; epid: string }>();
+  for (const e of epids) {
+    const p = epidParts(e);
+    if (!p) continue;
+    const b = best.get(p.series);
+    if (!b || p.no > b.no) best.set(p.series, { no: p.no, epid: clean(e) });
+  }
+  return new Map(Array.from(best, ([k, v]) => [k, v.epid]));
+}
+
+/** ECODE comes after the app's last ECODE of the same series (a series the app does not have yet is not listed) */
+export function isAfterLast(ecode: string, last: Map<string, string>): boolean {
+  const p = epidParts(ecode);
+  const l = p && last.get(p.series);
+  return !!p && !!l && p.no > epidParts(l)!.no;
+}
+
+/** Active in the payroll master: pay release Y, or category 2 with pay release N; and not retired */
+export function activeInMaster(o: OracleRow, today: string): boolean {
+  const release = clean(o.pay_release_flag).toUpperCase();
+  const ok = release === "Y" || (release === "N" && clean(o.cat_code) === "2");
+  const retire = clean(o.actual_retire_date) || clean(o.retire_date);
+  return ok && !(retire && retire < today);
 }
 
 /** Values for a NEW employee row, from Oracle (department/status chosen by the admin) */

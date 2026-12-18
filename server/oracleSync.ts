@@ -31,7 +31,7 @@ async function loadConfig(): Promise<SyncConfig> {
 }
 
 const HIDDEN_KEY = "oracle_sync_hidden";
-const HIDE_TABS = new Set(["changes", "fills", "disable", "enable", "new", "missing"]);
+const HIDE_TABS = new Set(["changes", "fills", "disable", "enable", "new", "unpaid", "missing"]);
 type Hidden = Record<string, { sig: string; at: string }>;
 
 async function loadHidden(): Promise<Hidden> {
@@ -470,8 +470,10 @@ export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) 
       const rows: OracleRow[] = Array.isArray(snap.rows) ? snap.rows : [];
       if (!rows.length) return res.status(502).json({ message: "Oracle returned no employees" });
       // Keep only rows that matter: employees in the app, or paid / pay-released in Oracle
+      // (category 2 with pay release N too: a new joiner whose salary is not made yet)
       const epids = new Set((await db.execute(sql`SELECT epid FROM employees`)).rows.map((r: any) => String(r.epid).trim()));
-      const kept = rows.filter((o) => epids.has(String(o.ecode).trim()) || o.paid_last_month === 1 || o.pay_release_flag === "Y");
+      const kept = rows.filter((o) => epids.has(String(o.ecode).trim()) || o.paid_last_month === 1 || o.pay_release_flag === "Y" ||
+        (o.pay_release_flag === "N" && String(o.cat_code ?? "").trim() === "2"));
       const ins = await db.execute(sql`
         INSERT INTO oracle_snapshots (fetched_by, paybill_year, paybill_month, row_count, rows)
         VALUES (${adminEmail(req)}, ${snap.paybill?.year ?? null}, ${snap.paybill?.month ?? null}, ${kept.length},
@@ -628,7 +630,7 @@ export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) 
             continue;
           }
 
-          if (d.kind === "new" && it.create) {
+          if ((d.kind === "new" || d.kind === "unpaid") && it.create) {
             const o = oracleByEcode.get(epid)!;
             const departmentId = Number(it.create.departmentId);
             const status = String(it.create.employmentStatus || d.suggestedEmploymentStatus || "");
