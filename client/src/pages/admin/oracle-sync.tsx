@@ -626,8 +626,9 @@ function OracleSync() {
           {tab === "unpaid" && (
             <p className="text-sm text-muted-foreground">
               Employees in the Oracle employee master whose salary is not made yet and who are not in the app.
-              Each block of 10,000 ECODEs is judged on its own: only ECODEs after the app's last one in their block
-              ({Object.values(diff.data?.lastEpid || {}).sort().join(", ") || "—"})
+              {Object.keys(diff.data?.lastEpid || {}).length
+                ? <>Only ECODEs after the app's last one in their block of 10,000 ({Object.values(diff.data?.lastEpid || {}).sort().join(", ")})</>
+                : <>Only those never paid in any month of the paybill history (old employees who left were paid once)</>}
               {" "}and active in Oracle: pay release Y, or category 2 with pay release N (not retired).
             </p>
           )}

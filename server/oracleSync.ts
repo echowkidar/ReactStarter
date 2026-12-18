@@ -448,6 +448,25 @@ export async function refreshSpouse(): Promise<number> {
   return list.length;
 }
 
+/**
+ * Of the Oracle rows not in the app and not paid in the latest month: the ECODEs that had a salary in any month
+ * of the paybill history copy (so they are old employees, not new joiners). Null while the copy is empty.
+ */
+async function everPaidEcodes(rows: Array<{ ecode: unknown; paid_last_month?: unknown }>, employees: Array<{ epid: string }>): Promise<Set<string> | null> {
+  const has = await db.execute(sql`SELECT EXISTS (SELECT 1 FROM paybill_history) AS x`);
+  if (!(has.rows[0] as any)?.x) return null;
+  const inApp = new Set(employees.map((e) => String(e.epid ?? "").trim()));
+  const cands = Array.from(new Set(rows.filter((o) => o.paid_last_month !== 1).map((o) => String(o.ecode ?? "").trim())))
+    .filter((e) => e && !inApp.has(e));
+  const out = new Set<string>();
+  for (let i = 0; i < cands.length; i += 5000) {
+    const part = cands.slice(i, i + 5000);
+    const r = await db.execute(sql`SELECT DISTINCT ecode FROM paybill_history WHERE ecode IN (${sql.join(part.map((e) => sql`${e}`), sql`, `)})`);
+    for (const x of r.rows as any[]) out.add(String(x.ecode).trim());
+  }
+  return out;
+}
+
 export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) {
   const guard = [verifyAdminSession, requireSettingsUnlock];
 
@@ -534,7 +553,7 @@ export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) 
       if (!meta) return res.json({ snapshot: null, items: [], counts: null, departments: [] });
       const snap = (await loadSnapshot(meta.id))!;
       const [employees, depts, config] = await Promise.all([loadEmployees(), loadDepartments(), loadConfig()]);
-      const diff = computeDiff(snap.rows, employees, depts.byCode, snap.paybill, config);
+      const diff = computeDiff(snap.rows, employees, depts.byCode, snap.paybill, config, undefined, await everPaidEcodes(snap.rows, employees));
       res.json({
         snapshot: meta, ...diff, departments: depts.list,
         fields: FIELDS.map((f) => ({ field: f.field, label: f.label, sensitive: !!f.sensitive, quiet: !!f.quiet })),
@@ -563,7 +582,7 @@ export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) 
       }
       const snap = (await loadSnapshot(meta.id))!;
       const [employees, depts, config] = await Promise.all([loadEmployees(), loadDepartments(), loadConfig()]);
-      const diff = computeDiff(snap.rows, employees, depts.byCode, snap.paybill, config);
+      const diff = computeDiff(snap.rows, employees, depts.byCode, snap.paybill, config, undefined, await everPaidEcodes(snap.rows, employees));
       const diffByEpid = new Map(diff.items.map((i) => [i.epid, i]));
       const empById = new Map(employees.map((e) => [e.id, e]));
       const oracleByEcode = new Map(snap.rows.map((o) => [String(o.ecode).trim(), o]));

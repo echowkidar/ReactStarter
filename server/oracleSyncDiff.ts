@@ -335,6 +335,9 @@ export function computeDiff(
   paybill: { year: number | null; month: number | null },
   config: SyncConfig = normaliseConfig(null),
   today = new Date().toISOString().slice(0, 10),
+  /** ECODEs (among the not-in-app, unpaid ones) that had a salary in any month of the paybill history copy;
+   *  null when the copy is empty (then the old "after the app's last ECODE" rule is used) */
+  everPaid: Set<string> | null = null,
 ): DiffResult {
   const monthLabel = paybill.month && paybill.year
     ? new Date(Date.UTC(paybill.year, paybill.month - 1, 1)).toLocaleString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" })
@@ -436,17 +439,19 @@ export function computeDiff(
   }
 
   // In the master but no salary made yet, not in the app → a new joiner whose first salary is still to come.
-  // Only ECODEs after the app's last one (old / retired employees have lower ECODEs) and active in Oracle.
+  // Active in Oracle, and never paid in any month of the paybill history (old employees who left were paid
+  // once). Without the history copy: only ECODEs after the app's last one in their block.
   const last = lastEpidBySeries(employees.map((a) => a.epid));
   for (const o of oracleRows) {
     const ecode = clean(o.ecode);
     if (appEpids.has(ecode) || o.paid_last_month === 1) continue;
-    if (!isAfterLast(ecode, last) || !activeInMaster(o, today)) continue;
+    if (!activeInMaster(o, today)) continue;
+    if (everPaid ? everPaid.has(ecode) : !isAfterLast(ecode, last)) continue;
     counts.unpaidNew++;
     items.push(newItem(o, "unpaid"));
   }
 
-  return { items, counts, lastEpid: Object.fromEntries(last) };
+  return { items, counts, lastEpid: everPaid ? {} : Object.fromEntries(last) };
 }
 
 // ── New joiners still without salary ───────────────────────────────────────
