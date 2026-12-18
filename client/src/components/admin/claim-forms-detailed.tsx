@@ -10,8 +10,10 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowDown, ArrowUp, Check, CheckCheck, FileSpreadsheet, Loader2, Printer, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, CheckCheck, FileSpreadsheet, Loader2, Printer, X } from "lucide-react";
 import { ClaimStatusBadge } from "@/pages/claim-forms";
+import { getAdminAccess } from "@/lib/admin-access";
+import { codesForUserCode } from "@shared/sections";
 import {
   CLAIM_FORM_DEFS, CLAIM_FORM_TYPES, CLAIM_STATUS_LABELS,
   claimSummary, formatClaimDate, localToday, monthLabel,
@@ -40,6 +42,20 @@ const deptOf = (c: ClaimForm) => c.currentDepartmentName || c.snapshot.departmen
 const childrenOf = (c: ClaimForm): any[] => (Array.isArray(c.data.children) ? c.data.children : []);
 const eligibleMonths = (c: ClaimForm) => (Array.isArray(c.data.months) ? c.data.months : []).filter((m: any) => Number(m?.amount) > 0).length;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * Dealing-assistant codes this login may act on (null = all, super admin). The server
+ * checks this again on every action; here it only decides which row buttons to show.
+ */
+function myAssistantCodes(): string[] | null {
+  if (getAdminAccess().isSuperAdmin) return null;
+  try {
+    const code = String(JSON.parse(localStorage.getItem("admin") || "{}").userCode || "").trim().toUpperCase();
+    return code && code !== "ALL" && code !== "VEW" ? codesForUserCode(code) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** The local calendar day (YYYY-MM-DD) of an ISO timestamp */
 function localDay(iso: string | null): string {
@@ -308,7 +324,10 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
   const [month, setMonth] = useState(stored.month);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
-  const [processOpen, setProcessOpen] = useState(false);
+  /** Forms waiting for the paybill month before they are marked as processed (null = dialog closed) */
+  const [processIds, setProcessIds] = useState<number[] | null>(null);
+  const [myCodes] = useState(myAssistantCodes);
+  const mayAct = (c: ClaimForm) => canAct && (myCodes === null || myCodes.includes(String(c.currentDealingAssistant || "").toUpperCase()));
   const [processMonth, setProcessMonth] = useState(localToday().slice(0, 7));
   const [skipped, setSkipped] = useState<ClaimBulkResult["skipped"] | null>(null);
   const headerBox = useRef<HTMLInputElement>(null);
@@ -349,8 +368,8 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
     if (headerBox.current) headerBox.current.indeterminate = selectedRows.length > 0 && !allSelected;
   }, [selectedRows.length, allSelected]);
 
-  const acceptable = selectedRows.filter((c) => c.status === "sent");
-  const processable = selectedRows.filter((c) => c.status === "sent" || c.status === "accepted");
+  const acceptable = selectedRows.filter((c) => mayAct(c) && c.status === "sent");
+  const processable = selectedRows.filter((c) => mayAct(c) && (c.status === "sent" || c.status === "accepted"));
 
   const summary = useMemo(() => {
     const total = (t: ClaimFormType) => rows.filter((c) => c.formType === t).reduce((s, c) => s + Number(c.data.payable || 0), 0);
@@ -403,8 +422,9 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
       const verb = action === "accept" ? "accepted" : "processed";
       toast({ title: `${plural(done, "form")} ${verb}`, description: skip.length ? `${skip.length} skipped. See the list.` : undefined });
       if (skip.length) setSkipped(skip);
-      setSelected(new Set());
-      setProcessOpen(false);
+      const finished = new Set(result.done || []);
+      setSelected((old) => new Set(Array.from(old).filter((id) => !finished.has(id))));
+      setProcessIds(null);
       queryClient.invalidateQueries({ queryKey: LIST_KEY });
       queryClient.invalidateQueries({ queryKey: COUNT_KEY });
     } catch (e: any) {
@@ -414,7 +434,7 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
   };
 
   const showBoxes = canAct;
-  const colCount = COLUMNS.length + (showBoxes ? 1 : 0);
+  const colCount = COLUMNS.length + (showBoxes ? 2 : 0);
 
   return (
     <div className="space-y-3">
@@ -461,7 +481,7 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
           <Button size="sm" disabled={busy || acceptable.length === 0} onClick={() => runBulk("accept", acceptable.map((c) => c.id))}>
             {busy ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Check className="h-4 w-4 mr-1" />} Accept ({acceptable.length})
           </Button>
-          <Button size="sm" variant="outline" disabled={busy || processable.length === 0} onClick={() => setProcessOpen(true)}>
+          <Button size="sm" variant="outline" disabled={busy || processable.length === 0} onClick={() => setProcessIds(processable.map((c) => c.id))}>
             <CheckCheck className="h-4 w-4 mr-1" /> Mark as processed ({processable.length})
           </Button>
           <Button size="sm" variant="outline" onClick={doPrint}><Printer className="h-4 w-4 mr-1" /> Print selected</Button>
@@ -489,12 +509,14 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
                       <button type="button" onClick={() => toggleSort(col.key!)}
                         className="inline-flex items-center gap-1 rounded-sm hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
                         {col.label}
-                        {active && (sort.dir === "asc" ? <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />)}
+                        {!active ? <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                          : sort.dir === "asc" ? <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />}
                       </button>
                     ) : col.label}
                   </th>
                 );
               })}
+              {showBoxes && <th scope="col" className="sticky top-0 z-10 bg-slate-100 border-b px-2 py-2 text-left font-medium text-slate-700">Action</th>}
             </tr>
           </thead>
           <tbody>
@@ -525,6 +547,20 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
                   <td className="px-2 py-1.5">{c.currentDealingAssistant || "—"}</td>
                   <td className="px-2 py-1.5"><ClaimStatusBadge status={c.status} /></td>
                   <td className="px-2 py-1.5 whitespace-nowrap">{c.processedMonth ? monthLabel(c.processedMonth) : "—"}</td>
+                  {showBoxes && (
+                    <td className="px-2 py-1.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      {mayAct(c) && (c.status === "sent" || c.status === "accepted") ? (
+                        <div className="flex flex-col gap-1">
+                          {c.status === "sent" && (
+                            <Button size="sm" className="h-7 px-2 text-xs" disabled={busy} aria-label={`Accept ${c.refNo}`}
+                              onClick={() => runBulk("accept", [c.id])}><Check className="h-3.5 w-3.5 mr-1" /> Accept</Button>
+                          )}
+                          <Button size="sm" variant="outline" className="h-7 px-2 text-xs whitespace-nowrap" disabled={busy} aria-label={`Mark ${c.refNo} as processed`}
+                            onClick={() => setProcessIds([c.id])}><CheckCheck className="h-3.5 w-3.5 mr-1" /> Processed</Button>
+                        </div>
+                      ) : <span className="text-slate-400">—</span>}
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -532,18 +568,18 @@ export function ClaimFormsDetailed({ claims, isLoading, onOpen, canAct, filtersL
         </table>
       </div>
 
-      <Dialog open={processOpen} onOpenChange={(o) => { if (!busy) setProcessOpen(o); }}>
+      <Dialog open={!!processIds} onOpenChange={(o) => { if (!busy && !o) setProcessIds(null); }}>
         <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Mark {plural(processable.length, "form")} as processed</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>Mark {plural(processIds?.length || 0, "form")} as processed</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm">
             <Label htmlFor="cfd-process-month">Paybill month in which they were given effect</Label>
             <Input id="cfd-process-month" type="month" value={processMonth} onChange={(e) => setProcessMonth(e.target.value)} className="w-48" />
             <p className="text-slate-600">The payroll itself is updated by you in the payroll system; this only records it here.</p>
             <div className="flex gap-2">
-              <Button disabled={busy || !processMonth || processable.length === 0} onClick={() => runBulk("process", processable.map((c) => c.id))}>
+              <Button disabled={busy || !processMonth || !processIds?.length} onClick={() => runBulk("process", processIds || [])}>
                 {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Mark as processed
               </Button>
-              <Button variant="outline" disabled={busy} onClick={() => setProcessOpen(false)}>Cancel</Button>
+              <Button variant="outline" disabled={busy} onClick={() => setProcessIds(null)}>Cancel</Button>
             </div>
           </div>
         </DialogContent>

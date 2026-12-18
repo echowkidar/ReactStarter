@@ -167,9 +167,8 @@ export default function AdminClaimForms() {
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1 ml-auto">
-            <Label className="text-xs" id="claim-view-label">View</Label>
-            <div role="group" aria-labelledby="claim-view-label" className="inline-flex rounded-md border overflow-hidden">
+          <div className="ml-auto">
+            <div role="group" aria-label="View" className="inline-flex rounded-md border overflow-hidden">
               {([["list", "List"], ["detailed", "Detailed view"]] as const).map(([v, label]) => (
                 <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
                   className={`px-3 py-2 text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${view === v ? "bg-slate-900 text-white" : "bg-white hover:bg-slate-50"}`}>{label}</button>
