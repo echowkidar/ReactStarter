@@ -138,6 +138,9 @@ export function adminOnly(who: Actor, res: Response, what: string): boolean {
 export const mayDept = (who: Actor, departmentId: unknown) => !who.depts || who.depts.has(Number(departmentId));
 export const NOT_YOUR_DEPT = "This department is not given to you. Ask the section admin (Payroll → Settings → Dealing assistants).";
 
+/** Wage rates (shared by all sections): the Super Admin or the Accounts Section admin (not a dealing assistant) */
+const mayEditWageRates = (a: any) => isSuperRole(a) || (sectionOfAdmin(a?.userCode) === "accounts" && sectionRoleOf(a) === "admin");
+
 async function superOnly(req: Request, res: Response): Promise<boolean> {
   const a = await sessionAdmin(req).catch(() => null);
   if (isSuperRole(a)) return true;
@@ -590,17 +593,21 @@ export function registerWagePayrollRoutes(app: Express) {
     res.json(data);
   }));
 
-  // Settings: wage rates + EPF / ESI / MAS. Read: any payroll user. Change: Super Admin.
+  // Settings: wage rates + EPF / ESI / MAS. Read: any payroll user.
+  // Change: wage rates — Super Admin or the Accounts Section admin; EPF / ESI / MAS — Super Admin.
   app.get(`${base}/settings`, wrap(async (req, res) => {
     if (!(await actor(req, res, req.query.section ?? "accounts"))) return;
-    res.json({ wageRates: sortSets(await wageRates()), statutory: sortSets(await statutoryRates()) });
+    const a = await sessionAdmin(req).catch(() => null);
+    res.json({ wageRates: sortSets(await wageRates()), statutory: sortSets(await statutoryRates()), canEditWage: mayEditWageRates(a) });
   }));
   app.put(`${base}/settings/wage-rates`, wrap(async (req, res) => {
-    if (!(await superOnly(req, res))) return;
+    const a = await sessionAdmin(req).catch(() => null);
+    if (!mayEditWageRates(a)) return res.status(403).json({ message: "Only the Super Admin or the Accounts Section admin can change wage rates." });
     const sets = req.body?.sets;
     const err = validateWageRates(sets);
     if (err) return res.status(400).json({ message: err });
     await writeSetting("wage_rates", sortSets(sets));
+    console.log(`[WagePayroll] wage rates changed by ${a?.name || a?.email}`);
     res.json({ wageRates: sortSets(sets) });
   }));
   app.put(`${base}/settings/statutory`, wrap(async (req, res) => {

@@ -91,6 +91,11 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
     setBusy("");
   };
 
+  // Wage rates: the Super Admin or the Accounts Section admin (the server says who may)
+  const canEditWage = !!(data as any)?.canEditWage;
+  const wageNote = (
+    <p className="text-xs text-slate-500">Only the Super Admin or the Accounts Section admin can change these rates. A roll uses the rates in force for its month.</p>
+  );
   const readOnlyNote = !isSuper && (
     <p className="text-xs text-slate-500">Only the Super Admin can change these rates. A roll uses the rates in force for its month.</p>
   );
@@ -118,9 +123,9 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
                   <div className="flex items-end gap-2">
                     <div>
                       <Label className="text-xs">From date</Label>
-                      <Input type="date" value={r.from} disabled={!isSuper} onChange={(e) => setWage((all) => all.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))} />
+                      <Input type="date" value={r.from} disabled={!canEditWage} onChange={(e) => setWage((all) => all.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))} />
                     </div>
-                    {isSuper && (
+                    {canEditWage && (
                       <Button variant="ghost" size="sm" disabled={wage.length === 1} aria-label={`Remove rate set ${i + 1}`} onClick={() => setWage((all) => all.filter((_, j) => j !== i))}><X className="h-4 w-4" /></Button>
                     )}
                   </div>
@@ -129,9 +134,9 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
                     {WAGE_CATEGORIES.map((c) => (
                       <div key={c} className="contents">
                         <span className="font-medium">{WAGE_CATEGORY_LABELS[c]}</span>
-                        <Input type="number" min={0} step="0.01" value={r[c].basic} disabled={!isSuper} aria-label={`${WAGE_CATEGORY_LABELS[c]} basic`}
+                        <Input type="number" min={0} step="0.01" value={r[c].basic} disabled={!canEditWage} aria-label={`${WAGE_CATEGORY_LABELS[c]} basic`}
                           onChange={(e) => setWage((all) => all.map((x, j) => (j === i ? { ...x, [c]: { ...x[c], basic: e.target.value } } : x)))} />
-                        <Input type="number" min={0} step="0.01" value={r[c].vda} disabled={!isSuper} aria-label={`${WAGE_CATEGORY_LABELS[c]} VDA`}
+                        <Input type="number" min={0} step="0.01" value={r[c].vda} disabled={!canEditWage} aria-label={`${WAGE_CATEGORY_LABELS[c]} VDA`}
                           onChange={(e) => setWage((all) => all.map((x, j) => (j === i ? { ...x, [c]: { ...x[c], vda: e.target.value } } : x)))} />
                         <span className="tabular-nums">₹{((Number(r[c].basic) || 0) + (Number(r[c].vda) || 0)).toLocaleString("en-IN")}</span>
                       </div>
@@ -139,12 +144,12 @@ export function PayrollSettingsDialog({ open, onOpenChange, section, isSuper, in
                   </div>
                 </div>
               ))}
-              {isSuper ? (
+              {canEditWage ? (
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => setWage((all) => [...all, { ...(JSON.parse(JSON.stringify(all[all.length - 1] || {})) as WageRow), from: today() }])}>Add a rate set</Button>
                   <Button size="sm" disabled={busy === "wage"} onClick={saveWage}>{busy === "wage" && <Loader2 className="h-4 w-4 mr-2 animate-spin" />} Save</Button>
                 </div>
-              ) : readOnlyNote}
+              ) : wageNote}
             </TabsContent>
 
             <TabsContent value="stat" className="space-y-3 text-sm">
