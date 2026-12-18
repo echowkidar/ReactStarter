@@ -457,23 +457,38 @@ function epidParts(epid: string): { series: string; no: number } | null {
   return m ? { series: m[1], no: Number(m[2]) } : null;
 }
 
-/** Highest ECODE in the app for each series */
+/**
+ * ECODEs run in blocks of 10,000 (39xxx today; an old 80xxx / 90xxx block is no longer used). Each block is
+ * judged on its own, so an old block with higher numbers does not hide the new joiners of the running one.
+ */
+const BLOCK = 10000;
+const blockKey = (series: string, no: number) => `${series}:${Math.floor(no / BLOCK)}`;
+
+/** Highest ECODE in the app for each series and block of 10,000 (key "series:block", e.g. ":3" → "39747") */
 export function lastEpidBySeries(epids: string[]): Map<string, string> {
   const best = new Map<string, { no: number; epid: string }>();
   for (const e of epids) {
     const p = epidParts(e);
     if (!p) continue;
-    const b = best.get(p.series);
-    if (!b || p.no > b.no) best.set(p.series, { no: p.no, epid: clean(e) });
+    const k = blockKey(p.series, p.no);
+    const b = best.get(k);
+    if (!b || p.no > b.no) best.set(k, { no: p.no, epid: clean(e) });
   }
   return new Map(Array.from(best, ([k, v]) => [k, v.epid]));
 }
 
-/** ECODE comes after the app's last ECODE of the same series (a series the app does not have yet is not listed) */
+/**
+ * ECODE comes after the app's last ECODE of its own block. A block the app does not have yet is listed only
+ * when it starts right after a block the app has filled to its end (39999 → 40000); other blocks are not listed.
+ */
 export function isAfterLast(ecode: string, last: Map<string, string>): boolean {
   const p = epidParts(ecode);
-  const l = p && last.get(p.series);
-  return !!p && !!l && p.no > epidParts(l)!.no;
+  if (!p) return false;
+  const block = Math.floor(p.no / BLOCK);
+  const l = last.get(blockKey(p.series, p.no));
+  if (l) return p.no > epidParts(l)!.no;
+  const prev = block > 0 ? last.get(`${p.series}:${block - 1}`) : undefined;
+  return !!prev && epidParts(prev)!.no >= block * BLOCK - 100;
 }
 
 /** Active in the payroll master: pay release Y, or category 2 with pay release N; and not retired */
