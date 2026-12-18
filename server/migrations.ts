@@ -164,7 +164,6 @@ export async function runMigrations() {
         ADD COLUMN IF NOT EXISTS ifsc TEXT,
         ADD COLUMN IF NOT EXISTS oracle_emp_status TEXT,
         ADD COLUMN IF NOT EXISTS sal_group TEXT,
-        ADD COLUMN IF NOT EXISTS re_employed TEXT,
         ADD COLUMN IF NOT EXISTS oracle_synced_at TIMESTAMP;
     `);
 

@@ -135,7 +135,7 @@ async function loadEmployees(): Promise<(AppEmployee & Record<string, any>)[]> {
     SELECT e.id, e.epid, e.name, e.designation, e.salary_register_no, e.salary_asstt,
            e.term_expiry::text AS term_expiry, e.employment_status, e.pay_level,
            e.pan_number, e.bank_account, e.aadhar_card, e.bank_name, e.ifsc,
-           e.employee_category, e.oracle_emp_status, e.sal_group, e.re_employed, e.is_active,
+           e.employee_category, e.oracle_emp_status, e.sal_group, e.is_active,
            e.disable_reason, e.disable_wef_date::text AS disable_wef_date,
            e.department_id, dn.dept_code, d.name AS department_name
     FROM employees e
@@ -661,12 +661,12 @@ export function registerOracleSyncRoutes(app: Express, verifyAdminSession: any) 
             const ins = await tx.execute(sql`
               INSERT INTO employees (department_id, epid, name, designation, employment_status, pay_level, term_expiry,
                 joining_date, salary_register_no, office_memo_no, joining_shift, salary_asstt, pan_number, bank_account,
-                aadhar_card, bank_name, ifsc, employee_category, oracle_emp_status, sal_group, re_employed, is_active, oracle_synced_at,
+                aadhar_card, bank_name, ifsc, employee_category, oracle_emp_status, sal_group, is_active, oracle_synced_at,
                 remarks)
               VALUES (${v.department_id}, ${v.epid}, ${v.name}, ${v.designation}, ${v.employment_status}, ${v.pay_level},
                 ${v.term_expiry}::date, ${v.joining_date}::date, ${v.salary_register_no}, ${v.office_memo_no}, ${v.joining_shift},
                 ${v.salary_asstt}, ${v.pan_number}, ${v.bank_account}, ${v.aadhar_card}, ${v.bank_name}, ${v.ifsc},
-                ${v.employee_category}, ${v.oracle_emp_status}, ${v.sal_group}, ${v.re_employed}, 'active', NOW(),
+                ${v.employee_category}, ${v.oracle_emp_status}, ${v.sal_group}, 'active', NOW(),
                 ${"Added from Oracle payroll master by " + email})
               RETURNING id`);
             const newId = Number((ins.rows[0] as any).id);
