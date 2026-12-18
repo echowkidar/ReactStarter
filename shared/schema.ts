@@ -73,6 +73,7 @@ export const employees = pgTable("employees", {
   // Oracle-only info, kept for the sync page (never edited in forms)
   oracleEmpStatus: text("oracle_emp_status"),    // EMP_STATUS code: C,T,P,D,Q,X,Y,O
   salGroup: text("sal_group"),                   // SALGROUP code: RG, FX, DC, ...
+  reEmployed: text("re_employed"),               // re-employed after retirement: Y / N (from the payroll master)
   oracleSyncedAt: timestamp("oracle_synced_at"), // last time the sync updated this employee
   // Wages payroll (letter-EPID wage / fund staff only; see shared/wagePayroll.ts)
   wageCategory: text("wage_category"),             // clerical_skilled | semi_skilled | unskilled

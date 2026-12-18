@@ -29,6 +29,8 @@ export type OracleRow = {
   emp_cat: string | null;
   /** payroll category code (absent when the sync container is an older version) */
   cat_code?: string | null;
+  /** re-employed after retirement: Y / N / empty (absent when the sync container is an older version) */
+  re_emp?: string | null;
   posting: string | null;
   pan_no: string | null;
   acct_no: string | null;
@@ -73,6 +75,7 @@ export type AppEmployee = {
   employee_category: string | null;
   oracle_emp_status: string | null;
   sal_group: string | null;
+  re_employed?: string | null;
   is_active: string;
   department_id: number;
   dept_code: string | null;
@@ -222,6 +225,9 @@ export const FIELDS: FieldDef[] = [
     oracle: (o) => clean(o.emp_status) || null, app: (a) => a.oracle_emp_status },
   { field: "salGroup", column: "sal_group", label: "Salary Group", quiet: true,
     oracle: (o) => clean(o.salgroup) || null, app: (a) => a.sal_group },
+  // Y / N; an empty value in Oracle suggests nothing
+  { field: "reEmployed", column: "re_employed", label: "Re-employed",
+    oracle: (o) => (["Y", "N"].includes(upper(o.re_emp)) ? upper(o.re_emp) : null), app: (a) => a.re_employed ?? null },
 ];
 
 export const FIELD_BY_NAME = new Map(FIELDS.map((f) => [f.field, f]));
@@ -527,5 +533,6 @@ export function newEmployeeValues(o: OracleRow, departmentId: number, employment
     employee_category: CATEGORY[clean(o.emp_cat)] ?? null,
     oracle_emp_status: clean(o.emp_status) || null,
     sal_group: clean(o.salgroup) || null,
+    re_employed: ["Y", "N"].includes(upper(o.re_emp)) ? upper(o.re_emp) : null,
   };
 }
