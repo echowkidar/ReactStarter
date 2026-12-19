@@ -129,6 +129,22 @@ export default function AdminSettings() {
                         />
                     </CardContent>
                 </Card>
+                <Card className="max-w-2xl mb-6">
+                    <CardContent className="pt-6 flex items-center gap-4">
+                        <div className="p-2 rounded-full bg-slate-100 text-orange-600"><CalendarClock className="h-5 w-5" /></div>
+                        <div className="flex-1">
+                            <Label className="text-base font-medium">Attendance Retirement Check</Label>
+                            <p className="text-sm text-muted-foreground">
+                                Departments cannot send attendance after a non-re-employed employee's retirement date, and the retirement month gets the Dues / No Dues remark.
+                            </p>
+                        </div>
+                        <Switch
+                            checked={settings?.attendance_retirement_check !== "false"}
+                            onCheckedChange={(on) => updateSetting.mutate({ key: "attendance_retirement_check", value: on ? "true" : "false" })}
+                            disabled={updateSetting.isPending}
+                        />
+                    </CardContent>
+                </Card>
                 <Card className="max-w-2xl">
                     <CardHeader>
                         <CardTitle className="text-lg">Employee Form Field Visibility</CardTitle>

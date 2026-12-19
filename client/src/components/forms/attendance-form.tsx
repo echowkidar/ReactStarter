@@ -6,6 +6,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TermCheckDialog, type TermIssue } from "@/components/forms/term-check-dialog";
+import { RetirementCheckDialog, type RetirementPending } from "@/components/forms/retirement-check-dialog";
+import { checkRetirement, trimToRetirement, withDuesRemark, duesRemarkPeriodIndex, issueMessage, dmyShort, isoDay, DUES_REMARK, LAST_PAYMENT_MESSAGE, type RetireInfo, type RetirementResult } from "@shared/retirementCheck";
+import { apiRequest } from "@/lib/queryClient";
 import { getCurrentDepartment } from "@/lib/auth";
 import { getPayLevelOrder } from "@/lib/pay-levels";
 import { Button } from "@/components/ui/button";
@@ -1124,6 +1127,121 @@ export default function AttendanceForm({ onSubmit, isLoading, reportId, initialD
     }, 150);
   };
 
+  // ── Retirement Check ──────────────────────────────────────────────────────
+  // Department (blocks): days after the retirement date of a not re-employed employee, and the
+  // last payment (retirement month) must be dealt with before submit. Admin: information only.
+  type RetireServerInfo = { retireDate: string; reEmployed: boolean | null; termExpiry: string | null };
+  const retireIdsKey = Array.from(includedEmployees).sort((a, b) => a - b).join(",");
+  const { data: retireData, isFetching: retireFetching } = useQuery<{ on: boolean; blocks: boolean; employees: Record<string, RetireServerInfo> }>({
+    queryKey: ["/api/attendance/retirement-info", retireIdsKey],
+    queryFn: async () => {
+      const res = await apiRequest("POST", "/api/attendance/retirement-info", { employeeIds: retireIdsKey.split(",").filter(Boolean).map(Number) });
+      return res.json();
+    },
+    enabled: !isReportingMode && retireIdsKey !== "",
+    placeholderData: (prev) => prev,
+  });
+  const retirementOn = !isReportingMode && !!retireData?.on;
+  const retirementBlocks = retirementOn && !!retireData?.blocks;
+  // Employees whose last payment was confirmed in this form session
+  const [retireConfirmed, setRetireConfirmed] = useState<Set<number>>(new Set());
+  const [retireDialogOpen, setRetireDialogOpen] = useState(false);
+
+  const retireStateById = new Map<number, { employee: any; serial: number; result: RetirementResult; confirmed: boolean }>();
+  if (retirementOn) {
+    const entriesForRetire = form.getValues("entries") || [];
+    employees
+      .filter((e: any) => includedEmployees.has(e.id))
+      .forEach((e: any, i: number) => {
+        const server = retireData?.employees?.[String(e.id)];
+        const entry = entriesForRetire.find((en) => en.employeeId === e.id);
+        if (!server || !entry) return;
+        const info: RetireInfo = {
+          retireDate: server.retireDate,
+          reEmployed: server.reEmployed,
+          termExpiry: isoDay(e.termExpiry) || server.termExpiry,
+        };
+        const result = checkRetirement(info, entry.periods);
+        if (!result.issue && !result.lastPayment) return;
+        const confirmed = retireConfirmed.has(e.id) || entry.periods.some((p) => (p.remarks || "").toLowerCase().includes(DUES_REMARK.toLowerCase()));
+        retireStateById.set(e.id, { employee: e, serial: i + 1, result, confirmed });
+      });
+  }
+  const retirePending: RetirementPending[] = !retirementBlocks ? [] : Array.from(retireStateById.values())
+    .filter((r) => r.result.issue || (r.result.lastPayment && !r.confirmed))
+    .map((r) => ({
+      employee: r.employee,
+      serial: r.serial,
+      retireDate: r.result.retireDate!,
+      issue: r.result.issue,
+      needsConfirm: r.result.lastPayment && !r.confirmed,
+    }));
+  const retirePendingKey = retirePending.map((r) => `${r.employee.id}${r.issue ? "i" : ""}${r.needsConfirm ? "c" : ""}`).join(",");
+  // Information for the Salary Section (no blocking)
+  const retireInfoList = (!retirementOn || retirementBlocks) ? [] : Array.from(retireStateById.values());
+
+  useEffect(() => {
+    if (retireDialogOpen && retirePending.length === 0) {
+      setRetireDialogOpen(false);
+      toast({ title: "Retirement Check complete", description: "All selected employees are now in order." });
+    }
+  }, [retirePendingKey, retireDialogOpen]);
+
+  // Forget confirmations of employees who are no longer in the report
+  useEffect(() => {
+    setRetireConfirmed((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => includedEmployees.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [includedEmployees]);
+
+  // The period that carries the Dues remark of a confirmed last payment (blocking mode only)
+  const duesPeriodIndexOf = (employeeId: number): number => {
+    if (!retirementBlocks) return -1;
+    const st = retireStateById.get(employeeId);
+    if (!st || !st.result.lastPayment || !st.confirmed) return -1;
+    const entry = (form.getValues("entries") || []).find((en) => en.employeeId === employeeId);
+    return entry ? duesRemarkPeriodIndex(entry.periods, st.result.retireDate!) : -1;
+  };
+
+  // Keep DUES_REMARK on its period when dates change or the remark moves
+  useEffect(() => {
+    if (!retirementBlocks) return;
+    retireStateById.forEach((st, id) => {
+      const idx = duesPeriodIndexOf(id);
+      if (idx < 0) return;
+      const entry = (form.getValues("entries") || []).find((en) => en.employeeId === id);
+      const cur = entry?.periods[idx]?.remarks || "";
+      if (!cur.toLowerCase().includes(DUES_REMARK.toLowerCase())) {
+        updateEntryPeriods(id, (periods) => { periods[idx] = { ...periods[idx], remarks: withDuesRemark(cur) }; return periods; });
+      }
+    });
+  });
+
+  const confirmLastPayment = (employeeId: number) => {
+    const st = retireStateById.get(employeeId);
+    if (!st?.result.retireDate) return;
+    setRetireConfirmed((prev) => new Set(prev).add(employeeId));
+    updateEntryPeriods(employeeId, (periods) => {
+      const idx = duesRemarkPeriodIndex(periods, st.result.retireDate!);
+      if (idx >= 0) periods[idx] = { ...periods[idx], remarks: withDuesRemark(periods[idx].remarks) };
+      return periods;
+    });
+  };
+
+  // "Cut to retirement date": periods cut, days of the changed periods recalculated
+  const trimToRetirementDate = (employeeId: number) => {
+    const st = retireStateById.get(employeeId);
+    const retireDate = st?.result.retireDate;
+    if (!retireDate) return;
+    const guest = isGuestTeacher(employeeId);
+    updateEntryPeriods(employeeId, (periods) => trimToRetirement(periods, retireDate, dmyShort).map((p) => {
+      const changed = periods.some((o) => o.fromDate === p.fromDate && o.toDate !== p.toDate);
+      if (!changed || guest) return p; // unchanged, or days are typed by hand
+      return { ...p, days: calculateDays(p.fromDate, p.toDate) };
+    }));
+  };
+
   const refreshEmployees = async () => {
     await queryClient.invalidateQueries({ queryKey: [`/api/departments/${departmentId}/employees`] });
     toast({ title: "Employee updated", description: "Saved to the employee record." });
@@ -1146,6 +1264,21 @@ export default function AttendanceForm({ onSubmit, isLoading, reportId, initialD
           toast({
             title: "Term Check pending",
             description: `${pendingTermIssues.length} employee(s) have a term shorter than the attendance period.`,
+            variant: "destructive",
+          });
+          return;
+        }
+        // 0a. Retirement dates still loading for the ticked employees: wait (the server would stop the save half-way)
+        if (!isReportingMode && retireIdsKey !== "" && retireFetching) {
+          toast({ title: "Checking retirement dates", description: "Please press the button again in a moment." });
+          return;
+        }
+        // 0b. Retirement Check: dates after retirement and the last-payment confirmation
+        if (retirePending.length > 0) {
+          setRetireDialogOpen(true);
+          toast({
+            title: "Retirement Check pending",
+            description: `${retirePending.length} employee(s) need attention before the report can be sent.`,
             variant: "destructive",
           });
           return;
@@ -1266,6 +1399,48 @@ export default function AttendanceForm({ onSubmit, isLoading, reportId, initialD
               Resolve
             </Button>
           </div>
+        )}
+        {retirePending.length > 0 && (
+          <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900 shadow-sm">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-600" />
+              <span>
+                <strong>{retirePending.length}</strong> employee(s) — retirement check
+                (S.No. {retirePending.map((t) => t.serial).join(", ")})
+              </span>
+            </div>
+            <Button type="button" size="sm" variant="destructive" onClick={() => setRetireDialogOpen(true)}>
+              Resolve
+            </Button>
+          </div>
+        )}
+        {retireInfoList.length > 0 && (
+          <div className="rounded-lg border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-900">
+            <div className="font-semibold">Retirement Check (information)</div>
+            <ul className="mt-1 list-disc pl-5 space-y-0.5">
+              {retireInfoList.map((r) => (
+                <li key={r.employee.id}>
+                  <strong>{r.employee.name}</strong> (S.No. {r.serial}, retires {dmyShort(r.result.retireDate!)}):{" "}
+                  {r.result.issue && issueMessage(r.result.issue, dmyShort)}
+                  {r.result.issue && r.result.lastPayment && " "}
+                  {r.result.lastPayment && LAST_PAYMENT_MESSAGE}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {retirementBlocks && (
+          <RetirementCheckDialog
+            open={retireDialogOpen}
+            onOpenChange={setRetireDialogOpen}
+            items={retirePending}
+            departmentId={departmentId}
+            onEmployeeUpdated={refreshEmployees}
+            onTrim={trimToRetirementDate}
+            onConfirm={confirmLastPayment}
+            onUntick={(id) => { if (includedEmployees.has(id)) toggleEmployee(id); }}
+            onLocate={locateEmployeeRow}
+          />
         )}
         {termCheckOn && (
           <TermCheckDialog
@@ -1701,9 +1876,17 @@ export default function AttendanceForm({ onSubmit, isLoading, reportId, initialD
                                         periods: [...newEntries[entryIndex].periods]
                                       };
 
+                                      // Retirement lock: the Dues remark of a last payment cannot be taken out
+                                      let nextRemarks = e.target.value;
+                                      if (duesPeriodIndexOf(employee.id) === periodIndex) {
+                                        const had = (period.remarks || "").toLowerCase().includes(DUES_REMARK.toLowerCase());
+                                        const has = nextRemarks.toLowerCase().includes(DUES_REMARK.toLowerCase());
+                                        nextRemarks = had && !has ? (period.remarks || "") : withDuesRemark(nextRemarks);
+                                      }
+
                                       newEntries[entryIndex].periods[periodIndex] = {
                                         ...newEntries[entryIndex].periods[periodIndex],
-                                        remarks: e.target.value
+                                        remarks: nextRemarks
                                       };
 
                                       form.setValue("entries", newEntries, { shouldDirty: true });

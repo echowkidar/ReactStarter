@@ -3230,6 +3230,17 @@ export async function registerRoutes(app: Express) {
         }
       }
 
+      // Retirement Check (shared/retirementCheck.ts): a department cannot send days after the retirement of
+      // its employee who is not re-employed; the retirement month gets the Dues / No Dues remark
+      if (report) {
+        const empR = await storage.getEmployee(Number(employeeId));
+        if (empR && empR.departmentId === report.departmentId) {
+          const { retirementGuard } = await import("./retirementInfo");
+          const rg = await retirementGuard(req, empR as any, periods);
+          if (!rg.ok) return res.status(400).json({ message: rg.message });
+        }
+      }
+
       // Designation / status / pay level at the time of this entry
       let snapshot: EntrySnapshot | null = takeStashedSnapshot(reportId, Number(employeeId));
       if (!snapshot) {
@@ -3321,9 +3332,18 @@ export async function registerRoutes(app: Express) {
 
   app.patch("/api/attendance/:reportId/entries/:entryId", async (req, res) => {
     try {
+      let remarks = req.body.remarks;
+      // A department keeps the Dues / No Dues remark of the retirement month (shared/retirementCheck.ts)
+      if (typeof remarks === "string") {
+        const row = (await db.execute(sql`SELECT employee_id, from_date, to_date FROM attendance_entries WHERE id = ${Number(req.params.entryId)}`)).rows[0] as any;
+        if (row) {
+          const { keepDuesRemark } = await import("./retirementInfo");
+          remarks = await keepDuesRemark(req, await storage.getEmployee(Number(row.employee_id)) as any, { fromDate: row.from_date, toDate: row.to_date }, remarks);
+        }
+      }
       const entry = await storage.updateAttendanceEntry(
         Number(req.params.entryId),
-        { days: req.body.days, remarks: req.body.remarks }
+        { days: req.body.days, remarks }
       );
       res.json(entry);
     } catch (error) {
@@ -3744,7 +3764,7 @@ export async function registerRoutes(app: Express) {
       const { db } = await import("./db");
       const { sql } = await import("drizzle-orm");
       // Only the on/off switches; other keys (e.g. oracle_sync_config) have their own APIs
-      const result = await db.execute(sql`SELECT key, value FROM app_settings WHERE key LIKE 'show%' OR key = 'attendance_term_check'`);
+      const result = await db.execute(sql`SELECT key, value FROM app_settings WHERE key LIKE 'show%' OR key IN ('attendance_term_check', 'attendance_retirement_check')`);
       const settings: Record<string, string> = {};
       for (const row of result.rows) {
         settings[row.key as string] = row.value as string;
@@ -3769,7 +3789,7 @@ export async function registerRoutes(app: Express) {
       }
       // Only the on/off switches shown on the Settings page may be changed here
       // (plus the attendance Term Check switch)
-      const knownKey = typeof key === "string" && (/^show_[a-z_]+_field$/.test(key) || key === "attendance_term_check");
+      const knownKey = typeof key === "string" && (/^show_[a-z_]+_field$/.test(key) || key === "attendance_term_check" || key === "attendance_retirement_check");
       if (!knownKey || !["true", "false"].includes(String(value))) {
         return res.status(400).json({ message: "Unknown setting" });
       }
